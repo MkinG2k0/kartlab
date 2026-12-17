@@ -297,6 +297,9 @@ h1 {
   gap: 9px;
   font-size: 13px;
 }
+.library-filters {
+  flex-wrap: wrap;
+}
 .sort svg:last-child {
   width: 15px;
   margin-left: 3px;
@@ -662,6 +665,9 @@ kbd {
   .search {
     flex: 1;
     min-width: 0;
+  }
+  .library-filters .search {
+    flex-basis: 45%;
   }
   .project-bar h2 {
     font-size: 23px;

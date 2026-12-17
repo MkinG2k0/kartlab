@@ -165,7 +165,7 @@ export function buildAssemblyPlan(project: Project): AssemblyPlan {
     'Объекты',
     false,
     [],
-    objects.filter((o) => !o.group && o.category === 'object'),
+    objects.filter((o) => !o.group && (o.category === 'object' || o.category === 'custom')),
   )
 
   return { groups, steps, byId }

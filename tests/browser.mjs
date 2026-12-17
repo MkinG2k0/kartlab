@@ -5,6 +5,7 @@ import { chromium } from 'playwright'
 import { preview } from 'vite'
 import init from 'replicad-opencascadejs'
 import { importSTEP, measureVolume, setOC } from 'replicad'
+import { CubicBezierCurve3, Vector3 } from 'three'
 
 if (!existsSync('dist/index.html')) throw Error('Сначала выполните npm run build')
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
@@ -62,6 +63,7 @@ try {
   assert.equal(await field('Длина стороны').inputValue(), '30')
   const x0 = Number(await field('X').last().inputValue())
   await set('Длина', '518,35')
+  assert.equal(await field('Длина').inputValue(), '518,4')
   await set('Высота', 42)
   await key('g')
   await key('x')
@@ -87,9 +89,9 @@ try {
   await page.getByTitle('Плоскость XY · Ось Z').click()
   await field('Угол поворота').fill('90')
   await page.getByLabel('Применить поворот').click()
-  assert.ok(Math.abs((await span('Y')) - 518.35) < 1e-6)
+  assert.ok(Math.abs((await span('Y')) - 518.35) <= 0.1)
   await turn('x', 90)
-  assert.ok(Math.abs((await span('Z')) - 518.35) < 1e-6)
+  assert.ok(Math.abs((await span('Z')) - 518.35) <= 0.1)
   await turn('x', -90)
   await turn('z', -90)
   await click('Поворот')
@@ -100,7 +102,17 @@ try {
   await page.mouse.up()
   assert.equal(await component('Угол поворота', 0), 50)
   await key('Escape')
-  assert.ok(Math.abs((await span('X')) - 518.35) < 1e-6)
+  assert.ok(Math.abs((await span('X')) - 518.35) <= 0.1)
+  await click('Привязка')
+  await click('Поворот')
+  await page.getByTitle('Плоскость XY · Ось Z').click()
+  await page.mouse.move(420, 345)
+  await page.mouse.down()
+  await page.mouse.move(651, 411, { steps: 5 })
+  await page.mouse.up()
+  assert.match(await field('Угол поворота').inputValue(), /^-?\d+,\d$/)
+  await key('Escape')
+  await click('Привязка')
   await key('r')
   await key('y')
   await page.keyboard.type('-90')
@@ -121,7 +133,7 @@ try {
   await point(920, 570)
   await point(530, 250)
   await point(870, 360)
-  const curveLength = Number((await field('Длина').inputValue()).replace(',', '.'))
+  const displayedCurveLength = Number((await field('Длина').inputValue()).replace(',', '.'))
   await key('m')
   await point(480, 570)
   await point(920, 570)
@@ -145,6 +157,8 @@ try {
   assert.equal(p.parts.length, 2)
   assert.equal(Object.keys(p.groups).length, 1)
   const [a, b] = p.parts
+  const curveLength = new CubicBezierCurve3(...b.pts.map((point) => new Vector3(...point))).getLengths(4096).at(-1)
+  assert.ok(Math.abs(displayedCurveLength - curveLength) <= 0.051)
   assert.deepEqual(a.pts, beforeRoll.pts)
   assert.ok(Math.abs(a.up[0] + 0.5) < 1e-8 && Math.abs(a.up[1] - Math.sqrt(0.75)) < 1e-8)
   assert.equal(a.group, b.group)
@@ -174,7 +188,7 @@ try {
   console.log('STEP volume', actual, 'mm³, expected', expected)
   await page.getByTitle('К проектам').click()
   await page
-    .locator('input[type=file]')
+    .getByLabel('Импорт проекта из JSON')
     .setInputFiles({ name: 'test.kart.json', mimeType: 'application/json', buffer: json })
   await page.waitForSelector('.stage canvas')
   const imported = JSON.parse(await file('JSON'))
@@ -883,7 +897,7 @@ try {
 
   await page.getByTitle('К проектам').click()
   await page
-    .locator('input[type=file]')
+    .getByLabel('Импорт проекта из JSON')
     .setInputFiles({ name: 'objects.kart.json', mimeType: 'application/json', buffer: allObjJson })
   await page.waitForSelector('.stage canvas')
   assert.deepEqual(JSON.parse(await file('JSON')).objects, JSON.parse(allObjJson).objects)
@@ -1014,7 +1028,7 @@ try {
 
   await page.getByTitle('К проектам').click()
   await page
-    .locator('input[type=file]')
+    .getByLabel('Импорт проекта из JSON')
     .setInputFiles({ name: 'assemblies.kart.json', mimeType: 'application/json', buffer: allAsmJson })
   await page.waitForSelector('.stage canvas')
   assert.deepEqual(JSON.parse(await file('JSON')).objects, JSON.parse(allAsmJson).objects)
@@ -1388,7 +1402,7 @@ try {
   const savedPlateJson = await file('JSON')
   await page.getByTitle('К проектам').click()
   await page
-    .locator('input[type=file]')
+    .getByLabel('Импорт проекта из JSON')
     .setInputFiles({ name: 'skid-plate.kart.json', mimeType: 'application/json', buffer: savedPlateJson })
   await page.waitForSelector('.stage canvas')
   assert.deepEqual(JSON.parse(await file('JSON')).objects, JSON.parse(savedPlateJson).objects)
@@ -1537,7 +1551,7 @@ try {
   const savedSwJson = await file('JSON')
   await page.getByTitle('К проектам').click()
   await page
-    .locator('input[type=file]')
+    .getByLabel('Импорт проекта из JSON')
     .setInputFiles({ name: 'rear-swingarm.kart.json', mimeType: 'application/json', buffer: savedSwJson })
   await page.waitForSelector('.stage canvas')
   const reloadedSwProj = JSON.parse(await file('JSON'))
@@ -1889,6 +1903,9 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForSelector('.cards')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+  await page.getByRole('navigation').getByRole('button', { name: 'Объекты', exact: true }).click()
+  await page.getByRole('button', { name: 'Создать объект', exact: true }).waitFor()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
   assert.deepEqual(errors, [])
   console.log('Browser tests passed')

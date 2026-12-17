@@ -33,24 +33,33 @@ function disposeMeshResources(mesh: T.Object3D) {
 
 function snapshotMeshes(group: T.Group): MeshSnapshot[] {
   const list: MeshSnapshot[] = []
-  for (const child of group.children) {
-    if (!(child instanceof T.Mesh)) continue
-    child.updateMatrix()
+  const savedPos = group.position.clone()
+  const savedQuat = group.quaternion.clone()
+  group.position.set(0, 0, 0)
+  group.quaternion.identity()
+  group.updateMatrixWorld(true)
+  group.traverse((child) => {
+    if (!(child instanceof T.Mesh)) return
     const geom = child.geometry
     if (!geom.boundingBox) geom.computeBoundingBox()
-    const box = (geom.boundingBox ? geom.boundingBox.clone() : new T.Box3()).applyMatrix4(child.matrix)
+    const box = (geom.boundingBox ? geom.boundingBox.clone() : new T.Box3()).applyMatrix4(child.matrixWorld)
     const center = box.getCenter(new T.Vector3())
     const size = box.getSize(new T.Vector3())
     const posAttr = geom.getAttribute('position')
+    const quat = new T.Quaternion()
+    child.getWorldQuaternion(quat)
     list.push({
       mesh: child,
       box,
       center,
       size,
       vertCount: posAttr ? posAttr.count : 0,
-      quat: child.quaternion.clone(),
+      quat,
     })
-  }
+  })
+  group.position.copy(savedPos)
+  group.quaternion.copy(savedQuat)
+  group.updateMatrixWorld(true)
   return list
 }
 
@@ -75,9 +84,13 @@ function addHighlightMesh(target: T.Group, src: T.Mesh, color: string, opacity: 
       side: T.DoubleSide,
     }),
   )
-  overlay.position.copy(src.position)
-  overlay.quaternion.copy(src.quaternion)
-  overlay.scale.copy(src.scale)
+  const pos = new T.Vector3()
+  const quat = new T.Quaternion()
+  const scl = new T.Vector3()
+  src.matrixWorld.decompose(pos, quat, scl)
+  overlay.position.copy(pos)
+  overlay.quaternion.copy(quat)
+  overlay.scale.copy(scl)
   overlay.renderOrder = order
 
   const edges = new T.LineSegments(
@@ -123,7 +136,7 @@ function addArrow(target: T.Group, from: T.Vector3, to: T.Vector3, color: string
 }
 
 function pickAlternateParams(obj: SceneObject, paramKey: string): Record<string, number> | null {
-  const entry = getCatalogEntry(obj.type)
+  const entry = getCatalogEntry(obj.type, obj.customId)
   const field = entry.fields.find((f) => f.key === paramKey)
   if (!field) return null
 
@@ -152,8 +165,8 @@ function pickAlternateParams(obj: SceneObject, paramKey: string): Record<string,
 
   for (const val of candidates) {
     if (Math.abs(val - cur) < 1e-6) continue
-    const next = normalizeObjectParams(obj.type, { ...obj.params, [paramKey]: val })
-    if (!validateObjectParams(obj.type, next)) return next
+    const next = normalizeObjectParams(obj.type, { ...obj.params, [paramKey]: val }, obj.customId)
+    if (!validateObjectParams(obj.type, next, obj.customId)) return next
   }
   return null
 }
@@ -167,7 +180,7 @@ export function buildParamHoverGuide(
   paramKey: string,
   existingParts?: Part[],
 ): { group: T.Group; label: string; worldFocus: T.Vector3 } | null {
-  const entry = getCatalogEntry(obj.type)
+  const entry = getCatalogEntry(obj.type, obj.customId)
   const field = entry.fields.find((f) => f.key === paramKey)
   if (!field) return null
 

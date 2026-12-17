@@ -6,6 +6,7 @@ import {
   uid,
   type AssemblyType,
   type Coord,
+  type CustomObjectDef,
   type Part,
   type PrimitiveType,
   type SceneObject,
@@ -23,6 +24,14 @@ import {
   type PartMeshSpec,
 } from './assemblies'
 import { buildSkidPlateSpecs, resolveSkidPlateFrame } from './skidPlate'
+import {
+  customDefToCatalogEntry,
+  evaluateCustomObject,
+  getCustomObjectDef,
+  normalizeCustomParams,
+  validateCustomObjectParams,
+} from './customObjects'
+import { member, tube } from './mesh'
 
 export type { ObjectCatalogEntry, ObjectOrientation, ParamDef }
 
@@ -210,14 +219,50 @@ export const OBJECT_CATALOG: ObjectCatalogEntry[] = ASSEMBLY_CATALOG
 
 const ALL_ENTRIES = [...PRIMITIVE_CATALOG, ...OBJECT_CATALOG]
 
-export function getCatalogEntry(type: SceneObjectType): ObjectCatalogEntry {
+const FALLBACK_CUSTOM_ENTRY: ObjectCatalogEntry = {
+  type: 'custom',
+  category: 'custom',
+  label: 'Пользовательский объект',
+  shortDesc: 'Шаблон объекта не найден в библиотеке',
+  defaultName: 'Объект',
+  defaultColor: '#ffbe18',
+  orientation: {
+    front: [-1, 0, 0],
+    up: [0, 0, 1],
+    summary: 'Пользовательский объект в локальной системе координат',
+  },
+  defaults: {},
+  fields: [],
+}
+
+export function getCatalogEntry(type: SceneObjectType, customId?: string): ObjectCatalogEntry {
+  if (type === 'custom') {
+    const def = getCustomObjectDef(customId)
+    return def ? customDefToCatalogEntry(def) : FALLBACK_CUSTOM_ENTRY
+  }
   return ALL_ENTRIES.find((e) => e.type === type) ?? PRIMITIVE_CATALOG[0]
+}
+
+export function getObjectCatalogEntry(obj: Pick<SceneObject, 'type' | 'customId'>): ObjectCatalogEntry {
+  return getCatalogEntry(obj.type, obj.customId)
 }
 
 export function normalizeObjectParams(
   type: SceneObjectType,
   raw?: Record<string, number>,
+  customId?: string,
 ): Record<string, number> {
+  if (type === 'custom') {
+    const def = getCustomObjectDef(customId)
+    if (def) return normalizeCustomParams(def, raw)
+    const out: Record<string, number> = {}
+    if (raw) {
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
+      }
+    }
+    return out
+  }
   const entry = getCatalogEntry(type)
   const out: Record<string, number> = { ...entry.defaults }
   if (!raw) return out
@@ -230,7 +275,15 @@ export function normalizeObjectParams(
   return out
 }
 
-export function validateObjectParams(type: SceneObjectType, params: Record<string, number>): string | null {
+export function validateObjectParams(
+  type: SceneObjectType,
+  params: Record<string, number>,
+  customId?: string,
+): string | null {
+  if (type === 'custom') {
+    const def = getCustomObjectDef(customId)
+    return def ? validateCustomObjectParams(def, params) : null
+  }
   const entry = getCatalogEntry(type)
   for (const field of entry.fields) {
     const val = params[field.key]
@@ -442,7 +495,7 @@ export function createSceneObject(
     params?: Record<string, number>
   } = {},
 ): SceneObject {
-  const entry = getCatalogEntry(type)
+  const entry = getCatalogEntry(type, overrides.customId)
   let i = existing.length + 1
   const prefix = entry.defaultName + ' '
   while (existing.some((x) => x.name === prefix + i)) i++
@@ -451,9 +504,11 @@ export function createSceneObject(
     name: overrides.name?.trim() || prefix + i,
     category: entry.category,
     type,
+    ...(type === 'custom' && overrides.customId ? { customId: overrides.customId } : {}),
+    ...(type === 'custom' && overrides.customMirrorFlip ? { customMirrorFlip: [...overrides.customMirrorFlip] } : {}),
     pos: overrides.pos ? [...overrides.pos] : [0, 0, 0],
     rot: overrides.rot ? [...overrides.rot] : [0, 0, 0],
-    params: normalizeObjectParams(type, overrides.params),
+    params: normalizeObjectParams(type, overrides.params, overrides.customId),
     color: overrides.color ?? entry.defaultColor,
     opacity: overrides.opacity,
     group: overrides.group,
@@ -466,6 +521,34 @@ export function createSceneObject(
 export function objectSize(obj: SceneObject, parts?: Part[]): Coord {
   if (obj.type === 'skid_plate') {
     return resolveSkidPlateFrame(obj, parts).size
+  }
+  if (obj.type === 'custom') {
+    const def = getCustomObjectDef(obj.customId)
+    if (!def) return [100, 100, 100]
+    const ev = evaluateCustomObject(def, obj.params, obj.color, obj.customMirrorFlip)
+    const box = new T.Box3()
+    for (const item of ev.items) {
+      const [sx, sy, sz] = objectSize(item, ev.parts)
+      const q = objectQuaternion(item.rot)
+      const pos = new T.Vector3(...item.pos)
+      for (const dx of [-sx * 0.5, sx * 0.5]) {
+        for (const dy of [-sy * 0.5, sy * 0.5]) {
+          for (const dz of [-sz * 0.5, sz * 0.5]) {
+            box.expandByPoint(new T.Vector3(dx, dy, dz).applyQuaternion(q).add(pos))
+          }
+        }
+      }
+    }
+    for (const pt of ev.parts) {
+      const pad = Math.max(pt.w, pt.h) * 0.5
+      for (const c of pt.pts) {
+        box.expandByPoint(new T.Vector3(c[0] - pad, c[1] - pad, c[2] - pad))
+        box.expandByPoint(new T.Vector3(c[0] + pad, c[1] + pad, c[2] + pad))
+      }
+    }
+    if (box.isEmpty()) return [100, 100, 100]
+    const size = box.getSize(new T.Vector3())
+    return [Math.max(1, size.x), Math.max(1, size.y), Math.max(1, size.z)]
   }
   const p = normalizeObjectParams(obj.type, obj.params)
   if (!PRIMITIVE_TYPES.includes(obj.type as PrimitiveType)) {
@@ -526,7 +609,7 @@ export function objectWorldOrientation(
   worldUp: Coord
   localSummary: string
 } {
-  const entry = getCatalogEntry(obj.type)
+  const entry = getCatalogEntry(obj.type, obj.customId)
   const rot = obj.type === 'skid_plate' ? resolveSkidPlateFrame(obj, parts).rot : obj.rot
   const q = objectQuaternion(rot)
   const r3 = (n: number) => {
@@ -543,6 +626,24 @@ export function objectWorldOrientation(
 }
 
 export function objectSnapPoints(obj: SceneObject, parts?: Part[]): { point: T.Vector3; label: string }[] {
+  if (obj.type === 'custom') {
+    const center = new T.Vector3(...obj.pos)
+    const def = getCustomObjectDef(obj.customId)
+    if (!def) return [{ point: center, label: 'Центр' }]
+    const ev = evaluateCustomObject(def, obj.params, obj.color, obj.customMirrorFlip)
+    const q = objectQuaternion(obj.rot)
+    const pts: { point: T.Vector3; label: string }[] = []
+    for (const sp of ev.snapPoints) {
+      pts.push({
+        point: center.clone().add(new T.Vector3(...sp.pos).applyQuaternion(q)),
+        label: sp.label,
+      })
+    }
+    if (!pts.some((x) => x.label === 'Центр')) {
+      pts.unshift({ point: center, label: 'Центр' })
+    }
+    return pts
+  }
   const p = normalizeObjectParams(obj.type, obj.params)
   if (obj.type === 'skid_plate') {
     const frame = resolveSkidPlateFrame(obj, parts)
@@ -716,11 +817,88 @@ export function buildPrimitiveGeometry(
 export function buildSceneObjectMesh(
   obj: SceneObject,
   sel = false,
-  opts: { fine?: boolean; ghost?: boolean; standardMat?: boolean } = {},
+  opts: { fine?: boolean; ghost?: boolean; standardMat?: boolean; customDefinition?: CustomObjectDef } = {},
   parts?: Part[],
 ): T.Group {
   const group = new T.Group()
   group.userData = { id: obj.id, isObject: true }
+
+  if (obj.type === 'custom') {
+    group.position.set(obj.pos[0], obj.pos[1], obj.pos[2])
+    group.quaternion.copy(objectQuaternion(obj.rot))
+    const def = opts.customDefinition ?? getCustomObjectDef(obj.customId)
+    const opacity = opts.ghost ? 0.42 : (obj.opacity ?? 1)
+    const transparent = opacity < 0.999
+    if (!def) {
+      const geom = new T.BoxGeometry(100, 100, 100)
+      const mat = opts.standardMat
+        ? new T.MeshStandardMaterial({ color: '#f2543e', transparent: true, opacity: 0.45 })
+        : new T.MeshPhongMaterial({ color: '#f2543e', transparent: true, opacity: 0.45, emissive: sel ? 0x18202c : 0 })
+      const mesh = new T.Mesh(geom, mat)
+      mesh.userData = { id: obj.id, isObject: true, baseColor: '#f2543e' }
+      group.add(mesh)
+      return group
+    }
+    const ev = evaluateCustomObject(def, obj.params, obj.color, obj.customMirrorFlip)
+    for (const item of ev.items) {
+      const childOpacity = (item.opacity ?? 1) * (obj.opacity ?? 1)
+      const childGroup = buildSceneObjectMesh(
+        { ...item, opacity: childOpacity < 0.999 ? childOpacity : undefined },
+        sel,
+        opts,
+        ev.parts,
+      )
+      childGroup.traverse((node) => {
+        if (node instanceof T.Mesh) {
+          node.userData.id = obj.id
+          node.userData.isObject = true
+          node.userData.subId = item.id
+        }
+      })
+      group.add(childGroup)
+    }
+    for (const pt of ev.parts) {
+      if (pt.route) {
+        const mesh = member(pt, sel)
+        mesh.traverse((node) => {
+          if (node instanceof T.Mesh) {
+            node.userData = { id: obj.id, isObject: true, subId: pt.id, baseColor: pt.color }
+            if (node.material instanceof T.Material) {
+              node.material.opacity = opacity
+              node.material.transparent = transparent
+            }
+          }
+        })
+        group.add(mesh)
+        continue
+      }
+      const geom = tube(pt, opts.fine)
+      const mat = opts.standardMat
+        ? new T.MeshStandardMaterial({ color: pt.color, transparent, opacity, side: T.DoubleSide })
+        : new T.MeshPhongMaterial({
+            color: pt.color,
+            shininess: 27,
+            specular: 0x555555,
+            side: T.DoubleSide,
+            emissive: sel ? 0x18202c : 0,
+            transparent,
+            opacity,
+            depthWrite: !transparent,
+          })
+      const mesh = new T.Mesh(geom, mat)
+      mesh.userData = { id: obj.id, isObject: true, subId: pt.id, baseColor: pt.color }
+      if (!opts.standardMat && sel) {
+        mesh.add(
+          new T.LineSegments(
+            new T.EdgesGeometry(geom, 42),
+            new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.64 }),
+          ),
+        )
+      }
+      group.add(mesh)
+    }
+    return group
+  }
 
   const p = normalizeObjectParams(obj.type, obj.params)
   let specs: PartMeshSpec[]
@@ -799,6 +977,20 @@ export function mirrorObjectGeometry(obj: SceneObject, axis: 0 | 1 | 2, origin: 
   if (obj.type === 'a_arm' && axis === 1) {
     params.side = params.side === 1 ? 0 : 1
   }
+  if (obj.type === 'kart_pedal' && axis === 1) {
+    params.mirror = params.mirror === 1 ? 0 : 1
+  }
+
+  let customMirrorFlip = obj.customMirrorFlip
+  if (obj.type === 'custom') {
+    const nextFlip: [boolean, boolean, boolean] = [...(obj.customMirrorFlip ?? [false, false, false])] as [
+      boolean,
+      boolean,
+      boolean,
+    ]
+    nextFlip[axis] = !nextFlip[axis]
+    customMirrorFlip = nextFlip.some(Boolean) ? nextFlip : undefined
+  }
 
   return {
     pos,
@@ -806,6 +998,7 @@ export function mirrorObjectGeometry(obj: SceneObject, axis: 0 | 1 | 2, origin: 
     params,
     color: obj.color,
     opacity: obj.opacity,
+    ...(obj.type === 'custom' ? { customMirrorFlip } : {}),
   }
 }
 
@@ -819,7 +1012,12 @@ export function mirrorSceneObject(obj: SceneObject, axis: 0 | 1 | 2, origin: Coo
   const q2 = objectQuaternion(geom.rot)
   const sameRot = Math.abs(q1.dot(q2)) > 1 - 1e-6
   const sameSide = (geom.params.side ?? 0) === (obj.params.side ?? 0)
-  if (samePos && sameRot && sameSide) return null
+  const sameFlip =
+    obj.type !== 'custom' ||
+    ((geom.customMirrorFlip?.[0] ?? false) === (obj.customMirrorFlip?.[0] ?? false) &&
+      (geom.customMirrorFlip?.[1] ?? false) === (obj.customMirrorFlip?.[1] ?? false) &&
+      (geom.customMirrorFlip?.[2] ?? false) === (obj.customMirrorFlip?.[2] ?? false))
+  if (samePos && sameRot && sameSide && sameFlip) return null
   return {
     ...obj,
     ...geom,

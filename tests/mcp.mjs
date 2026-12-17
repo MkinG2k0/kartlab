@@ -97,21 +97,21 @@ try {
     capabilities: {},
     clientInfo: { name: 'kartlab-test', version: '1.0.0' },
   })
-  assert.equal(initRes.serverInfo.version, '1.3.0')
+  assert.equal(initRes.serverInfo.version, '1.4.0')
   assert.equal(initRes.capabilities?.tools?.listChanged, true)
   notify('notifications/initialized')
 
   const listRes = await rpc('tools/list')
-  assert.equal(listRes.tools.length, 52)
+  assert.equal(listRes.tools.length, 56)
 
   const offlineStatus = await callTool('kartlab_status')
   assert.equal(offlineStatus.connected, false)
   assert.equal(offlineStatus.catalogSource, 'bundled')
-  assert.equal(offlineStatus.toolCount, 52)
+  assert.equal(offlineStatus.toolCount, 56)
 
   const offlineCaps = await callTool('kartlab_capabilities', { search: 'drive', details: true })
   assert.equal(offlineCaps.connected, false)
-  assert.equal(offlineCaps.objects.length, 29)
+  assert.equal(offlineCaps.objects.length, 30)
   assert.equal(offlineCaps.routes.length, 6)
   assert.ok(offlineCaps.tools.some((t) => t.name === 'kartlab_get_drive'))
   assert.ok(offlineCaps.tools.some((t) => t.name === 'kartlab_bind_drive'))
@@ -129,9 +129,13 @@ try {
     executablePath: process.env.CHROMIUM_PATH || undefined,
     args: ['--enable-unsafe-swiftshader'],
   })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const page = await context.newPage()
   const errors = []
-  page.on('pageerror', (e) => errors.push(String(e)))
+  page.on('pageerror', (e) => {
+    errors.push(String(e))
+    console.error(e)
+  })
 
   const listChangedPromise = waitForNotification('notifications/tools/list_changed')
   await page.goto(`${server.resolvedUrls.local[0]}?mcpPort=${MCP_PORT}`)
@@ -154,7 +158,11 @@ try {
   })
   assert.equal(createdProj.opened, true)
   assert.equal(createdProj.templateId, arachnid.id)
-  await page.waitForSelector('.stage canvas')
+  assert.equal(new URL(page.url()).hash, '#' + createdProj.id)
+  await page.waitForSelector('.stage canvas', { timeout: 10000 }).catch(async (error) => {
+    console.error(await page.locator('body').innerText())
+    throw error
+  })
 
   // 4. Filtered & summarized catalog
   const filteredCat = await callTool('kartlab_get_catalog', {
@@ -488,8 +496,175 @@ try {
     assert.ok(buf.length > 0, `Empty download for ${format}`)
   }
 
+  // Library definitions are shared, while overrides stay local to each instance.
+  const captured = await callTool('kartlab_create_custom_object', {
+    definition: { name: 'Из детали проекта' }, selection: { ids: [rod.id] }, preview: true,
+  })
+  assert.equal(captured.definition.parts.length, 1)
+  const firstProject = await callTool('kartlab_create_project', { name: 'Шаблон · первый проект' })
+  const profile = { id: 'rail', name: 'Труба', round: false, w: 30, h: 30, t: 2, color: 'accent', pts: [[0, 0, 0], [100, 0, 0]] }
+  const definition = {
+    name: 'Узел с кронштейном',
+    parts: [profile],
+    items: [{ id: 'bracket', name: 'Кронштейн', type: 'box', pos: [0, 0, 0], rot: [0, 0, 0], color: 'accent', params: { w: 30, d: 30, h: 30 } }],
+    snapPoints: [{ id: 'mount', label: 'Крепление', pos: [0, 0, 0] }],
+    paramDefs: [
+      { key: 'offset', label: 'Смещение', kind: 'number', defaultValue: 20, min: 0, max: 100 },
+      { key: 'wall', label: 'Стенка', kind: 'number', defaultValue: 2, min: 1, max: 5 },
+      { key: 'bracket', label: 'Кронштейн', kind: 'toggle', defaultValue: 1, min: 0, max: 1 },
+    ],
+    bindings: [
+      { id: 'mountY', paramKey: 'offset', targetKind: 'snapPoint', targetId: 'mount', targetProp: 'posY', mode: 'expr', expr: 'val * 2' },
+      { id: 'wallT', paramKey: 'wall', targetKind: 'part', targetId: 'rail', targetProp: 'partT' },
+      { id: 'visible', paramKey: 'bracket', targetKind: 'item', targetId: 'bracket', targetProp: 'visible' },
+      { id: 'bracketY', paramKey: 'offset', targetKind: 'item', targetId: 'bracket', targetProp: 'posY' },
+    ],
+  }
+  const previewTemplate = await callTool('kartlab_create_custom_object', { definition, preview: true })
+  assert.equal(previewTemplate.saved, false)
+  assert.deepEqual((await callTool('kartlab_list_custom_objects')).customObjects, [])
+  const { definition: template } = await callTool('kartlab_create_custom_object', { definition })
+  const customId = template.id
+  await assert.rejects(callTool('kartlab_add_object', { type: 'custom' }), /customId/)
+  const first = await callTool('kartlab_add_object', { type: 'custom', customId, params: { offset: 75, bracket: 0 } })
+  const secondProject = await callTool('kartlab_create_project', { name: 'Шаблон · второй проект' })
+  const second = await callTool('kartlab_add_object', { type: 'custom', customId, name: definition.name, pos: [0, 10, 0] })
+  const catalog = await callTool('kartlab_get_catalog', { types: [customId], snapPoints: true })
+  assert.equal(catalog.customObjects[0].customId, customId)
+  assert.deepEqual(catalog.customObjects[0].snapPoints.find((s) => s.label === 'Крепление').offset, [0, 40, 0])
+  assert.equal((await callTool('kartlab_get_custom_object', { id: customId })).usage.length, 2)
+
+  const update = {
+    id: customId, date: template.date,
+    definition: {
+      parts: [{ ...profile, pts: [[0, 0, 0], [220, 0, 0]] }],
+      paramDefs: template.paramDefs.map((p) => p.key === 'offset' ? { ...p, defaultValue: 35 } : p),
+    },
+  }
+  await callTool('kartlab_update_custom_object', update)
+  await assert.rejects(callTool('kartlab_update_custom_object', update), /Шаблон изменился/)
+  const currentObject = async (id) => (await callTool('kartlab_inspect')).objects.find((o) => o.id === id)
+  let obj = await currentObject(second.id)
+  assert.equal(obj.params.offset, 35)
+  assert.deepEqual(obj.snapPoints.find((s) => s.label === 'Крепление').point, [0, 80, 0])
+  assert.equal(obj.sizeMm[0], 250)
+  assert.ok(obj.sizeMm[1] > 30)
+  const project = await callTool('kartlab_get_project')
+  assert.equal(project.id, secondProject.id)
+  assert.equal(project.customDefs[0].id, customId)
+  assert.deepEqual(project.objects[0].params, {})
+  await callTool('kartlab_open_project', { id: firstProject.id })
+  obj = await currentObject(first.id)
+  assert.equal(obj.params.offset, 75)
+  assert.equal(obj.sizeMm[0], 250)
+  assert.equal(obj.sizeMm[1], 30)
+  await callTool('kartlab_update_object', { id: first.id, params: { wall: 4 } })
+  assert.equal((await currentObject(first.id)).params.wall, 4)
+  const [customStep] = await Promise.all([
+    page.waitForEvent('download', { timeout: 30000 }),
+    callTool('kartlab_export', { format: 'step' }),
+  ])
+  const customStepText = await readFile(await customStep.path(), 'utf8')
+  assert.equal(customStepText.match(/MANIFOLD_SOLID_BREP/g)?.length, 1)
+  await callTool('kartlab_update_object', { id: first.id, inheritParams: ['offset'] })
+  assert.equal((await currentObject(first.id)).params.offset, 35)
+
+  // An independent tab receives library edits without changing its project.
+  const secondTab = await context.newPage()
+  await secondTab.goto(`${server.resolvedUrls.local[0]}?mcpPort=0#${secondProject.id}`)
+  await secondTab.waitForSelector('.stage canvas')
+  await secondTab.getByText('Узел с кронштейном', { exact: true }).first().click()
+  const offsetField = secondTab.getByLabel('Смещение', { exact: true })
+  assert.equal(await offsetField.inputValue(), '35')
+  const { definition: currentTemplate } = await callTool('kartlab_get_custom_object', { id: customId })
+  await callTool('kartlab_update_custom_object', {
+    id: customId, date: currentTemplate.date,
+    definition: { paramDefs: currentTemplate.paramDefs.map((p) => p.key === 'offset' ? { ...p, defaultValue: 42 } : p) },
+  })
+  await secondTab.waitForFunction(() => document.querySelector('input[aria-label="Смещение"]')?.value === '42')
+  await secondTab.goto(`${server.resolvedUrls.local[0]}?mcpPort=0`)
+  await secondTab.getByRole('button', { name: 'Конструктор объектов', exact: true }).first().click()
+  await secondTab.getByRole('button', { name: 'Создать объект', exact: true }).click()
+  await secondTab.getByLabel('Рабочая область 3D').waitFor()
+  for (const [label, dx] of [['Изменить ширину панели деталей', 35], ['Изменить ширину панели свойств', -35]]) {
+    const handle = secondTab.getByRole('separator', { name: label })
+    const before = Number(await handle.getAttribute('aria-valuenow'))
+    const box = await handle.boundingBox()
+    await secondTab.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await secondTab.mouse.down()
+    await secondTab.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2)
+    await secondTab.mouse.up()
+    assert.ok(Number(await handle.getAttribute('aria-valuenow')) > before)
+  }
+  const addToTemplate = async (label, y, z) => {
+    await secondTab.keyboard.press('o')
+    const modal = secondTab.locator('.modal')
+    await modal.getByRole('tab', { name: /^Объекты/ }).click()
+    await modal.locator('.catalog-card').getByText(label, { exact: true }).click()
+    await modal.getByRole('button', { name: 'Добавить в центр', exact: true }).click()
+    const position = secondTab.locator('.inspector section').filter({ hasText: 'Позиция' }).first()
+    for (const [axis, value] of [['Y', y], ['Z', z]]) {
+      const field = position.getByLabel(axis, { exact: true })
+      await field.fill(String(value))
+      await field.press('Enter')
+    }
+  }
+  await addToTemplate('Рычаги подвески', 0, 0)
+  await addToTemplate('Колесо', 243, 50)
+  await secondTab.locator('.tree-item', { hasText: 'Рычаги' }).first().click()
+  await secondTab.getByRole('button', { name: 'Авто-связать рядом', exact: true }).click()
+  await secondTab.keyboard.press('g')
+  await secondTab.keyboard.press('x')
+  await secondTab.keyboard.type('100')
+  await secondTab.keyboard.press('Enter')
+
+  await secondTab.getByRole('button', { name: 'Параметры шаблона', exact: true }).click()
+  await secondTab.getByRole('button', { name: 'Поля привязки', exact: true }).click()
+  await secondTab.getByTitle('Вывести «Позиция Y» в параметры шаблона').click()
+  await secondTab.getByRole('button', { name: 'Проверить параметры', exact: true }).click()
+  await secondTab.locator('.modal .catalog-preview canvas').waitFor()
+  await secondTab.keyboard.press('Escape')
+  await secondTab.getByRole('button', { name: 'Параметры шаблона', exact: true }).click()
+
+  await secondTab.keyboard.press('b')
+  const stage = await secondTab.getByLabel('Рабочая область 3D').boundingBox()
+  for (const [x, y] of [[0.22, 0.7], [0.76, 0.7], [0.33, 0.38], [0.64, 0.33]]) {
+    await secondTab.mouse.move(stage.x + x * stage.width, stage.y + y * stage.height)
+    await secondTab.mouse.click(stage.x + x * stage.width, stage.y + y * stage.height)
+  }
+  await secondTab.getByLabel('Название пользовательского объекта').fill('Редактор шаблона')
+  await secondTab.getByRole('button', { name: 'Сохранить шаблон' }).click()
+  await secondTab.getByText('Шаблон обновлён во всех проектах', { exact: true }).waitFor()
+  const editedTemplateId = new URL(secondTab.url()).hash.split('/')[1]
+  const { definition: editedTemplate } = await callTool('kartlab_get_custom_object', { id: editedTemplateId })
+  assert.equal(editedTemplate.parts[0].pts.length, 4)
+  assert.ok(editedTemplate.links.some((link) => link.a.kind === 'object' && link.b.kind === 'object'))
+  assert.ok(editedTemplate.items.every((item) => Math.abs(item.pos[0] - 100) < 1))
+  assert.equal(editedTemplate.bindings[0].targetProp, 'posY')
+  await secondTab.reload()
+  assert.equal(await secondTab.getByRole('separator', { name: 'Изменить ширину панели деталей' }).getAttribute('aria-valuenow'),
+    await secondTab.evaluate(() => localStorage.getItem('kartlab.panel.leftWidth')))
+  await secondTab.getByTitle('Выйти из конструктора').click()
+  await secondTab.getByRole('button', { name: 'Создать объект', exact: true }).click()
+  await secondTab.getByRole('button', { name: 'Пример: Подвеска', exact: true }).click()
+  await secondTab.getByLabel('Название пользовательского объекта').fill('Подвеска из конструктора')
+  await secondTab.getByRole('button', { name: 'Сохранить шаблон' }).click()
+  await secondTab.getByText('Шаблон обновлён во всех проектах', { exact: true }).waitFor()
+  await secondTab.getByTitle('Выйти из конструктора').click()
+  await secondTab.getByText('Подвеска из конструктора', { exact: true }).waitFor()
+  await secondTab.goto(`${server.resolvedUrls.local[0]}?mcpPort=0#${secondProject.id}`)
+  await secondTab.getByTitle('Добавить в раздел «Свои объекты»').click()
+  await secondTab.getByText('Подвеска из конструктора', { exact: true }).first().click()
+  await secondTab.getByRole('group', { name: 'Колесо и тормоз' }).waitFor()
+  await secondTab.getByRole('button', { name: 'Добавить в центр', exact: true }).click()
+  await secondTab.locator('.tree-item').filter({ hasText: 'Подвеска из конструктора' }).waitFor()
+  await secondTab.close()
+  await page.reload()
+  await page.waitForSelector('.stage canvas')
+  assert.equal((await currentObject(first.id)).params.wall, 4)
+  assert.equal((await currentObject(first.id)).params.offset, 42)
   assert.deepEqual(errors, [])
-  console.log('MCP tests passed (52 tools verified)')
+  console.log('MCP tests passed (56 tools and a shared parametric library verified)')
 } finally {
   await browser?.close()
   rl.close()

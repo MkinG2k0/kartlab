@@ -28,8 +28,9 @@ import { chainPath, sprocketProfile, axleProfile, driveError } from './drive'
 import { lowerEye, steeringTip } from './suspension'
 import { armMountDepth, pivotBushingMateMetrics, pivotBushingMetrics, rearSwingarmLayout } from './assemblies'
 import { normalizeObjectParams } from './sceneObjects'
+import { customObjectJointRules, evaluateCustomObject, getCustomObjectDef } from './customObjects'
 import { buildLongitudinalRibIntervals, resolveSkidPlateFrame } from './skidPlate'
-import { type Ends, type Trim, type Plan, endDirection } from './joints'
+import { type Ends, type Trim, type Plan, endDirection, planJoints } from './joints'
 
 const empty: Ends = [{}, {}]
 const sides = [0, 1] as const
@@ -363,6 +364,25 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
   }
   let shape: Shape3D
   switch (obj.type) {
+    case 'custom': {
+      const def = getCustomObjectDef(obj.customId)
+      if (!def) throw Error('Шаблон пользовательского объекта не найден')
+      const ev = evaluateCustomObject(def, obj.params, obj.color, obj.customMirrorFlip)
+      const solids: Shape3D[] = []
+      for (const item of ev.items) {
+        solids.push(buildSceneObjectCad(item, ev.parts))
+      }
+      if (ev.parts.length) {
+        const subPlan = planJoints(ev.parts, customObjectJointRules(def))
+        const buildSubPart = builder(ev.parts, subPlan)
+        for (const pt of ev.parts) {
+          solids.push(buildSubPart(pt))
+        }
+      }
+      if (!solids.length) throw Error('Пользовательский объект не содержит видимой геометрии')
+      shape = (solids.length === 1 ? solids[0] : makeCompound(solids)) as Shape3D
+      break
+    }
     case 'sprocket': {
       const solids = [toothedDisk(sprocketProfile(p), p.thickness)]
       if (p.hubWidth > p.thickness) {

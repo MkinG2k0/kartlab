@@ -12,6 +12,7 @@ import {
   type SceneObjectType,
 } from './model'
 import { fitShockToEndpoints, objectQuaternion, objectSnapPoints, shockEndpoints, syncObjectMirrors } from './sceneObjects'
+import { getCustomObjectDef } from './customObjects'
 
 export type NodeRole =
   | 'hub'
@@ -180,7 +181,8 @@ export function resolveLinkNodePos(
     const obj = objects.find((o) => o.id === node.id)
     if (!obj) return null
     const sp = objectSnapPoints(obj, parts).find((s) => s.label === node.node)
-    return sp ? sp.point.clone() : new T.Vector3(...obj.pos)
+    if (sp) return sp.point.clone()
+    return obj.type === 'custom' ? null : new T.Vector3(...obj.pos)
   }
   const part = parts.find((p) => p.id === node.id)
   if (!part) return null
@@ -206,7 +208,9 @@ export function sanitizeObjectLinks(
     if (!n || typeof n.id !== 'string') return false
     if (n.kind === 'object') {
       const o = objById.get(n.id)
-      return Boolean(o && typeof n.node === 'string' && objectSnapPoints(o, parts).some((s) => s.label === n.node))
+      if (!o || typeof n.node !== 'string') return false
+      return objectSnapPoints(o, parts).some((s) => s.label === n.node) ||
+        (o.type === 'custom' && Boolean(getCustomObjectDef(o.customId)?.snapPoints?.some((sp) => sp.label === n.node)))
     }
     if (n.kind === 'part') {
       const pt = partById.get(n.id)

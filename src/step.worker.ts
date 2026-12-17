@@ -2,16 +2,25 @@ import init from 'replicad-opencascadejs'
 import wasm from 'replicad-opencascadejs/wasm?url'
 import { setOC, makeCompound, type Shape3D } from 'replicad'
 import { builder, buildSceneObjectCad } from './cad'
+import { setCustomObjectRegistry } from './customObjects'
 import { planJoints, type CadResult } from './joints'
-import type { Part, JointRule, SceneObject } from './model'
+import type { Part, JointRule, SceneObject, CustomObjectDef } from './model'
 
 self.onmessage = async ({
   data,
 }: {
-  data: { parts: Part[]; objects?: SceneObject[]; rules: JointRule[]; step: boolean; changed?: Set<string> }
+  data: {
+    parts: Part[]
+    objects?: SceneObject[]
+    rules: JointRule[]
+    step: boolean
+    changed?: Set<string>
+    customObjects?: CustomObjectDef[]
+  }
 }) => {
   let current = ''
   try {
+    setCustomObjectRegistry(data.customObjects ?? [])
     setOC(await init({ locateFile: () => wasm }))
     const { parts, objects = [], rules, step } = data
     const plan = planJoints(parts, rules)

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   ArrowLeft,
+  Blocks,
   Box,
   Check,
   ChevronDown,
@@ -89,10 +90,12 @@ import {
   vec,
   xyz,
   type Coord,
+  type CustomObjectDef,
   type Part,
   type Profile,
   type Project,
 } from './model'
+import { createCustomObjectFromSelection } from './customObjects'
 import {
   fitShockToEndpoints,
   getCatalogEntry,
@@ -238,7 +241,7 @@ function Num({
         inputMode="decimal"
         readOnly={readonly}
         placeholder={mixed ? '—' : undefined}
-        value={raw ?? (mixed ? '' : fmt(value, 6))}
+        value={raw ?? (mixed ? '' : fmt(value))}
         onChange={(e) => change(e.target.value)}
         onFocus={(e) => {
           skip.current = false
@@ -322,11 +325,21 @@ type Props = {
   save: (p: Project) => void
   failed: boolean
   back: () => void
-  openReport: () => void
+  openReport?: () => void
+  customObjects: CustomObjectDef[]
+  onOpenCustomBuilder: (customId?: string, newDef?: CustomObjectDef) => void
   mcpStatus?: McpStatusInfo
   mcpLogCount?: number
   onOpenMcp?: () => void
   registerMcpEditor?: (api: McpEditorApi | null) => void
+  template?: {
+    points?: CustomObjectDef['snapPoints']
+    leftFooter?: ReactNode
+    inspector: ReactNode
+    showInspector: boolean
+    toggleInspector: () => void
+    onSelection: (ids: Set<string>) => void
+  }
 }
 type FilletTarget = {
   partId: string
@@ -407,19 +420,30 @@ export default function Editor({
   failed,
   back,
   openReport,
+  customObjects,
+  onOpenCustomBuilder,
   mcpStatus,
   mcpLogCount = 0,
   onOpenMcp,
   registerMcpEditor,
+  template,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const viewport = useRef<View | null>(null)
   const [rotation, setRotation] = useState<Rotation>()
   const [tool, setTool] = useState<Tool>('select'),
     [sel, select] = useState(emptySets)
+  const onTemplateSelection = template?.onSelection
+  useEffect(() => onTemplateSelection?.(sel), [onTemplateSelection, sel])
   const [fold, collapse] = useState(emptySets)
   const [left, toggleLeft] = useState(window.innerWidth > 1000),
     [right, toggleRight] = useState(window.innerWidth > 760)
+  const showTemplateInspector = template?.showInspector
+  useEffect(() => {
+    if (!showTemplateInspector) return
+    toggleRight(true)
+    if (window.innerWidth <= 760) toggleLeft(false)
+  }, [showTemplateInspector])
   const [leftWidth, setLeftWidth] = useState(() =>
     loadPanelWidth('kartlab.panel.leftWidth', defaultLeftWidth(), LEFT_PANEL_MIN, LEFT_PANEL_MAX),
   )
@@ -505,14 +529,17 @@ export default function Editor({
   const [coords, setCoords] = useState<Coord>([0, 0, 0])
   const timeout = useRef<number>(0)
   const sliderUndoRef = useRef<Project | null>(null)
-  const [hist, setHist] = useState<History>(() => loadHistory(p.id))
+  const [hist, setHist] = useState<History>(() => template ? { undo: [], redo: [] } : loadHistory(p.id))
+  const persistHistory = (next: History) => {
+    if (!template) saveHistory(p.id, next)
+  }
   const loadedId = useRef(p.id)
   useEffect(() => {
     if (loadedId.current !== p.id) {
       loadedId.current = p.id
       sliderUndoRef.current = null
       setFilletDraft(null)
-      setHist(loadHistory(p.id))
+      setHist(template ? { undo: [], redo: [] } : loadHistory(p.id))
     }
   }, [p.id])
   const [noGL, setNoGL] = useState(false)
@@ -581,7 +608,10 @@ export default function Editor({
   const [kinBookmarks, setKinBookmarks] = useState<number[]>([])
   const [secBookmarks, setSecBookmarks] = useState<number[]>([])
   const wheelDragBaseRef = useRef(0)
-  const objects = p.objects ?? EMPTY_OBJECTS
+  const objects = useMemo(() => {
+    const list = p.objects ?? EMPTY_OBJECTS
+    return list.some((o) => o.type === 'custom') ? [...list] : list
+  }, [p.objects, customObjects])
   const modelBounds = useMemo(() => computeModelBounds(p.parts, objects), [p.parts, objects])
   const secAxIdx = section.axis === 'Y' ? 1 : section.axis === 'Z' ? 2 : 0
   const secMin = modelBounds.min[secAxIdx]
@@ -987,6 +1017,15 @@ export default function Editor({
     warn(text)
     timeout.current = window.setTimeout(() => warn(''), 3400)
   }
+  function saveSelectionAsObject(name?: string) {
+    if (selectedObjs.some((object) => object.type === 'custom' ||
+      object.sourcePartIds?.some((id) => !sel.has(id)))) {
+      message('Выберите трубы и встроенные объекты без внешних зависимостей')
+      return
+    }
+    const def = createCustomObjectFromSelection(name || `Свой объект ${customObjects.length + 1}`, selected, selectedObjs, p)
+    onOpenCustomBuilder(def.id, def)
+  }
   function commit(change: Partial<Project>, fromMcp = false) {
     sliderUndoRef.current = null
     setFilletDraft(null)
@@ -1046,7 +1085,7 @@ export default function Editor({
     }
     const nextHist: History = { undo: [...hist.undo, p].slice(-MAX_HISTORY), redo: [] }
     setHist(nextHist)
-    saveHistory(p.id, nextHist)
+    persistHistory(nextHist)
     save(next)
   }
   function history(forward = false) {
@@ -1064,7 +1103,7 @@ export default function Editor({
       sliderUndoRef.current = null
       const nextHist: History = { undo: hist.undo, redo: [...hist.redo, p].slice(-MAX_HISTORY) }
       setHist(nextHist)
-      saveHistory(p.id, nextHist)
+      persistHistory(nextHist)
       reset()
       save({ ...start, date: Date.now() })
       return
@@ -1077,7 +1116,7 @@ export default function Editor({
       ? { undo: [...hist.undo, p].slice(-MAX_HISTORY), redo: hist.redo.slice(0, -1) }
       : { undo: hist.undo.slice(0, -1), redo: [...hist.redo, p].slice(-MAX_HISTORY) }
     setHist(nextHist)
-    saveHistory(p.id, nextHist)
+    persistHistory(nextHist)
     reset()
     save({ ...target, date: Date.now() })
   }
@@ -1679,7 +1718,7 @@ export default function Editor({
     if (!start) return
     const nextHist: History = { undo: [...hist.undo, start].slice(-MAX_HISTORY), redo: [] }
     setHist(nextHist)
-    saveHistory(p.id, nextHist)
+    persistHistory(nextHist)
   }
   function ungroupSelection() {
     commit({
@@ -2117,7 +2156,7 @@ export default function Editor({
     if (filletDraft) {
       const nextHist: History = { undo: [...hist.undo, src].slice(-MAX_HISTORY), redo: [] }
       setHist(nextHist)
-      saveHistory(p.id, nextHist)
+      persistHistory(nextHist)
       setFilletDraft(null)
       save(res.cleanProject)
     } else {
@@ -2180,7 +2219,7 @@ export default function Editor({
     const base = filletDraft.base
     const nextHist: History = { undo: [...hist.undo, base].slice(-MAX_HISTORY), redo: [] }
     setHist(nextHist)
-    saveHistory(p.id, nextHist)
+    persistHistory(nextHist)
     setFilletDraft(null)
     save({ ...p, date: Date.now() })
   }
@@ -2333,6 +2372,7 @@ export default function Editor({
     moveTarget,
     pins: p.pins ?? EMPTY_PINS,
     links: p.links ?? EMPTY_LINKS,
+    constructionPoints: template?.points,
     section,
     assembly: assemblyVisual,
     onSectionOffset: (offset: number) => setSection((prev) => ({ ...prev, offset })),
@@ -2701,7 +2741,7 @@ export default function Editor({
   }
   function objRow(o: SceneObject) {
     const peerName = o.mirror ? objects.find((t) => t.id === o.mirror!.peer)?.name : undefined
-    const entry = getCatalogEntry(o.type)
+    const entry = getCatalogEntry(o.type, o.customId)
     const [sx, sy, sz] = objectSize(o)
     return (
       <div
@@ -2955,7 +2995,7 @@ export default function Editor({
       return next
     },
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     registerMcpEditor?.({
       getProject: () => mcpApiRef.current!.getProject(),
       workspace: args => mcpApiRef.current!.workspace(args),
@@ -3028,18 +3068,32 @@ export default function Editor({
   return (
     <div className="editor">
       <header className="ed-head flex items-center">
-        <button className="icon" title="К проектам" onClick={back}>
-          <ArrowLeft />
-        </button>
-        <img src="/mark.svg" alt="" width="31" />
-        <button className="project-title" onClick={() => open('name')} title="Переименовать проект">
-          <span>{p.name}</span>
-          <Pencil />
-        </button>
-        <span className={'save-status ' + (failed ? 'warning' : '')}>
-          {!failed && <Check />}
-          {failed ? 'Ошибка сохранения' : 'Локально'}
-        </span>
+        {!template && (
+          <>
+            <button className="icon" title="К проектам" onClick={back}>
+              <ArrowLeft />
+            </button>
+            <img src="/mark.svg" alt="" width="31" />
+            <button className="project-title" onClick={() => open('name')} title="Переименовать проект">
+              <span>{p.name}</span>
+              <Pencil />
+            </button>
+            <span className={'save-status ' + (failed ? 'warning' : '')}>
+              {!failed && <Check />}
+              {failed ? 'Ошибка сохранения' : 'Локально'}
+            </span>
+          </>
+        )}
+        {template && (
+          <button
+            type="button"
+            className={'btn' + (template.showInspector ? ' primary' : '')}
+            aria-pressed={template.showInspector}
+            onClick={template.toggleInspector}
+          >
+            Параметры шаблона
+          </button>
+        )}
         {mcpStatus && mcpStatus.port !== null && (
           <button
             type="button"
@@ -3106,10 +3160,10 @@ export default function Editor({
             <ScanEye />
             Инспекция
           </button>
-          <button className="btn" onClick={openReport} title="Отчёт по материалу и резке">
+          {openReport && <button className="btn" onClick={openReport} title="Отчёт по материалу и резке">
             <FileText />
             Отчёт
-          </button>
+          </button>}
           <button className="btn primary" onClick={() => open('export')}>
             <Download />
             Экспорт
@@ -3604,6 +3658,7 @@ export default function Editor({
                 [
                   ['primitive', 'Примитивы', objects.filter((o) => !o.group && o.category === 'primitive')],
                   ['object', 'Объекты', objects.filter((o) => !o.group && o.category === 'object')],
+                  ['custom', 'Свои объекты', objects.filter((o) => !o.group && o.category === 'custom')],
                 ] as const
               ).map(([cat, title, list]) =>
                 list.length > 0 ? (
@@ -3690,7 +3745,6 @@ export default function Editor({
                 <b>
                   {fmt(
                     total.reduce((n, x) => n + partLength(x), 0),
-                    2,
                   )}{' '}
                   мм
                 </b>
@@ -3698,6 +3752,7 @@ export default function Editor({
             </div>
               </>
             )}
+            {template?.leftFooter}
           </aside>
         )}
         {left && (
@@ -4367,9 +4422,9 @@ export default function Editor({
                             ) : null}
                           </span>
                           <b>
-                            {t.armAngleDeg >= 0 ? `+${t.armAngleDeg}` : t.armAngleDeg}°
+                            {t.armAngleDeg >= 0 ? '+' : ''}{fmt(t.armAngleDeg)}°
                             {t.shockDeltaMm !== undefined && (
-                              <> · Аморт: {t.shockDeltaMm >= 0 ? `+${t.shockDeltaMm}` : t.shockDeltaMm} мм</>
+                              <> · Аморт: {t.shockDeltaMm >= 0 ? '+' : ''}{fmt(t.shockDeltaMm)} мм</>
                             )}
                           </b>
                           {t.bottomedOut && <em className="inspect-warn">Пробой!</em>}
@@ -4661,6 +4716,7 @@ export default function Editor({
         )}
         {right && (
           <aside className="inspector">
+            {template?.showInspector ? template.inspector : <>
             <header>
               <h2>
                 {tool === 'pen'
@@ -4690,12 +4746,12 @@ export default function Editor({
               <>
                 <section className="ins-name">
                   <div className="obj-head">
-                    <span className={'cat-badge' + (placing.category === 'object' ? ' is-object' : '')}>
-                      {placing.category === 'primitive' ? 'Примитив' : 'Объект'}
+                    <span className={'cat-badge' + (placing.category === 'object' || placing.category === 'custom' ? ' is-object' : '')}>
+                      {placing.category === 'primitive' ? 'Примитив' : placing.category === 'custom' ? 'Свой объект' : 'Объект'}
                     </span>
                     <strong>{placing.name}</strong>
                   </div>
-                  <p>{getCatalogEntry(placing.type).label}</p>
+                  <p>{getCatalogEntry(placing.type, placing.customId).label}</p>
                 </section>
                 <section>
                   <h3>Координаты точки</h3>
@@ -4713,8 +4769,9 @@ export default function Editor({
               </>
             ) : singleObj ? (
               (() => {
-                const entry = getCatalogEntry(singleObj.type)
-                const normParams = normalizeObjectParams(singleObj.type, singleObj.params)
+                const entry = getCatalogEntry(singleObj.type, singleObj.customId)
+                const normParams = normalizeObjectParams(singleObj.type, singleObj.params, singleObj.customId)
+                const instanceParams = singleObj.type === 'custom' ? singleObj.params : normParams
                 const [sx, sy, sz] = objectSize(singleObj, p.parts)
                 const plateFrame = singleObj.type === 'skid_plate' ? resolveSkidPlateFrame(singleObj, p.parts) : null
                 const isLinkedPlate = singleObj.type === 'skid_plate' && Boolean(singleObj.sourcePartIds?.length)
@@ -4764,8 +4821,8 @@ export default function Editor({
                   <>
                     <section className="ins-name">
                       <div className="obj-meta-row">
-                        <span className={'cat-badge' + (singleObj.category === 'object' ? ' is-object' : '')}>
-                          {singleObj.category === 'primitive' ? 'Примитив' : 'Объект'}
+                        <span className={'cat-badge' + (singleObj.category === 'object' || singleObj.category === 'custom' ? ' is-object' : '')}>
+                          {singleObj.category === 'primitive' ? 'Примитив' : singleObj.category === 'custom' ? 'Свой объект' : 'Объект'}
                         </span>
                         <span className="obj-type-label">{entry.label}</span>
                       </div>
@@ -4779,6 +4836,17 @@ export default function Editor({
                           {fmt(sx, 1)} × {fmt(sy, 1)} × {fmt(sz, 1)} мм
                         </b>
                       </div>
+                      {singleObj.type === 'custom' && singleObj.customId && (
+                        <button
+                          type="button"
+                          className="btn wide mt-2"
+                          title="Изменить шаблон в конструкторе объектов (обновится во всех проектах)"
+                          onClick={() => onOpenCustomBuilder(singleObj.customId)}
+                        >
+                          <Blocks size={16} />
+                          Редактировать шаблон
+                        </button>
+                      )}
                       {singleObj.mirror && (
                         <div className="sym-link-box">
                           <span>
@@ -4882,7 +4950,7 @@ export default function Editor({
                               <option key={o.id} value={o.id}>{o.name} · {o.type==='gearbox'?'выход':'вал'}</option>
                             ))}
                           </select>
-                          <p>Делительный Ø {fmt(pitchDiameter(normParams.teeth,normParams.pitch),2)} мм · Наружный Ø {fmt(outerFactor(normParams.teeth)*normParams.pitch,2)} мм</p>
+                          <p>Делительный Ø {fmt(pitchDiameter(normParams.teeth,normParams.pitch))} мм · Наружный Ø {fmt(outerFactor(normParams.teeth)*normParams.pitch)} мм</p>
                           {shaft && shaft.params.shaftDiameter!==normParams.boreDiameter &&
                             <small className="drive-warning">Вал Ø {fmt(shaft.params.shaftDiameter)} мм. Проверьте посадочный диаметр.</small>}
                         </div>
@@ -4905,7 +4973,7 @@ export default function Editor({
                           </div>
                           {centers.map((label,i)=>(
                             <div key={label} className="drive-mate">
-                              <span className="sub-label">{label} · Ø {fmt(i?normParams.diameterB:normParams.diameterA,2)} мм</span>
+                              <span className="sub-label">{label} · Ø {fmt(i?normParams.diameterB:normParams.diameterA)} мм</span>
                               <select className="field route-kind-select" aria-label={'Привязка · '+label}
                                 value={chainMates[i]?.id??''} onChange={e=>bindDrive(label,e.target.value)}>
                                 <option value="">Свободный центр</option>
@@ -4927,16 +4995,16 @@ export default function Editor({
                             setPlacingTwoPoint(true)
                           }}><Crosshair/>По двум звёздам</button>
                           <div className="drive-stats">
-                            <span>Межосевое <b>{fmt(normParams.centerDistance,2)} мм</b></span>
-                            <span>Без провиса <b>{fmt(path.minimum,2)} мм</b></span>
-                            <span>По контуру <b>{fmt(path.length,2)} мм</b></span>
+                            <span>Межосевое <b>{fmt(normParams.centerDistance)} мм</b></span>
+                            <span>Без провиса <b>{fmt(path.minimum)} мм</b></span>
+                            <span>По контуру <b>{fmt(path.length)} мм</b></span>
                             <span>Звеньев ≈ <b>{path.count}</b></span>
                             {coupled && <span>Передаточное число <b>{fmt((chainMates[1]!.params.teeth??chainMates[1]!.params.sprocketTeeth)/(chainMates[0]!.params.teeth??chainMates[0]!.params.sprocketTeeth),3)}</b></span>}
                           </div>
                           <button type="button" className="btn wide" onClick={()=>patchObjects({params:{...normParams,length:normParams.length?0:evenLinks*normParams.pitch}})}>
-                            {normParams.length ? 'Вернуть автоподбор длины' : <>Задать {evenLinks} зв. · {fmt(evenLinks*normParams.pitch,2)} мм</>}
+                            {normParams.length ? 'Вернуть автоподбор длины' : <>Задать {evenLinks} зв. · {fmt(evenLinks*normParams.pitch)} мм</>}
                           </button>
-                          {normParams.length>0 && normParams.length<path.minimum-0.01 && <small className="drive-warning">Не хватает {fmt(path.minimum-normParams.length,2)} мм. Показана натянутая цепь.</small>}
+                          {normParams.length>0 && normParams.length<path.minimum-0.01 && <small className="drive-warning">Не хватает {fmt(path.minimum-normParams.length)} мм. Показана натянутая цепь.</small>}
                           {path.target>path.length+0.01 && <small className="drive-warning">Превышен предел провисания. Уменьшите длину.</small>}
                           {skew && <small className="drive-warning">Звёзды смещены друг относительно друга. Совместите плоскости венцов.</small>}
                           {clash && <small className="drive-warning">Венец шире зазора между пластинами.</small>}
@@ -4985,9 +5053,74 @@ export default function Editor({
                           if (singleObj.type==='chain' && (
                             (f.key==='diameterA'&&chainMates[0]) || (f.key==='diameterB'&&chainMates[1]) ||
                             (f.key==='centerDistance'&&chainMates.every(Boolean)) || (f.key==='pitch'&&chainMates.some(Boolean))
-                          )) return <Num key={f.key} label={f.label} unit={f.unit} value={Number(normParams[f.key].toFixed(3))} readonly set={()=>{}}/>
+                          )) return <Num key={f.key} label={f.label} unit={f.unit} value={normParams[f.key]} readonly set={()=>{}}/>
                           if (isLinkedPlate && (f.key === 'w' || f.key === 'd')) return null
                           const cur = normParams[f.key] ?? entry.defaults[f.key]
+                          if (f.kind === 'toggle') {
+                            const on = cur >= 0.5
+                            return (
+                              <div
+                                key={singleObj.id + ':' + f.key}
+                                className="param-field"
+                                onMouseEnter={() => setHoveredParam({ objectId: singleObj.id, key: f.key })}
+                                onMouseLeave={() =>
+                                  setHoveredParam((prev) =>
+                                    prev?.objectId === singleObj.id && prev.key === f.key ? null : prev,
+                                  )
+                                }
+                              >
+                                <div className="param-toggle-row">
+                                  <span>{f.label}</span>
+                                  <div className="switch param-toggle-seg" role="group" aria-label={f.label}>
+                                    <button
+                                      type="button"
+                                      className={!on ? 'on' : ''}
+                                      onClick={() => patchObjects({ params: { ...instanceParams, [f.key]: 0 } })}
+                                    >
+                                      Нет
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className={on ? 'on' : ''}
+                                      onClick={() => patchObjects({ params: { ...instanceParams, [f.key]: 1 } })}
+                                    >
+                                      Да
+                                    </button>
+                                  </div>
+                                </div>
+                                {f.hint && <small className="param-hint">{f.hint}</small>}
+                              </div>
+                            )
+                          }
+                          if (f.kind === 'choice' && f.options?.length) {
+                            return (
+                              <div
+                                key={singleObj.id + ':' + f.key}
+                                className="param-field"
+                                onMouseEnter={() => setHoveredParam({ objectId: singleObj.id, key: f.key })}
+                                onMouseLeave={() =>
+                                  setHoveredParam((prev) =>
+                                    prev?.objectId === singleObj.id && prev.key === f.key ? null : prev,
+                                  )
+                                }
+                              >
+                                <span className="sub-label">{f.label}</span>
+                                <div className="plate-quick-seg" role="group" aria-label={f.label}>
+                                  {f.options.map((opt) => (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      className={Math.round(cur) === opt.value ? 'on' : ''}
+                                      onClick={() => patchObjects({ params: { ...instanceParams, [f.key]: opt.value } })}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {f.hint && <small className="param-hint">{f.hint}</small>}
+                              </div>
+                            )
+                          }
                           const b = sliderBounds(singleObj.type, f, normParams)
                           const clamped = Math.min(b.max, Math.max(b.min, cur))
                           const pct = b.max > b.min ? ((clamped - b.min) / (b.max - b.min)) * 100 : 0
@@ -5009,12 +5142,12 @@ export default function Editor({
                                 set={(v) => {
                                   const val = f.integer ? Math.round(v) : v
                                   const nextParams = { ...normParams, [f.key]: val }
-                                  const err = validateObjectParams(singleObj.type, nextParams)
+                                  const err = validateObjectParams(singleObj.type, nextParams, singleObj.customId)
                                   if (err) {
                                     message(err)
                                     return
                                   }
-                                  patchObjects({ params: nextParams })
+                                  patchObjects({ params: { ...instanceParams, [f.key]: val } })
                                 }}
                               />
                               <input
@@ -5030,8 +5163,8 @@ export default function Editor({
                                   const rawVal = Number(e.target.value)
                                   const val = f.integer ? Math.round(rawVal) : rawVal
                                   const nextParams = { ...normParams, [f.key]: val }
-                                  if (validateObjectParams(singleObj.type, nextParams)) return
-                                  previewObjectParams(nextParams)
+                                  if (validateObjectParams(singleObj.type, nextParams, singleObj.customId)) return
+                                  previewObjectParams({ ...instanceParams, [f.key]: val })
                                 }}
                                 onPointerUp={commitSliderUndo}
                                 onBlur={commitSliderUndo}
@@ -5043,6 +5176,11 @@ export default function Editor({
                         })}
                       </div>
                     </section>
+                    {singleObj.type === 'custom' && Object.keys(singleObj.params).length > 0 && (
+                      <button type="button" className="btn wide" onClick={() => patchObjects({ params: {} })}>
+                        Сбросить параметры к шаблону
+                      </button>
+                    )}
                     {isLinkedPlate && plateFrame ? (
                       <section>
                         <h3>Положение по линиям</h3>
@@ -5365,6 +5503,13 @@ export default function Editor({
                       Убрать из группы
                     </button>
                   )}
+                  {!template && <button
+                    className="btn wide"
+                    onClick={() => saveSelectionAsObject(wholeGroup ? p.groups[wholeGroup] : undefined)}
+                  >
+                    <Blocks size={16} />
+                    Сохранить как свой объект
+                  </button>}
                 </section>
               </>
             ) : (
@@ -5539,13 +5684,13 @@ export default function Editor({
                             />
                             <small className="param-hint">
                               {minR === null
-                                ? `Прямая линия · Мин. радиус ≥ ${limitR} мм`
-                                : `Мин. радиус гиба: R${fmt(minR, 1)} мм (норма ≥ ${limitR} мм)`}
+                                ? `Прямая линия · Мин. радиус ≥ ${fmt(limitR)} мм`
+                                : `Мин. радиус гиба: R${fmt(minR, 1)} мм (норма ≥ ${fmt(limitR)} мм)`}
                             </small>
                           </div>
                           {minR !== null && minR < limitR && (
                             <p className="route-warn">
-                              Слишком крутой изгиб: R{fmt(minR, 1)} &lt; {limitR} мм (возможен залом)
+                              Слишком крутой изгиб: R{fmt(minR, 1)} &lt; {fmt(limitR)} мм (возможен залом)
                             </p>
                           )}
                         </div>
@@ -5571,7 +5716,7 @@ export default function Editor({
                         Круг
                       </button>
                     </div>
-                    {selected.some((x) => spec(x) !== spec(current)) && (
+                    {selected.some((x) => spec(x, 3) !== spec(current, 3)) && (
                       <p>Показано сечение первой детали. Изменения применятся ко всем выбранным.</p>
                     )}
                     <div className="section-fields">
@@ -6302,6 +6447,16 @@ export default function Editor({
                       <button
                         className="btn wide"
                         onClick={() => {
+                          changeAddTab('custom')
+                          open('addObject')
+                        }}
+                      >
+                        <Blocks />
+                        Свои объекты
+                      </button>
+                      <button
+                        className="btn wide"
+                        onClick={() => {
                           changeAddTab('route')
                           open('addObject')
                         }}
@@ -6323,10 +6478,18 @@ export default function Editor({
                         Убрать из группы
                       </button>
                     )}
+                    {!template && <button
+                      className="btn wide"
+                      onClick={() => saveSelectionAsObject(wholeGroup ? p.groups[wholeGroup] : single?.name)}
+                    >
+                      <Blocks size={16} />
+                      Сохранить как свой объект
+                    </button>}
                   </section>
                 )}
               </>
             )}
+            </>}
           </aside>
         )}
       </main>
@@ -6393,8 +6556,11 @@ export default function Editor({
           initialTab={addTab}
           existingObjects={objects}
           existingParts={p.parts}
+          customObjects={customObjects}
+          allowCustom={!template}
           selectedPartIds={selected.filter((x) => !x.route).map((x) => x.id)}
           onTabChange={changeAddTab}
+          onOpenBuilder={(customId) => onOpenCustomBuilder(customId)}
           close={close}
           onAddNow={(draft) => {
             const n = normal(settings.plane)
@@ -6479,7 +6645,7 @@ export default function Editor({
                 }
                 onClick={() => {
                   if (key === 'json') {
-                    backup(p)
+                    backup(p, customObjects)
                     close()
                   } else exportFile(key)
                 }}

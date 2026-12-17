@@ -1,5 +1,5 @@
 import { Vector2, Vector3, LineCurve3 } from 'three'
-import { anchors, bezier, segments, vec, type Part, type SceneObject } from './model'
+import { anchors, bezier, segments, vec, type CustomSnapPoint, type Part, type SceneObject } from './model'
 import { objectSnapPoints } from './sceneObjects'
 
 // Cache model-space samples. Only the projection changes when the camera moves.
@@ -30,6 +30,7 @@ export function findGuide(
   cursor: Vector2,
   ignore?: string,
   objects: SceneObject[] = [],
+  constructionPoints: CustomSnapPoint[] = [],
 ): Hit | undefined {
   const visible = parts.filter((p) => !p.hidden && p.id !== ignore)
   let best: Hit | undefined,
@@ -41,6 +42,14 @@ export function findGuide(
         best = { point, id: part.id, label: 'Узел' }
         distance = d
       }
+    }
+  }
+  for (const anchor of constructionPoints) {
+    const point = vec(anchor.pos)
+    const d = project(point).distanceToSquared(cursor)
+    if (d < distance) {
+      best = { point, id: anchor.id, label: anchor.label }
+      distance = d
     }
   }
   if (best) return best

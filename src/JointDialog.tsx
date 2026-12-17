@@ -23,10 +23,10 @@ export function JointDialog({ project, selected, close, apply, warnings, retry }
   const [all, setAll] = useState(selected.size === 0)
   const [ids, order] = useState(local?.ids ?? [...selected])
   const [rule, set] = useState<JointRule>(local ?? global ?? defaults)
-  const [gap, enter] = useState(fmt(rule.gap, 6))
+  const [gap, enter] = useState<string>()
   const names = new Map(project.parts.map((p) => [p.id, p.name]))
-  const value = Number(gap.replace(',', '.'))
-  const ok = gap.trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 100
+  const value = gap === undefined ? rule.gap : Number(gap.replace(',', '.'))
+  const ok = gap?.trim() !== '' && Number.isFinite(value) && value >= 0 && value <= 100
   const options: JointRule = {
     ids: all ? undefined : ids,
     mode: all ? 'auto' : rule.mode,
@@ -51,7 +51,7 @@ export function JointDialog({ project, selected, close, apply, warnings, retry }
     const next = full ? (global ?? defaults) : (local ?? global ?? defaults)
     setAll(full)
     set(next)
-    enter(fmt(next.gap, 6))
+    enter(undefined)
   }
   return (
     <Modal title="Обработка стыков" close={close}>
@@ -124,7 +124,7 @@ export function JointDialog({ project, selected, close, apply, warnings, retry }
             inputMode="decimal"
             aria-label="Зазор, мм"
             aria-invalid={!ok}
-            value={gap}
+            value={gap ?? fmt(rule.gap)}
             onChange={(e) => enter(e.target.value)}
           />
         </label>
@@ -153,7 +153,7 @@ export function JointDialog({ project, selected, close, apply, warnings, retry }
               <div key={i}>
                 {names}
                 <br />
-                XYZ　{point.map((n) => fmt(n, 3)).join('　')} мм
+                XYZ　{point.map((n) => fmt(n)).join('　')} мм
               </div>
             ))}
           </details>

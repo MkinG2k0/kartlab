@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as T from 'three'
-import { fmt, type Part, type RouteKind, type SceneObject, type SceneObjectType } from './model'
+import { fmt, type CustomObjectDef, type Part, type RouteKind, type SceneObject, type SceneObjectType } from './model'
 import { buildSceneObjectMesh, getCatalogEntry, objectSize } from './sceneObjects'
 import { member } from './mesh'
 import { makeSampleRoutePart } from './routes'
@@ -8,6 +8,8 @@ import { buildParamHoverGuide } from './paramGuide'
 
 type Props = {
   type: SceneObjectType
+  customId?: string
+  customDefinition?: CustomObjectDef
   params: Record<string, number>
   color: string
   opacity: number
@@ -47,6 +49,8 @@ function chooseGridStep(maxDim: number): number {
 
 export function ObjectPreview3D({
   type,
+  customId,
+  customDefinition,
   params,
   color,
   opacity,
@@ -60,12 +64,13 @@ export function ObjectPreview3D({
   const [noGL, setNoGL] = useState(false)
   const [dims, setDims] = useState<[number, number, number]>(() => {
     if (routePreview) return [340, 100, 50]
-    const entry = getCatalogEntry(type)
+    const entry = getCatalogEntry(type, customId)
     const obj: SceneObject = {
       id: 'preview',
       name: '',
       category: entry.category,
       type,
+      ...(type === 'custom' && customId ? { customId } : {}),
       pos: [0, 0, 0],
       rot: [0, 0, 0],
       params,
@@ -265,12 +270,13 @@ export function ObjectPreview3D({
 
   useEffect(() => {
     const hasRoute = routeKind !== undefined && routeDiameter !== undefined && routeColor !== undefined
-    const entry = getCatalogEntry(type)
+    const entry = getCatalogEntry(type, customId)
     const previewObj: SceneObject = {
       id: 'preview',
       name: '',
       category: entry.category,
       type,
+      ...(type === 'custom' && customId ? { customId } : {}),
       pos: [0, 0, 0],
       rot: [0, 0, 0],
       params,
@@ -296,10 +302,11 @@ export function ObjectPreview3D({
 
     const mesh = hasRoute
       ? member(makeSampleRoutePart(routeKind, routeDiameter, routeColor))
-      : buildSceneObjectMesh(previewObj, false, { fine: false }, existingParts)
+      : buildSceneObjectMesh(previewObj, false, { fine: false, customDefinition }, existingParts)
     st.content.add(mesh)
 
     const box = new T.Box3().setFromObject(mesh)
+    if (box.isEmpty()) box.setFromCenterAndSize(new T.Vector3(), new T.Vector3(1, 1, 1))
     const center = new T.Vector3()
     const size = new T.Vector3()
     const sphere = new T.Sphere()
@@ -337,7 +344,7 @@ export function ObjectPreview3D({
     axesHelper.position.set(box.min.x - step * 0.35, box.min.y - step * 0.35, box.min.z)
     st.helpers.add(axesHelper)
 
-    const activeKey = hasRoute ? 'route:' + routeKind : 'obj:' + type
+    const activeKey = hasRoute ? 'route:' + routeKind : 'obj:' + type + (customId ? ':' + customId : '')
     st.target.copy(center)
     st.radius = Math.max(20, sphere.radius)
     const idealDist = st.fitDist(st.radius)
@@ -348,19 +355,20 @@ export function ObjectPreview3D({
       st.dist = idealDist
     }
     st.render()
-  }, [type, params, color, opacity, invalid, sourcePartIds, existingParts, routeKind, routeDiameter, routeColor])
+  }, [type, customId, customDefinition, params, color, opacity, invalid, sourcePartIds, existingParts, routeKind, routeDiameter, routeColor])
 
   useEffect(() => {
     const st = sceneRef.current
     if (!st) return
     disposeGroup(st.guide)
     if (hoveredParamKey && !invalid && routeKind === undefined) {
-      const entry = getCatalogEntry(type)
+      const entry = getCatalogEntry(type, customId)
       const previewObj: SceneObject = {
         id: 'preview',
         name: '',
         category: entry.category,
         type,
+        ...(type === 'custom' && customId ? { customId } : {}),
         pos: [0, 0, 0],
         rot: [0, 0, 0],
         params,
@@ -371,7 +379,7 @@ export function ObjectPreview3D({
       if (res) st.guide.add(res.group)
     }
     st.render()
-  }, [type, params, hoveredParamKey, invalid, sourcePartIds, existingParts, routeKind, color])
+  }, [type, customId, params, hoveredParamKey, invalid, sourcePartIds, existingParts, routeKind, color])
 
   return (
     <div className="catalog-preview">

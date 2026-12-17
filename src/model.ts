@@ -18,7 +18,7 @@ export const ROUTE_KINDS: readonly RouteKind[] = [
   'coolant_hose',
   'cable',
 ]
-export type ObjectCategory = 'primitive' | 'object'
+export type ObjectCategory = 'primitive' | 'object' | 'custom'
 export type PrimitiveType = 'box' | 'cylinder' | 'torus' | 'sphere' | 'cone' | 'capsule' | 'prism' | 'plate'
 export type AssemblyType =
   | 'wheel'
@@ -42,7 +42,8 @@ export type AssemblyType =
   | 'rear_swingarm'
   | 'pivot_bushing'
   | 'kart_pedal'
-export type SceneObjectType = PrimitiveType | AssemblyType
+export type BuiltinObjectType = PrimitiveType | AssemblyType
+export type SceneObjectType = BuiltinObjectType | 'custom'
 export const PRIMITIVE_TYPES: readonly PrimitiveType[] = [
   'box',
   'cylinder',
@@ -76,12 +77,103 @@ export const ASSEMBLY_TYPES: readonly AssemblyType[] = [
   'pivot_bushing',
   'kart_pedal',
 ]
-export const ALL_OBJECT_TYPES: readonly SceneObjectType[] = [...PRIMITIVE_TYPES, ...ASSEMBLY_TYPES]
+export const BUILTIN_OBJECT_TYPES: readonly BuiltinObjectType[] = [...PRIMITIVE_TYPES, ...ASSEMBLY_TYPES]
+export const ALL_OBJECT_TYPES: readonly SceneObjectType[] = [...BUILTIN_OBJECT_TYPES, 'custom']
+
+export type CustomParamKind = 'number' | 'toggle' | 'choice'
+export type CustomParamOption = { value: number; label: string }
+export type CustomParamDef = {
+  key: string
+  label: string
+  kind: CustomParamKind
+  unit?: string
+  defaultValue: number
+  min: number
+  max: number
+  step?: number
+  integer?: boolean
+  hint?: string
+  options?: CustomParamOption[]
+}
+export type CustomSubObject = {
+  id: string
+  name: string
+  type: BuiltinObjectType
+  pos: Coord
+  rot: Coord
+  params: Record<string, number>
+  color: string // hex or 'accent'
+  opacity?: number
+  hidden?: boolean
+  group?: string
+  mirror?: MirrorLink
+  sourcePartIds?: string[]
+}
+export type CustomPart = Part
+export type CustomSnapPoint = {
+  id: string
+  label: string
+  pos: Coord
+}
+export type ParamBindingTargetProp =
+  | 'posX'
+  | 'posY'
+  | 'posZ'
+  | 'rotX'
+  | 'rotY'
+  | 'rotZ'
+  | 'visible'
+  | `param:${string}`
+  | 'partW'
+  | 'partH'
+  | 'partT'
+  | 'allPtsX'
+  | 'allPtsY'
+  | 'allPtsZ'
+  | `pt:${number}:x`
+  | `pt:${number}:y`
+  | `pt:${number}:z`
+export type ParamBinding = {
+  id: string
+  paramKey: string
+  targetKind: 'item' | 'part' | 'snapPoint'
+  targetId: string
+  targetProp: ParamBindingTargetProp
+  mode?: 'set' | 'delta' | 'expr'
+  scale?: number
+  offset?: number
+  expr?: string
+  visibleMode?: 'truthy' | 'falsy' | 'equals'
+  equalsValue?: number
+  min?: number
+  max?: number
+}
+export type CustomObjectDef = {
+  id: string
+  name: string
+  shortDesc?: string
+  defaultColor: string
+  date: number
+  star?: boolean
+  items: CustomSubObject[]
+  parts: CustomPart[]
+  paramDefs: CustomParamDef[]
+  bindings: ParamBinding[]
+  snapPoints?: CustomSnapPoint[]
+  autoJoints?: boolean
+  groups?: Project['groups']
+  joints?: Project['joints']
+  pins?: Project['pins']
+  links?: Project['links']
+}
+
 export type SceneObject = {
   id: string
   name: string
   category: ObjectCategory
   type: SceneObjectType
+  customId?: string
+  customMirrorFlip?: [boolean, boolean, boolean]
   pos: Coord
   rot: Coord
   params: Record<string, number>
@@ -141,6 +233,7 @@ export type Project = {
   joints?: JointRule[]
   pins?: PinGroup[]
   links?: ObjectLink[]
+  customDefs?: CustomObjectDef[]
 }
 export type JointRule = {
   ids?: string[]
@@ -153,9 +246,9 @@ export const base: Profile = { round: false, w: 30, h: 30, t: 2, color: '#ffbe18
 export const palette = ['#ffbe18', '#f2543e', '#78b9fa', '#44d0a6', '#a68afc', '#c7d0de', '#57627a']
 export const vec = (a: Coord) => new Vector3(...a)
 export const xyz = (v: Vector3): Coord => v.toArray()
-export const fmt = (n: number, p = 3) => Number(n.toFixed(p)).toString().replace('.', ',')
-export const spec = (p: Profile) =>
-  (p.round ? 'Ø' + fmt(p.w) : fmt(p.w) + ' × ' + fmt(p.h)) + ' × ' + fmt(p.t)
+export const fmt = (n: number, decimals = 1) => Number(n.toFixed(decimals)).toString().replace('.', ',')
+export const spec = (p: Profile, decimals = 1) =>
+  (p.round ? 'Ø' + fmt(p.w, decimals) : fmt(p.w, decimals) + ' × ' + fmt(p.h, decimals)) + ' × ' + fmt(p.t, decimals)
 export const empty = (name: string): Project => ({ id: uid(), date: Date.now(), name, parts: [], groups: {} })
 export function bezier(pts: Coord[]) {
   return new CubicBezierCurve3(vec(pts[0]), vec(pts[1]), vec(pts[2]), vec(pts[3]))
@@ -737,8 +830,13 @@ export function validSceneObject(o: SceneObject): boolean {
     typeof o === 'object' &&
     typeof o.id === 'string' &&
     typeof o.name === 'string' &&
-    (o.category === 'primitive' || o.category === 'object') &&
+    (o.category === 'primitive' || o.category === 'object' || o.category === 'custom') &&
     ALL_OBJECT_TYPES.includes(o.type) &&
+    (o.type !== 'custom' || (o.category === 'custom' && typeof o.customId === 'string' && o.customId.length > 0)) &&
+    (o.customMirrorFlip === undefined ||
+      (Array.isArray(o.customMirrorFlip) &&
+        o.customMirrorFlip.length === 3 &&
+        o.customMirrorFlip.every((b) => typeof b === 'boolean'))) &&
     coord(o.pos, 1e7) &&
     coord(o.rot, 1e6) &&
     typeof o.color === 'string' &&
@@ -760,18 +858,22 @@ export function validSceneObject(o: SceneObject): boolean {
 }
 export function parseProject(json: string): Project {
   const p = JSON.parse(json) as Project
+  if (!validProject(p)) throw Error('Файл проекта повреждён')
+  return { ...p, id: uid(), date: Date.now(), star: false }
+}
+export function validProject(p: Project): boolean {
+  if (!p || !Array.isArray(p.parts) || (p.objects !== undefined && !Array.isArray(p.objects))) return false
   const objs = p?.objects ?? []
-  const allIds = [...(p?.parts ?? []).map((part) => part.id), ...objs.map((o) => o.id)]
-  if (
-    !p ||
+  const allIds = [...p.parts.map((part) => part?.id), ...objs.map((o) => o?.id)]
+  return !(
     typeof p.name !== 'string' ||
     !p.groups ||
     Array.isArray(p.groups) ||
     typeof p.groups !== 'object' ||
     Object.values(p.groups).some((n) => typeof n !== 'string') ||
     !Array.isArray(p.parts) ||
-    !p.parts.every(validPart) ||
-    (p.objects !== undefined && (!Array.isArray(p.objects) || !p.objects.every(validSceneObject))) ||
+    !p.parts.every((part) => part && validPart(part)) ||
+    !objs.every((obj) => obj && validSceneObject(obj)) ||
     (p.joints !== undefined &&
       (!Array.isArray(p.joints) ||
         !p.joints.every(
@@ -840,8 +942,6 @@ export function parseProject(json: string): Project {
           )
         })))
   )
-    throw Error('Файл проекта повреждён')
-  return { ...p, id: uid(), date: Date.now(), star: false }
 }
 export const download = (blob: Blob, name: string) => {
   const a = document.createElement('a')
@@ -850,5 +950,11 @@ export const download = (blob: Blob, name: string) => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
-export const backup = (p: Project) =>
-  download(new Blob([JSON.stringify(p)], { type: 'application/json' }), p.name + '.kart.json')
+export const backup = (p: Project, customDefs?: CustomObjectDef[]) => {
+  const usedIds = new Set(
+    (p.objects ?? []).filter((o) => o.type === 'custom' && o.customId).map((o) => o.customId!),
+  )
+  const embedded = customDefs?.filter((d) => usedIds.has(d.id))
+  const payload: Project = embedded?.length ? { ...p, customDefs: embedded } : p
+  return download(new Blob([JSON.stringify(payload)], { type: 'application/json' }), p.name + '.kart.json')
+}

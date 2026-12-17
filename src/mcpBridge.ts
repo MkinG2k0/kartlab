@@ -22,6 +22,7 @@ import {
   ALL_OBJECT_TYPES,
   ROUTE_KINDS,
   type Coord,
+  type CustomObjectDef,
   type JointRule,
   type Knot,
   type ObjectLinkNode,
@@ -45,6 +46,7 @@ import {
   OBJECT_CATALOG,
   PRIMITIVE_CATALOG,
   createSceneObject,
+  getCatalogEntry,
   mirrorSceneObject,
   normalizeObjectParams,
   objectQuaternion,
@@ -94,6 +96,14 @@ import {
 import type { TimelineSpeed } from './InspectTimeline'
 import { templates } from './templates'
 import { bindDrive, bindEndpoint, driveInfo, editPath } from './mcpFeatures'
+import {
+  createCustomObjectFromSelection,
+  createEmptyCustomObjectDef,
+  getCustomObjectDef,
+  getCustomObjectRegistry,
+  validCustomObjectDef,
+  validateCustomObjectDefDetailed,
+} from './customObjects'
 
 export type McpLogEntry = {
   id: string
@@ -230,9 +240,10 @@ export type McpEditorApi = {
 export type McpAppApi = {
   getProjects: () => Project[]
   getActiveId: () => string
-  createProject: (p: Project) => void
+  createProject: (p: Project) => Promise<void>
   openProject: (p: Project) => void
   getEditor: () => McpEditorApi | null
+  saveCustomObject: (def: CustomObjectDef, expectedDate?: number) => Promise<void>
 }
 
 function getMcpPort(): number | null {
@@ -501,12 +512,72 @@ async function executeMcpMethod(
 ): Promise<unknown> {
   const projects = app.getProjects()
   const editor = app.getEditor()
+  const library = getCustomObjectRegistry()
+  const usage = (id: string) => projects.flatMap((p) => {
+    const instances = (p.objects ?? []).filter((o) => o.customId === id)
+    return instances.length ? [{ projectId: p.id, projectName: p.name, instanceIds: instances.map((o) => o.id) }] : []
+  })
+
+  if (method === 'list_custom_objects') {
+    return { customObjects: library.filter((d) => d.items.length || d.parts.length).map((d) => ({
+      id: d.id, name: d.name, shortDesc: d.shortDesc, date: d.date, usage: usage(d.id),
+    })) }
+  }
+  if (method === 'get_custom_object') {
+    const definition = getCustomObjectDef(String(params.id))
+    if (!definition) throw Error('Шаблон не найден в библиотеке')
+    return { definition, usage: usage(definition.id) }
+  }
+  if (method === 'create_custom_object' || method === 'update_custom_object') {
+    const patch = params.definition as Partial<CustomObjectDef>
+    const updating = method === 'update_custom_object'
+    let base: CustomObjectDef
+    if (updating) {
+      const current = getCustomObjectDef(String(params.id))
+      if (!current) throw Error('Шаблон не найден в библиотеке')
+      if (params.date !== current.date) throw Error('Шаблон изменился. Повторите get_custom_object.')
+      base = current
+    } else if (params.selection && typeof params.selection === 'object') {
+      if (!editor) throw Error('Откройте проект с исходной геометрией')
+      const { ids, group } = params.selection as { ids?: string[]; group?: string }
+      const p = editor.getProject()
+      const groupId = typeof group === 'string' ? resolveGroupLookup(p.groups, group) : undefined
+      if (group !== undefined && !groupId) throw Error('Группа не найдена')
+      const selected = new Set(ids ?? [])
+      const items = [...p.parts, ...(p.objects ?? [])]
+      if ([...selected].some((id) => !items.some((item) => item.id === id))) throw Error('Не найдена деталь выделения')
+      const contains = (item: { id: string; group?: string }) => selected.has(item.id) || (groupId && item.group === groupId)
+      const parts = p.parts.filter(contains)
+      const objects = (p.objects ?? []).filter(contains)
+      if (!parts.length && !objects.length) throw Error('Укажите ids или group для захвата геометрии')
+      if (objects.some((object) => object.type === 'custom' ||
+        object.sourcePartIds?.some((id) => !parts.some((part) => part.id === id)))) {
+        throw Error('Шаблон собирается из труб и встроенных объектов без внешних зависимостей')
+      }
+      base = createCustomObjectFromSelection(patch.name ?? 'Новый объект', parts, objects, p)
+    } else {
+      base = createEmptyCustomObjectDef()
+    }
+    const { name, shortDesc, defaultColor, items, parts, paramDefs, bindings, snapPoints,
+      autoJoints, groups, joints, pins, links } = { ...base, ...patch }
+    const definition = {
+      ...base, name, shortDesc, defaultColor, items, parts, paramDefs, bindings, snapPoints,
+      autoJoints, groups, joints, pins, links,
+      date: Math.max(Date.now(), base.date + 1),
+    }
+    if (!validCustomObjectDef(definition)) throw Error('Некорректный формат шаблона')
+    const error = validateCustomObjectDefDetailed(definition)
+    if (error) throw Error(error)
+    if (params.preview !== true) await app.saveCustomObject(definition, updating ? base.date : undefined)
+    return { definition, usage: usage(definition.id), saved: params.preview !== true }
+  }
 
   if (method === 'status') {
     const active = editor?.getProject()
     return {
       screen: active ? 'editor' : 'home',
       projectsCount: projects.length,
+      customObjectCount: library.filter((d) => d.items.length || d.parts.length).length,
       ...(active
         ? {
             projectId: active.id,
@@ -527,26 +598,28 @@ async function executeMcpMethod(
     const summaryOnly = params.summary === true
     const includeSnapPoints = params.snapPoints === true
     const r2 = (n: number) => Math.round(n * 100) / 100
-    const serializeCatalog = (list: typeof OBJECT_CATALOG) =>
+    const serializeCatalog = (list: { entry: typeof OBJECT_CATALOG[number]; customId?: string }[]) =>
       list
-        .filter((e) => !typeFilter?.size || typeFilter.has(e.type.toLowerCase()))
-        .map((e) => {
+        .filter(({ entry, customId }) => !typeFilter?.size || typeFilter.has(entry.type) || (customId && typeFilter.has(customId.toLowerCase())))
+        .map(({ entry: e, customId }) => {
           if (summaryOnly) {
             return {
               type: e.type,
+              ...(customId ? { customId } : {}),
               category: e.category,
               label: e.label,
               shortDesc: e.shortDesc,
             }
           }
           const snapPoints = includeSnapPoints
-            ? objectSnapPoints(createSceneObject(e.type, [], { pos: [0, 0, 0], rot: [0, 0, 0] }), []).map((sp) => ({
+            ? objectSnapPoints(createSceneObject(e.type, [], { customId, pos: [0, 0, 0], rot: [0, 0, 0] }), []).map((sp) => ({
                 label: sp.label,
                 offset: sp.point.toArray().map(r2),
               }))
             : undefined
           return {
             type: e.type,
+            ...(customId ? { customId } : {}),
             category: e.category,
             label: e.label,
             shortDesc: e.shortDesc,
@@ -564,6 +637,8 @@ async function executeMcpMethod(
               ...(f.step !== undefined ? { step: f.step } : {}),
               ...(f.integer ? { integer: true } : {}),
               ...(f.hint ? { hint: f.hint } : {}),
+              ...(f.kind ? { kind: f.kind } : {}),
+              ...(f.options?.length ? { options: f.options } : {}),
             })),
             ...(snapPoints ? { snapPoints } : {}),
           }
@@ -590,8 +665,10 @@ async function executeMcpMethod(
           },
     )
     return {
-      primitives: serializeCatalog(PRIMITIVE_CATALOG),
-      objects: serializeCatalog(OBJECT_CATALOG),
+      primitives: serializeCatalog(PRIMITIVE_CATALOG.map((entry) => ({ entry }))),
+      objects: serializeCatalog(OBJECT_CATALOG.map((entry) => ({ entry }))),
+      customObjects: serializeCatalog(library.filter((d) => d.items.length || d.parts.length)
+        .map(({ id }) => ({ entry: getCatalogEntry('custom', id), customId: id }))),
       routes,
     }
   }
@@ -637,7 +714,7 @@ async function executeMcpMethod(
     } else {
       proj = empty(name)
     }
-    app.createProject(proj)
+    await app.createProject(proj)
     await waitForEditor(app, proj.id)
     return {
       id: proj.id,
@@ -690,6 +767,7 @@ async function executeMcpMethod(
       links: p.links ?? [],
       parts: p.parts,
       objects: p.objects ?? [],
+      customDefs: library.filter((definition) => p.objects?.some((o) => o.customId === definition.id)),
     }
   }
 
@@ -704,7 +782,8 @@ async function executeMcpMethod(
       if (!u) return o
       edits.delete(o.id)
       const next = { ...o, pos: u.pos ?? o.pos, rot: u.rot ?? o.rot, params: { ...o.params, ...u.params } }
-      if (u.pts || !validSceneObject(next) || validateObjectParams(o.type, next.params)) throw Error(o.name)
+      const effectiveParams = o.type === 'custom' ? normalizeObjectParams(o.type, next.params, o.customId) : next.params
+      if (u.pts || !validSceneObject(next) || validateObjectParams(o.type, effectiveParams, o.customId)) throw Error(o.name)
       return next
     })
     const parts = p.parts.map((pt) => {
@@ -890,6 +969,11 @@ async function executeMcpMethod(
     if (!ALL_OBJECT_TYPES.includes(type)) {
       throw Error('Укажите корректный тип элемента: ' + ALL_OBJECT_TYPES.join(', '))
     }
+    const customId = typeof params.customId === 'string' ? params.customId : undefined
+    if (type === 'custom') {
+      const def = getCustomObjectDef(customId)
+      if (!def || (!def.items.length && !def.parts.length)) throw Error('Выберите customId из библиотеки объектов')
+    }
     const existing = p.objects ?? []
     const { groupId, groups } = resolveGroupId(
       { ...p.groups },
@@ -899,8 +983,11 @@ async function executeMcpMethod(
       params.params && typeof params.params === 'object' && !Array.isArray(params.params)
         ? (params.params as Record<string, number>)
         : undefined
-    const normParams = normalizeObjectParams(type, rawParams)
-    const paramErr = validateObjectParams(type, normParams)
+    const normParams = normalizeObjectParams(type, rawParams, customId)
+    if (type === 'custom' && Object.keys(rawParams ?? {}).some((key) => !Object.hasOwn(normParams, key))) {
+      throw Error('Неизвестный параметр шаблона. Проверьте get_catalog.')
+    }
+    const paramErr = validateObjectParams(type, type === 'custom' ? { ...normParams, ...rawParams } : normParams, customId)
     if (paramErr) throw Error(paramErr)
     const resolveSourceIds = (idsArg: unknown, namesArg: unknown): string[] | undefined => {
       const out: string[] = []
@@ -926,6 +1013,7 @@ async function executeMcpMethod(
     }
     const sourcePartIds = resolveSourceIds(params.sourcePartIds, params.sourcePartNames)
     let obj = createSceneObject(type, existing, {
+      customId,
       name: typeof params.name === 'string' ? params.name : undefined,
       pos: Array.isArray(params.pos) ? (params.pos as Coord) : undefined,
       rot: Array.isArray(params.rot) ? (params.rot as Coord) : undefined,
@@ -935,6 +1023,10 @@ async function executeMcpMethod(
       group: groupId,
       sourcePartIds,
     })
+    if (type === 'custom') {
+      obj.params = Object.fromEntries(Object.keys(rawParams ?? {}).filter((key) => Object.hasOwn(normParams, key))
+        .map((key) => [key, normParams[key]]))
+    }
     if (twoPoint(obj) && Array.isArray(params.endpoints) && params.endpoints.length === 2) {
       const [e0, e1] = params.endpoints as [Coord, Coord]
       obj = fitEnds(obj, new Vector3(...e0), new Vector3(...e1))
@@ -1023,6 +1115,7 @@ async function executeMcpMethod(
       name: obj.name,
       category: obj.category,
       type: obj.type,
+      ...(obj.customId ? { customId: obj.customId } : {}),
       twinId,
       linksAdded: (cleanLinks?.length ?? 0) - (p.links?.length ?? 0),
     }
@@ -1040,12 +1133,22 @@ async function executeMcpMethod(
       typeof params.group === 'string'
         ? resolveGroupId({ ...p.groups }, params.group)
         : { groupId: target.group, groups: p.groups }
-    const rawParams =
+    const requested =
       params.params && typeof params.params === 'object' && !Array.isArray(params.params)
-        ? { ...target.params, ...(params.params as Record<string, number>) }
-        : target.params
-    const normParams = normalizeObjectParams(target.type, rawParams)
-    const paramErr = validateObjectParams(target.type, normParams)
+        ? params.params as Record<string, number>
+        : {}
+    const rawParams = { ...target.params, ...requested }
+    if (params.inheritParams !== undefined) {
+      if (target.type !== 'custom' || !Array.isArray(params.inheritParams) ||
+        !params.inheritParams.every((key) => typeof key === 'string')) throw Error('inheritParams принимает ключи параметров своего объекта')
+      for (const key of params.inheritParams) delete rawParams[key]
+    }
+    const normParams = normalizeObjectParams(target.type, rawParams, target.customId)
+    if (target.type === 'custom' && Object.keys(requested).some((key) => !Object.hasOwn(normParams, key))) {
+      throw Error('Неизвестный параметр шаблона. Проверьте get_catalog.')
+    }
+    const explicitParams = Object.fromEntries(Object.entries(requested).filter(([key]) => Object.hasOwn(rawParams, key)))
+    const paramErr = validateObjectParams(target.type, target.type === 'custom' ? { ...normParams, ...explicitParams } : normParams, target.customId)
     if (paramErr) throw Error(paramErr)
     let nextSourceIds = target.sourcePartIds
     if (params.sourcePartIds !== undefined || params.sourcePartNames !== undefined) {
@@ -1077,7 +1180,9 @@ async function executeMcpMethod(
       name: typeof params.name === 'string' && params.name.trim() ? params.name.trim() : target.name,
       pos: Array.isArray(params.pos) ? (params.pos as Coord) : target.pos,
       rot: Array.isArray(params.rot) ? (params.rot as Coord) : target.rot,
-      params: normParams,
+      params: target.type === 'custom'
+        ? Object.fromEntries(Object.keys(rawParams).filter((key) => Object.hasOwn(normParams, key)).map((key) => [key, normParams[key]]))
+        : normParams,
       color: typeof params.color === 'string' ? params.color : target.color,
       opacity:
         params.opacity === null
@@ -1854,12 +1959,13 @@ async function executeMcpMethod(
         name: o.name,
         category: o.category,
         type: o.type,
+        ...(o.customId ? { customId: o.customId } : {}),
         pos: fr ? fr.origin.map(r1) : o.pos,
         rot: fr ? fr.rot : o.rot,
         orientation: objectWorldOrientation(o, p.parts),
         sizeMm: b.size.map(r1),
         bboxMm: { min: b.min.map(r1), max: b.max.map(r1) },
-        params: o.params,
+        params: o.type === 'custom' ? normalizeObjectParams(o.type, o.params, o.customId) : o.params,
         ...(o.sourcePartIds?.length ? { sourcePartIds: o.sourcePartIds, sourcePartNames } : {}),
         snapPoints: objectSnapPoints(o, p.parts).map((sp) => ({
           label: sp.label,
@@ -2195,7 +2301,7 @@ async function executeMcpMethod(
     const wastePct = typeof params.wastePct === 'number' ? params.wastePct : 10
     let filename: string
     if (format === 'json') {
-      backup(p)
+      backup(p, library)
       filename = p.name + '.kart.json'
     } else if (format === 'step' || format === 'glb' || format === 'stl') {
       await editor.exportModel(format)
@@ -2223,7 +2329,7 @@ function buildLiveCatalog() {
     objects: [...PRIMITIVE_CATALOG, ...OBJECT_CATALOG].map((e) => ({
       type: e.type,
       fields: e.fields.map((f) => [f.key, f.label, Boolean(f.integer)] as const),
-    })),
+    })).concat({ type: 'custom', fields: [] }),
     routes: [...ROUTE_KINDS],
   }
 }
@@ -2241,7 +2347,7 @@ function sanitizeResultForLog(result: unknown): { logged: unknown; imagePreview?
 
 const MAX_MCP_LOGS = 100
 
-export function useAppMcpBridge(api: McpAppApi): {
+export function useAppMcpBridge(api: McpAppApi, ready: boolean): {
   status: McpStatusInfo
   logs: McpLogEntry[]
   clearLogs: () => void
@@ -2264,7 +2370,7 @@ export function useAppMcpBridge(api: McpAppApi): {
   }, [])
 
   useEffect(() => {
-    if (!port) return
+    if (!port || !ready) return
     let ws: WebSocket | null = null
     let timer = 0
     let disposed = false
@@ -2355,7 +2461,7 @@ export function useAppMcpBridge(api: McpAppApi): {
       ws?.close()
       setConnected(false)
     }
-  }, [port, reconnectTick])
+  }, [port, ready, reconnectTick])
 
   return {
     status: {

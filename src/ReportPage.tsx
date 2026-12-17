@@ -451,9 +451,9 @@ export default function ReportPage({
         <div className="report-cards">
           <div className="report-card accent">
             <span>Всего материала</span>
-            <strong>{fmt(report.totalNetMm / 1000, 2)} м</strong>
+            <strong>{fmt(report.totalNetMm / 1000, 4)} м</strong>
             <small>
-              С запасом {wastePct}%: {fmt(report.totalWithWasteMm / 1000, 2)} м ({report.totalBars6m}×6 м)
+              С запасом {wastePct}%: {fmt(report.totalWithWasteMm / 1000, 4)} м ({report.totalBars6m}×6 м)
             </small>
           </div>
           <div className="report-card">
@@ -470,14 +470,14 @@ export default function ReportPage({
             <strong>{report.totalAngledCuts}</strong>
             <small>
               {report.totalTrimmedMm > 0.5
-                ? `Учтена подрезка стыков: −${fmt(report.totalTrimmedMm, 0)} мм`
+                ? `Учтена подрезка стыков: −${fmt(report.totalTrimmedMm)} мм`
                 : 'Без нахлёстов труб в стыках'}
             </small>
           </div>
           {report.totalRoutes > 0 && (
             <div className="report-card">
               <span>Магистрали и проводка</span>
-              <strong>{fmt(report.totalRoutesMm / 1000, 2)} м</strong>
+              <strong>{fmt(report.totalRoutesMm / 1000, 4)} м</strong>
               <small>
                 Трасс: {report.totalRoutes} · Фитингов: {report.totalFittings} шт.
               </small>
@@ -515,7 +515,7 @@ export default function ReportPage({
                         {rt.minBendRadiusMm === null ? (
                           'прямая'
                         ) : rt.tightBend ? (
-                          <span className="warning" title={`Рекомендуется ≥ ${rt.limitBendRadiusMm} мм`}>
+                          <span className="warning" title={`Рекомендуется ≥ ${fmt(rt.limitBendRadiusMm)} мм`}>
                             R{fmt(rt.minBendRadiusMm, 1)} мм (мало!)
                           </span>
                         ) : (
@@ -561,15 +561,15 @@ export default function ReportPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {report.profiles.map((prof) => (
-                    <tr key={prof.profile}>
+                  {report.profiles.map((prof, i) => (
+                    <tr key={i}>
                       <td>
                         <strong>{prof.profile}</strong>
                       </td>
                       <td>{prof.parts}</td>
                       <td>{prof.pieces}</td>
-                      <td>{fmt(prof.netMm / 1000, 2)}</td>
-                      <td>{fmt(prof.withWasteMm / 1000, 2)}</td>
+                      <td>{fmt(prof.netMm / 1000, 4)}</td>
+                      <td>{fmt(prof.withWasteMm / 1000, 4)}</td>
                       <td>{prof.bars6m}</td>
                     </tr>
                   ))}
@@ -631,7 +631,7 @@ export default function ReportPage({
                       <small className="report-group-count">
                         {g.parts.length} дет. · {pluralPieces(g.pieces)}
                       </small>
-                      <span className="report-group-len">{fmt(g.totalLength / 1000, 2)} м</span>
+                      <span className="report-group-len">{fmt(g.totalLength / 1000, 4)} м</span>
                     </button>
                     {!isCollapsed && <div className="report-group-leaves">{g.parts.map(renderPart)}</div>}
                   </div>

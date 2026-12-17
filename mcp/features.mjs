@@ -15,9 +15,37 @@ const tool = (name, description, properties = {}, required = []) => ({
   inputSchema: { type: 'object', properties, additionalProperties: false, ...(required.length ? { required } : {}) },
 })
 
+const definition = {
+  type: 'object',
+  description: 'Custom template in local millimeters/degrees. See get_custom_object for an existing example. On update, supplied arrays replace their previous values; keep stable IDs for existing components.',
+  properties: {
+    name: text,
+    shortDesc: text,
+    defaultColor: { type: 'string', description: 'Hex color, e.g. #ffbe18.' },
+    items: { type: 'array', items: { type: 'object' }, description: 'Built-in objects: id, name, type, pos [X,Y,Z], rot [X,Y,Z], params, color (hex or accent), optional hidden/opacity.' },
+    parts: { type: 'array', items: { type: 'object' }, description: 'Tubes and contours: id, name, pts [[X,Y,Z],...], round, w, h, t, color, optional closed/knots/up.' },
+    paramDefs: { type: 'array', items: { type: 'object' }, description: 'key, label, kind (number/toggle/choice), defaultValue, min, max; optional unit, step, integer, hint, options [{value,label}]. Toggle values are 0 and 1.' },
+    bindings: { type: 'array', items: { type: 'object' }, description: 'id, paramKey, targetKind (item/part/snapPoint), targetId, targetProp. Use posX/Y/Z, rotX/Y/Z, param:<built-in key>, partW/H/T, allPtsX/Y/Z, pt:<index>:x/y/z, or visible. mode set uses val*scale+offset; delta adds (val-default)*scale+offset to the base; expr uses a safe formula with parameter keys and val. Visibility modes truthy/falsy/equals.' },
+    snapPoints: { type: 'array', items: { type: 'object' }, description: 'id, label, pos [X,Y,Z]. Keep attachment labels stable for existing project links.' },
+    autoJoints: flag,
+    groups: { type: 'object', additionalProperties: text, description: 'Local group IDs mapped to names.' },
+    joints: { type: 'array', items: { type: 'object' }, description: 'Local tube joint rules using part IDs, mode, gap and caps.' },
+    pins: { type: 'array', items: { type: 'object' }, description: 'Local coincident tube anchors, with nodes referencing part IDs and indices.' },
+    links: { type: 'array', items: { type: 'object' }, description: 'Internal links with id, a and b endpoints referencing local part/object IDs and nodes.' },
+  },
+}
+
 export const features = [
   tool('capabilities', 'Discover all KartLab commands, object types, route types and connection status. Filter by name/description with search. Set details for full schemas.', { search: text, details: flag }),
   tool('list_templates', 'List built-in kart templates. Pass templateId to create_project to open a new copy.'),
+  tool('list_custom_objects', 'List your reusable object templates and their instances across saved projects. Available on Home and in the editor.'),
+  tool('get_custom_object', 'Read a shared definition, its revision date and project usage. Use this before editing a template.', { id: text }, ['id']),
+  tool('create_custom_object', 'Create one reusable parametric template from local geometry or capture tubes/built-in objects from the active project. Then add_object with type custom and its customId in any project. Preview validates and returns a definition without saving.', {
+    definition,
+    selection: { type: 'object', properties: { ids: strings, group: text }, description: 'Optional source IDs or group in the active project. Geometry is recentered for reuse.' },
+    preview: flag,
+  }, ['definition']),
+  tool('update_custom_object', 'Edit the shared definition for all instances in all projects. Omitted fields stay as saved. Use the date returned by get_custom_object; preview validates without saving.', { id: text, date: number, definition, preview: flag }, ['id', 'date', 'definition']),
   tool('get_inspection', 'Read CAD inspection state, clipping plane, model bounds, suspension telemetry, timeline track, speed, time, bookmarks and markers.'),
   tool('set_section', 'Configure a CAD section in world mm and degrees. Defaults to enabled. Use enabled:false to remove clipping or reset:true for defaults.', {
     enabled: flag, reset: flag, axis: choice('X','Y','Z'), offset: number, angleA: angle, angleB: angle,
@@ -90,7 +118,7 @@ export function validateArgs(schema,args) {
     const field=schema.properties[key]
     if(!Object.hasOwn(schema.properties,key))throw Error('Неизвестный параметр '+key)
     const validTypes=[field.type].flat()
-    const matches=validTypes.some(t=>t==='null'?value===null:t==='integer'?Number.isInteger(value):
+    const matches=validTypes.some(t=>t==='null'?value===null:t==='object'?value!==null&&typeof value==='object'&&!Array.isArray(value):t==='integer'?Number.isInteger(value):
       t==='number'?typeof value==='number'&&Number.isFinite(value):
       t==='array'?Array.isArray(value)&&value.every(v=>field.items.type==='number'?typeof v==='number'&&Number.isFinite(v):typeof v===field.items.type)&&
       !(value.length<field.minItems||value.length>field.maxItems):typeof value===t)

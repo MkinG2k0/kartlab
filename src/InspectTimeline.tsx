@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { Bookmark, Pause, Play, SkipBack, StepBack, StepForward } from 'lucide-react'
+import { fmt } from './model'
 import {
   KINEMATICS_DURATION_S,
   SECTION_DURATION_S,
@@ -80,8 +81,8 @@ export function InspectTimeline({
 
   const valueText =
     mode === 'section'
-      ? `Срез ${section.axis}: ${section.offset >= 0 ? '+' : ''}${section.offset} мм (${Math.round(pctNum)}%)`
-      : `${curSec.toFixed(2)} с из ${duration.toFixed(2)} с (${Math.round(pctNum)}%)`
+      ? `Срез ${section.axis}: ${section.offset >= 0 ? '+' : ''}${fmt(section.offset)} мм (${Math.round(pctNum)}%)`
+      : `${fmt(curSec)} с из ${fmt(duration)} с (${Math.round(pctNum)}%)`
 
   return (
     <div className="inspect-timeline" role="region" aria-label="Таймлайн инспекции">
@@ -131,7 +132,7 @@ export function InspectTimeline({
               </span>
               <b className="tl-coord">
                 {section.offset >= 0 ? '+' : ''}
-                {section.offset} мм
+                {fmt(section.offset)} мм
               </b>
             </div>
           ) : (
@@ -153,7 +154,7 @@ export function InspectTimeline({
         <div className="inspect-tl-meta">
           {hasBottomOut && <span className="inspect-warn">Пробой!</span>}
           <span className="inspect-tl-time">
-            {curSec.toFixed(2)} / {duration.toFixed(2)} с · {Math.round(pctNum)}%
+            {fmt(curSec)} / {fmt(duration)} с · {Math.round(pctNum)}%
           </span>
           <button
             type="button"
@@ -230,12 +231,12 @@ export function InspectTimeline({
               const suffix = stop === 0.5 || stop === 1 ? ' мм' : ''
               return (
                 <span key={stop}>
-                  {mm >= 0 ? `+${mm}` : mm}
+                  {mm >= 0 ? '+' : ''}{fmt(mm)}
                   {suffix}
                 </span>
               )
             }
-            const sec = (stop * KINEMATICS_DURATION_S).toFixed(1)
+            const sec = fmt(stop * KINEMATICS_DURATION_S)
             return <span key={stop}>{sec} с</span>
           })}
         </div>

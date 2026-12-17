@@ -1,5 +1,6 @@
 import type { Part, JointRule, SceneObject } from './model'
 import type { CadResult } from './joints'
+import { getCustomObjectRegistry } from './customObjects'
 
 export function computeCad(
   parts: Part[],
@@ -11,6 +12,7 @@ export function computeCad(
   objects: SceneObject[] = [],
 ) {
   const worker = new Worker(new URL('./step.worker.ts', import.meta.url), { type: 'module' })
+  const customObjects = step ? getCustomObjectRegistry() : []
   return new Promise<CadResult>((resolve, reject) => {
     const abort = () => reject(new DOMException('Расчёт отменён', 'AbortError'))
     signal?.addEventListener('abort', abort, { once: true })
@@ -20,6 +22,6 @@ export function computeCad(
       else resolve(data.result)
     }
     worker.onerror = () => reject(Error('Не удалось загрузить ядро CAD'))
-    worker.postMessage({ parts, objects, rules, step, changed })
+    worker.postMessage({ parts, objects, rules, step, changed, customObjects })
   }).finally(() => worker.terminate())
 }

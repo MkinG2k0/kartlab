@@ -37,7 +37,10 @@ import {
   type PinGroup,
   type Profile,
   type SceneObject,
+  type CustomObjectDef,
+  type CustomSnapPoint,
 } from './model'
+import { getCustomObjectDef } from './customObjects'
 import {
   buildSceneObjectMesh,
 
@@ -106,6 +109,7 @@ type State = Settings & {
   moveTarget: MoveTarget
   pins: PinGroup[]
   links: ObjectLink[]
+  constructionPoints?: CustomSnapPoint[]
   section?: SectionConfig
   assembly?: AssemblyVisualState
   onSectionOffset?: (offset: number) => void
@@ -245,6 +249,7 @@ export class View {
   private rotationGuide = new T.Group()
   private drawGuide = new T.Group()
   private snapGuide = new T.Group()
+  private constructionMarks = new T.Group()
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
   private moveGuide = new T.Group()
@@ -280,7 +285,7 @@ export class View {
   private cached = new Map<string, { part: Part; sel: boolean; mesh: T.Mesh; cut?: CutMesh }>()
   private cachedObjects = new Map<
     string,
-    { obj: SceneObject; sel: boolean; group: T.Group; refParts?: (Part | undefined)[] }
+    { obj: SceneObject; sel: boolean; group: T.Group; refParts?: (Part | undefined)[]; customDef?: CustomObjectDef }
   >()
   private gizmo: HTMLCanvasElement
   private guides: HTMLCanvasElement
@@ -330,6 +335,7 @@ export class View {
       this.penHover,
       this.drawGuide,
       this.snapGuide,
+      this.constructionMarks,
       this.moveGuide,
       this.paramGuide,
       this.rotationGuide,
@@ -399,6 +405,7 @@ export class View {
     if (
       prev.parts !== s.parts ||
       prev.objects !== s.objects ||
+      prev.constructionPoints !== s.constructionPoints ||
       prev.selected !== s.selected ||
       prev.active !== s.active ||
       prev.continuing !== s.continuing
@@ -776,6 +783,10 @@ export class View {
   private rebuild(parts: Part[], objects: SceneObject[] = this.state.objects) {
     this.objects.clear()
     release(this.handles)
+    release(this.constructionMarks)
+    for (const point of this.state.constructionPoints ?? []) {
+      this.dot(vec(point.pos), this.constructionMarks, '#63ecbf', -1)
+    }
     const { selected } = this.state
     const movingPeers = new Set<string>()
     if (this.motion) {
@@ -885,10 +896,11 @@ export class View {
           cached?.refParts !== undefined &&
           refParts.length === cached.refParts.length &&
           refParts.every((rp, idx) => rp === cached.refParts![idx]))
+      const customDef = o.type === 'custom' ? getCustomObjectDef(o.customId) : undefined
       const entry =
-        cached && cached.obj === o && cached.sel === sel && sameRefs
+        cached && cached.obj === o && cached.sel === sel && sameRefs && cached.customDef === customDef
           ? cached
-          : { obj: o, sel, refParts, group: buildSceneObjectMesh(o, sel, {}, parts) }
+          : { obj: o, sel, refParts, customDef, group: buildSceneObjectMesh(o, sel, {}, parts) }
       if (entry === cached) this.cachedObjects.delete(o.id)
       nextObjects.set(o.id, entry)
       const role = assemblyRole(o.id)
@@ -1418,7 +1430,8 @@ export class View {
     const snap = this.state.snap && !free
     const step = this.moveStep()
     const hit = snap
-      ? findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id, this.state.objects)
+      ? findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
+          this.state.objects, this.state.constructionPoints)
       : undefined
     if (ref && this.drawAxis >= 0) {
       const axisDir = vectors[this.drawAxis]
@@ -1571,7 +1584,7 @@ export class View {
       s.status(
         (closed ? 'Замкнуть контур' : 'Узлов: ' + this.draft.length) +
           ' · ' +
-          fmt(this.fixedLength + (append || closed ? lengthOf(span) : 0), 2) +
+          fmt(this.fixedLength + (append || closed ? lengthOf(span) : 0)) +
           ' мм' +
           this.drawStatusSuffix(),
       )
@@ -1589,7 +1602,7 @@ export class View {
     if (validPart(part)) {
       this.ghost.add(member(part, true))
       this.addGhostTwin(part)
-      info = ' · ' + fmt(partLength(part), 2) + ' мм'
+      info = ' · ' + fmt(partLength(part)) + ' мм'
       if (!pt) this.fixedLength = partLength(part)
     }
     this.penMarkers(path, this.ghost, closed ? 0 : path.pts.length - 1)
@@ -1860,7 +1873,7 @@ export class View {
       this.measure = clicks
       const delta = vec(a).sub(vec(clicks[0]))
       this.state.status(
-        fmt(delta.length(), 5) +
+        fmt(delta.length()) +
           ' мм · ' +
           xyz(delta)
             .map((n, i) => 'Δ' + axes[i] + ' ' + fmt(n))
@@ -2598,7 +2611,7 @@ export class View {
           ),
         )
         const label = m.axisLabel ?? axes[axis]
-        text = 'Сдвиг ' + label + '   ' + (m.value || fmt(m.delta.dot(dirVec))) + ' мм'
+        text = 'Сдвиг ' + label + '   ' + fmt(m.delta.dot(dirVec)) + ' мм'
       } else {
         const chainAxis = shockEyeObj?.type === 'chain' ? objectBasis(shockEyeObj)[1] : undefined
         if (chainAxis && shockBaseEye && Math.abs(chainAxis.dot(this.camera.getWorldDirection(new T.Vector3()))) > 0.2) {
@@ -2692,7 +2705,7 @@ export class View {
       const one = s.selected.size === 1 ? parts.find((p) => s.selected.has(p.id)) : undefined
       s.rotation({
         axis,
-        value: m.editing ? m.value : m.value || fmt(m.angle, 5),
+        value: m.editing || m.value ? m.value.replace('.', ',') : fmt(m.angle),
         dragOnly: m.dragOnly,
         roll: one ? profileAngle(one) : undefined,
       })

@@ -10,7 +10,7 @@
  */
 import http from 'node:http'
 import { features, liveTools, validateArgs } from './features.mjs'
-const VERSION = '1.3.0'
+const VERSION = '1.4.0'
 let ready = false
 import crypto from 'node:crypto'
 import readline from 'node:readline'
@@ -394,6 +394,7 @@ const SERVER_INSTRUCTIONS = [
   '- PINNING, OBJECT NODE LINKS & AUTO-JOINTS: Always pass `autoPin: true` and `autoJoints: true` in `kartlab_batch_add` (or call `kartlab_auto_pin` / `kartlab_link_objects` and `kartlab_set_auto_joints`). `kartlab_auto_pin` binds coincident tube anchors AND mates compatible object nodes (wheels <-> A-arms/rear_axle, shocks <-> A-arms/rear_swingarm/brackets, rear_swingarm bushings <-> frame crossbars) so assemblies move together cleanly.',
   '- CURVES & ROLL: Use `kartlab_add_bezier` (or `kind: "bezier"`) and contour `knots` / `smoothIndices` for smooth bent tubes, and `rollDeg` to rotate rectangular profiles.',
   '- OBJECTS, PRIMITIVES & FLEXIBLE ROUTES: Before adding or configuring 3D objects/primitives (`kartlab_add_object`, `kartlab_update_object`) or flexible hoses/wires/cables (`route` on contours/beziers), call `kartlab_get_catalog` to inspect exact `params` keys, bounds, defaults, `orientation` (`-X` front, `+X` rear), and `route` presets. Key mechanical assemblies include `skid_plate` (pass `sourcePartIds`/`sourcePartNames` to fill frame cavities with optional ribbing), `rear_axle` (live axle with movable/resizable sprocket, disc+caliper & rotatable `bearingAngle`), `rear_swingarm` (closed tubular rear suspension on frame bushings with shock-level reinforcement crossmember, underslung axle bearings `axleOffset`/`bearingDrop`/`bearingDiameter`, rear closing beam/bumper `rearClose`, and slope-aligned hangers), `pivot_bushing` (standalone rubber-metal hinge bushing with frame clevis & mating mount), and `kart_pedal` (standalone throttle/brake go-kart pedal with `mirror` 0/1, return spring, adjustment holes & perforated footpad). Use `kartlab_inspect` to inspect `orientation`, `snapPoints`, and `objectLinks`.',
+  '- REUSABLE OBJECTS: For assemblies that repeat across projects, call kartlab_list_custom_objects first. Reuse an existing customId, or use kartlab_create_custom_object with local geometry or selection from an active project. Add instances with kartlab_add_object type: custom and customId. Use kartlab_update_object for per-instance params and kartlab_update_custom_object for shared geometry and parameter definitions.',
   '- DISCOVERY: kartlab_capabilities lists all available commands and types. Use kartlab_get_catalog with types and snapPoints:true for local node labels and parameter limits. kartlab_list_templates lists built-in starter projects.',
   '- DRIVETRAIN: use sprocket and chain objects. kartlab_bind_drive mounts a sprocket on gearbox or engine and mates either chain center independently to a sprocket or the integral rear_axle sprocket. kartlab_get_drive reports ratio, pitch, length, slack and alignment. A chain length of 0 selects an even link count automatically.',
   '- EDIT: kartlab_fillet_corner rounds corners, kartlab_edit_path edits knots, kartlab_bind_endpoint attaches steering rods or brake hoses. Use kartlab_set_workspace for grid and selection, kartlab_set_visibility and kartlab_edit_group for organization. kartlab_apply_geometry requires a fresh get_project id and date.',
@@ -629,14 +630,16 @@ const TOOLS = [
   {
     name: 'kartlab_add_object',
     description:
-      'Add a configurable primitive or assembly from kartlab_get_catalog to the live KartLab scene. Use endpoints for shock or chain, then bind_drive for chain and sprocket mates. Pass `sourcePartIds`/`sourcePartNames` for `skid_plate`, or `linkTo` to magnetically snap & link to another object or frame tube. Call kartlab_get_catalog for exact bounds.',
+      'Add a configurable primitive or assembly from kartlab_get_catalog. For library templates, pass type custom and customId. Omitted custom params inherit template defaults. Use endpoints for shock or chain, sourcePartIds/sourcePartNames for skid_plate, or linkTo to snap and link.',
     inputSchema: {
       type: 'object',
       required: ['type'],
       properties: {
+        customId: { type: 'string', description: 'Shared template ID from kartlab_list_custom_objects, required for type custom.' },
         type: {
           type: 'string',
           enum: [
+            'custom',
             'box',
             'cylinder',
             'torus',
@@ -727,6 +730,7 @@ const TOOLS = [
       properties: {
         id: { type: 'string' },
         targetName: { type: 'string' },
+        inheritParams: { type: 'array', items: { type: 'string' }, description: 'Custom instance parameter keys to reset to the shared template defaults.' },
         name: { type: 'string' },
         pos: COORD_SCHEMA,
         rot: {

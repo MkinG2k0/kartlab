@@ -546,6 +546,7 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
     const piecesFrames = mergeCollinear(rawFrames, Boolean(part.closed))
     const endsPlan = plan.ends.get(part.id)
     const partSpans = segments(part)
+    const profKey = spec(part, 3)
     const profLabel = (part.round ? 'Круг ' : 'Профиль ') + spec(part)
     const displayName = cleanPartName(part.name)
     let pieces: CutPiece[] = []
@@ -797,13 +798,13 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
     totalTrimmedMm += partTrimmed
 
     const partCountInc = pairedPeer ? 2 : 1
-    const existing = profileMap.get(profLabel)
+    const existing = profileMap.get(profKey)
     if (existing) {
       existing.parts += partCountInc
       existing.pieces += partPiecesCount
       existing.netMm += partTotal
     } else {
-      profileMap.set(profLabel, {
+      profileMap.set(profKey, {
         profile: profLabel,
         round: part.round,
         parts: partCountInc,
@@ -901,14 +902,14 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
 export function reportToText(project: Project, r: ProjectReport): string {
   const lines: string[] = []
   lines.push(`ОТЧЁТ ПО МАТЕРИАЛУ И РЕЗКЕ — ${project.name}`)
-  lines.push(`Всего материала (чисто): ${fmt(r.totalNetMm / 1000, 2)} м (${fmt(r.totalNetMm, 0)} мм)`)
-  lines.push(`С запасом ${r.wastePct}%: ${fmt(r.totalWithWasteMm / 1000, 2)} м (~${r.totalBars6m} хлыст. по 6 м)`)
+  lines.push(`Всего материала (чисто): ${fmt(r.totalNetMm / 1000, 4)} м (${fmt(r.totalNetMm)} мм)`)
+  lines.push(`С запасом ${r.wastePct}%: ${fmt(r.totalWithWasteMm / 1000, 4)} м (~${r.totalBars6m} хлыст. по 6 м)`)
   lines.push(`Деталей: ${r.totalParts} · Отрезков (частей): ${r.totalPieces} · Резов под углом: ${r.totalAngledCuts}`)
   lines.push('')
   lines.push('--- ПО ПРОФИЛЯМ ---')
   for (const p of r.profiles) {
     lines.push(
-      `${p.profile}: ${fmt(p.netMm / 1000, 2)} м (с запасом ${fmt(p.withWasteMm / 1000, 2)} м, ${p.bars6m}×6м) — ${p.parts} дет. / ${p.pieces} ч.`,
+      `${p.profile}: ${fmt(p.netMm / 1000, 4)} м (с запасом ${fmt(p.withWasteMm / 1000, 4)} м, ${p.bars6m}×6м) — ${p.parts} дет. / ${p.pieces} ч.`,
     )
   }
   lines.push('')
@@ -932,13 +933,13 @@ export function reportToText(project: Project, r: ProjectReport): string {
     lines.push('--- МАГИСТРАЛИ И ПРОВОДКА ---')
     for (const s of r.routeSummary) {
       lines.push(
-        `${s.label} Ø${fmt(s.diameter, 1)} мм: ${fmt(s.totalMm / 1000, 2)} м (с запасом ${fmt(s.withWasteMm / 1000, 2)} м) · ${s.count} тр. · ${s.fittingsCount}× ${s.fittingLabel}`,
+        `${s.label} Ø${fmt(s.diameter, 1)} мм: ${fmt(s.totalMm / 1000, 4)} м (с запасом ${fmt(s.withWasteMm / 1000, 4)} м) · ${s.count} тр. · ${s.fittingsCount}× ${s.fittingLabel}`,
       )
     }
     for (const rt of r.routes) {
       const bend =
         rt.minBendRadiusMm !== null
-          ? ` | мин. радиус ${fmt(rt.minBendRadiusMm, 1)} мм${rt.tightBend ? ` (< ${rt.limitBendRadiusMm} мм!)` : ''}`
+          ? ` | мин. радиус ${fmt(rt.minBendRadiusMm, 1)} мм${rt.tightBend ? ` (< ${fmt(rt.limitBendRadiusMm)} мм!)` : ''}`
           : ''
       lines.push(`  • ${rt.name} (${rt.kindLabel} Ø${fmt(rt.diameter, 1)} мм): ${fmt(rt.lengthMm, 1)} мм${bend}`)
     }

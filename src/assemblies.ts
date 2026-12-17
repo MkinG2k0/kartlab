@@ -7,6 +7,7 @@ import { buildSkidPlateSpecs, SKID_PLATE_DEFAULTS } from './skidPlate'
 export type ParamDef = {
   key: string
   label: string
+  kind?: 'number' | 'toggle' | 'choice'
   unit?: string
   min: number
   max: number
@@ -15,6 +16,7 @@ export type ParamDef = {
   step?: number
   integer?: boolean
   hint?: string
+  options?: { value: number; label: string }[]
 }
 
 export type ObjectOrientation = {

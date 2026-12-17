@@ -1,9 +1,10 @@
 import { templates } from './templates'
-import { validPart, validSceneObject, type Project } from './model'
+import { validPart, validSceneObject, type CustomObjectDef, type Project } from './model'
 export const MAX_HISTORY = 30
 export type History = { undo: Project[]; redo: Project[] }
 let db: IDBDatabase
 const prefix = 'kartlab.pending.'
+const customPrefix = 'kartlab.custom_pending.'
 const histPrefix = 'kartlab.history.'
 // A synchronous journal covers the gap between a UI change and IDB commit,
 // including a tab closed immediately after a keyboard shortcut.
@@ -25,21 +26,95 @@ function recover() {
     }
   }
 }
+function recoverCustomObjects() {
+  let keys: string[]
+  try {
+    keys = Object.keys(localStorage).filter((k) => k.startsWith(customPrefix))
+  } catch {
+    return
+  }
+  for (const key of keys) {
+    try {
+      const entry = localStorage.getItem(key)
+      if (!entry) continue
+      const { item, remove } = JSON.parse(entry)
+      if (key === customPrefix + item.id) writeCustomObject(item, remove).catch(() => {})
+    } catch {
+      continue
+    }
+  }
+}
 export async function initialize(): Promise<Project[]> {
   db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('kartlab', 1)
+    const req = indexedDB.open('kartlab', 2)
     req.onupgradeneeded = () => {
-      const table = req.result.createObjectStore('projects', { keyPath: 'id' })
-      templates.forEach((p, i) => table.add({ ...p, star: i === 0, date: Date.now() - i }))
+      const idb = req.result
+      if (!idb.objectStoreNames.contains('projects')) {
+        const table = idb.createObjectStore('projects', { keyPath: 'id' })
+        templates.forEach((p, i) => table.add({ ...p, star: i === 0, date: Date.now() - i }))
+      }
+      if (!idb.objectStoreNames.contains('custom_objects')) {
+        idb.createObjectStore('custom_objects', { keyPath: 'id' })
+      }
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
   })
   recover()
+  recoverCustomObjects()
   return new Promise((resolve, reject) => {
     const req = db.transaction('projects').objectStore('projects').getAll()
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
+  })
+}
+export async function initializeCustomObjects(): Promise<CustomObjectDef[]> {
+  if (!db) await initialize()
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('custom_objects').objectStore('custom_objects').getAll()
+    req.onsuccess = () => resolve(req.result ?? [])
+    req.onerror = () => reject(req.error)
+  })
+}
+export function writeCustomObject(item: CustomObjectDef, remove = false, expectedDate?: number) {
+  if (expectedDate !== undefined) {
+    return new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('custom_objects', 'readwrite')
+      const store = tx.objectStore('custom_objects')
+      const request = store.get(item.id)
+      request.onsuccess = () => {
+        if (request.result?.date !== expectedDate) {
+          tx.abort()
+          return
+        }
+        store.put(item)
+      }
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error ?? Error('Шаблон изменился. Откройте свежую версию.'))
+    })
+  }
+  const key = customPrefix + item.id
+  const data = JSON.stringify({ item, remove })
+  try {
+    localStorage.setItem(key, data)
+  } catch {
+    /* IDB can still have space. */
+  }
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('custom_objects', 'readwrite')
+    const store = tx.objectStore('custom_objects')
+    if (remove) store.delete(item.id)
+    else store.put(item)
+    tx.oncomplete = () => {
+      try {
+        if (localStorage.getItem(key) === data) localStorage.removeItem(key)
+      } catch {
+        /* Storage disabled */
+      }
+      resolve()
+    }
+    tx.onabort = () => reject(tx.error)
+    tx.commit?.()
   })
 }
 export function loadHistory(id: string): History {

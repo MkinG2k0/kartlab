@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import {
   Anchor,
+  Blocks,
   Link2,
   Armchair,
   Battery,
@@ -19,6 +20,7 @@ import {
   Globe,
   Hexagon,
   Lightbulb,
+  Pencil,
   PenTool,
   Pill,
   Plus,
@@ -34,6 +36,7 @@ import {
 import {
   fmt,
   palette,
+  type CustomObjectDef,
   type ObjectCategory,
   type Part,
   type RouteKind,
@@ -90,6 +93,7 @@ const ITEM_ICONS: Record<SceneObjectType, typeof Box> = {
   rear_swingarm: GitFork,
   pivot_bushing: CircleDot,
   kart_pedal: SlidersHorizontal,
+  custom: Blocks,
 }
 
 const ROUTE_ICONS: Record<RouteKind, typeof Cable> = {
@@ -147,7 +151,7 @@ function ParamField({
         <input
           aria-label={label}
           inputMode="decimal"
-          value={raw ?? fmt(value, 6)}
+          value={raw ?? fmt(value)}
           onChange={(e) => change(e.target.value)}
           onFocus={(e) => {
             skip.current = false
@@ -190,8 +194,12 @@ type Props = {
   initialTab?: AddModalTab
   existingObjects: SceneObject[]
   existingParts: Part[]
+  customObjects?: CustomObjectDef[]
   selectedPartIds?: string[]
+  pickerMode?: boolean
+  allowCustom?: boolean
   onTabChange?: (tab: AddModalTab) => void
+  onOpenBuilder?: (customId?: string) => void
   onAddNow: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
   onStartPlace: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
   onStartPlaceTwoPoint?: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
@@ -205,8 +213,12 @@ export function AddObjectModal({
   initialTab = 'primitive',
   existingObjects,
   existingParts,
+  customObjects = [],
   selectedPartIds,
+  pickerMode = false,
+  allowCustom = true,
   onTabChange,
+  onOpenBuilder,
   onAddNow,
   onStartPlace,
   onStartPlaceTwoPoint,
@@ -215,11 +227,27 @@ export function AddObjectModal({
   onAddRouteNow,
   close,
 }: Props) {
-  const [tab, setTab] = useState<AddModalTab>(initialTab)
-  const initialList = initialTab === 'object' ? OBJECT_CATALOG : PRIMITIVE_CATALOG
-  const [selectedType, setSelectedType] = useState<SceneObjectType>(initialList[0].type)
-  const entry = getCatalogEntry(selectedType)
-  const [params, setParams] = useState<Record<string, number>>(() => ({ ...entry.defaults }))
+  customObjects = customObjects.filter((def) => def.items.length || def.parts.length)
+  const safeInitialTab: AddModalTab =
+    (initialTab === 'custom' && (!allowCustom || pickerMode)) || (pickerMode && initialTab === 'route')
+      ? 'primitive' : initialTab
+  const [tab, setTab] = useState<AddModalTab>(safeInitialTab)
+  const initialList = safeInitialTab === 'object' ? OBJECT_CATALOG : PRIMITIVE_CATALOG
+  const [selectedType, setSelectedType] = useState<SceneObjectType>(
+    safeInitialTab === 'custom' ? 'custom' : initialList[0].type,
+  )
+  const [selectedCustomId, setSelectedCustomId] = useState<string>(() => customObjects[0]?.id ?? '')
+  const activeCustomId =
+    tab === 'custom'
+      ? customObjects.some((c) => c.id === selectedCustomId)
+        ? selectedCustomId
+        : (customObjects[0]?.id ?? '')
+      : undefined
+  const entry = getCatalogEntry(tab === 'custom' ? 'custom' : selectedType, activeCustomId)
+  const [rawParams, setParams] = useState<Record<string, number>>(() =>
+    safeInitialTab === 'custom' ? {} : { ...entry.defaults },
+  )
+  const params = tab === 'custom' ? { ...entry.defaults, ...rawParams } : rawParams
   const [color, setColor] = useState(entry.defaultColor)
   const [opacity, setOpacity] = useState(1)
   const [name, setName] = useState('')
@@ -228,7 +256,7 @@ export function AddObjectModal({
     existingParts.some((pt) => pt.id === id && !pt.route),
   )
   const [sourcePartIds, setSourcePartIds] = useState<string[]>(() =>
-    initialList[0].type === 'skid_plate' ? prelinkedParts : [],
+    safeInitialTab !== 'custom' && initialList[0].type === 'skid_plate' ? prelinkedParts : [],
   )
 
   const [selectedRoute, setSelectedRoute] = useState<RouteKind>('brake_hose')
@@ -237,10 +265,11 @@ export function AddObjectModal({
   const [routeColor, setRouteColor] = useState(routePreset.defaultColor)
   const [routeName, setRouteName] = useState('')
 
-  function chooseItem(type: SceneObjectType) {
-    const next = getCatalogEntry(type)
+  function chooseItem(type: SceneObjectType, customId?: string) {
+    const next = getCatalogEntry(type, customId)
     setSelectedType(type)
-    setParams({ ...next.defaults })
+    if (customId !== undefined) setSelectedCustomId(customId)
+    setParams(type === 'custom' ? {} : { ...next.defaults })
     setColor(next.defaultColor)
     setOpacity(1)
     setName('')
@@ -262,6 +291,11 @@ export function AddObjectModal({
     if (nextTab === 'primitive' || nextTab === 'object') {
       const list = nextTab === 'primitive' ? PRIMITIVE_CATALOG : OBJECT_CATALOG
       if (list.length) chooseItem(list[0].type)
+    } else if (nextTab === 'custom') {
+      const firstId = customObjects.some((c) => c.id === selectedCustomId)
+        ? selectedCustomId
+        : (customObjects[0]?.id ?? '')
+      chooseItem('custom', firstId)
     } else {
       chooseRoute(selectedRoute)
     }
@@ -279,18 +313,26 @@ export function AddObjectModal({
   while (existingParts.some((x) => x.name === routePrefix + routeSeq)) routeSeq++
   const defaultRouteName = routePrefix + routeSeq
 
-  const error = validateObjectParams(selectedType, params)
+  const error =
+    tab === 'custom' && !activeCustomId
+      ? 'Нет доступных пользовательских объектов'
+      : validateObjectParams(tab === 'custom' ? 'custom' : selectedType, params, activeCustomId)
 
   function makeDraft(): Omit<SceneObject, 'id' | 'pos'> {
+    const actualType: SceneObjectType = tab === 'custom' ? 'custom' : selectedType
     return {
       name: name.trim() || defaultName,
       category: entry.category,
-      type: selectedType,
+      type: actualType,
+      ...(actualType === 'custom' && activeCustomId ? { customId: activeCustomId } : {}),
       rot: [0, 0, 0],
-      params: { ...params },
+      params: actualType === 'custom'
+        ? Object.fromEntries(entry.fields.filter((field) => Object.hasOwn(params, field.key) && params[field.key] !== entry.defaults[field.key])
+          .map((field) => [field.key, params[field.key]]))
+        : { ...params },
       color,
       ...(opacity < 0.999 ? { opacity } : {}),
-      ...(selectedType === 'skid_plate' && sourcePartIds.length ? { sourcePartIds: [...sourcePartIds] } : {}),
+      ...(actualType === 'skid_plate' && sourcePartIds.length ? { sourcePartIds: [...sourcePartIds] } : {}),
     }
   }
 
@@ -304,7 +346,7 @@ export function AddObjectModal({
   }
 
   return (
-    <Modal title="Добавить элемент" wide full close={close}>
+    <Modal title={pickerMode ? 'Добавить узел или примитив в объект' : 'Добавить элемент'} wide full close={close}>
       <div className="catalog-modal">
         <div className="switch catalog-tabs" role="tablist" aria-label="Категории элементов">
           <button
@@ -323,14 +365,26 @@ export function AddObjectModal({
           >
             Объекты <small>{OBJECT_CATALOG.length}</small>
           </button>
-          <button
-            role="tab"
-            aria-selected={tab === 'route'}
-            className={tab === 'route' ? 'on' : ''}
-            onClick={() => switchTab('route')}
-          >
-            Магистрали <small>{ROUTE_CATALOG.length}</small>
-          </button>
+          {!pickerMode && allowCustom && (
+            <button
+              role="tab"
+              aria-selected={tab === 'custom'}
+              className={tab === 'custom' ? 'on' : ''}
+              onClick={() => switchTab('custom')}
+            >
+              Свои объекты <small>{customObjects.length}</small>
+            </button>
+          )}
+          {!pickerMode && (
+            <button
+              role="tab"
+              aria-selected={tab === 'route'}
+              className={tab === 'route' ? 'on' : ''}
+              onClick={() => switchTab('route')}
+            >
+              Магистрали <small>{ROUTE_CATALOG.length}</small>
+            </button>
+          )}
         </div>
 
         <div className="catalog-body">
@@ -450,38 +504,115 @@ export function AddObjectModal({
                 }}
               />
             </>
+          ) : tab === 'custom' && customObjects.length === 0 ? (
+            <div className="custom-empty-catalog">
+              <Blocks size={36} strokeWidth={1.3} />
+              <h3>Свои объекты пока не созданы</h3>
+              <p>
+                Соберите в конструкторе типовую подвеску, кронштейн или подрамник из труб и деталей, задайте им
+                параметры (размеры, смещения, наличие узлов) и используйте в любых проектах.
+              </p>
+              {onOpenBuilder && (
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={() => {
+                    close()
+                    onOpenBuilder()
+                  }}
+                >
+                  <Plus />
+                  Открыть конструктор объектов
+                </button>
+              )}
+            </div>
           ) : (
             <>
               <div className="catalog-grid">
-                {catalog.map((item) => {
-                  const Icon = ITEM_ICONS[item.type] ?? Box
-                  const active = item.type === selectedType
-                  return (
-                    <button
-                      key={item.type}
-                      type="button"
-                      className={'catalog-card ' + (active ? 'active' : '')}
-                      onClick={() => chooseItem(item.type)}
-                    >
-                      <span className="catalog-icon" style={{ color: item.defaultColor }}>
-                        <Icon />
-                      </span>
-                      <strong>{item.label}</strong>
-                      <small>{item.shortDesc}</small>
-                    </button>
-                  )
-                })}
+                {tab === 'custom' ? (
+                  <>
+                    {customObjects.map((c) => {
+                      const active = c.id === activeCustomId
+                      const count = c.items.length + c.parts.length
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className={'catalog-card ' + (active ? 'active' : '')}
+                          onClick={() => chooseItem('custom', c.id)}
+                        >
+                          <span className="catalog-icon" style={{ color: c.defaultColor }}>
+                            <Blocks />
+                          </span>
+                          <strong>{c.name}</strong>
+                          <small>
+                            {count} эл. · {c.paramDefs.length} парам.
+                          </small>
+                        </button>
+                      )
+                    })}
+                    {onOpenBuilder && (
+                      <button
+                        type="button"
+                        className="catalog-card catalog-card-new"
+                        onClick={() => {
+                          close()
+                          onOpenBuilder()
+                        }}
+                      >
+                        <span className="catalog-icon">
+                          <Plus />
+                        </span>
+                        <strong>Создать объект</strong>
+                        <small>Открыть конструктор</small>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  catalog.map((item) => {
+                    const Icon = ITEM_ICONS[item.type] ?? Box
+                    const active = item.type === selectedType
+                    return (
+                      <button
+                        key={item.type}
+                        type="button"
+                        className={'catalog-card ' + (active ? 'active' : '')}
+                        onClick={() => chooseItem(item.type)}
+                      >
+                        <span className="catalog-icon" style={{ color: item.defaultColor }}>
+                          <Icon />
+                        </span>
+                        <strong>{item.label}</strong>
+                        <small>{item.shortDesc}</small>
+                      </button>
+                    )
+                  })
+                )}
               </div>
 
               <div className="catalog-config">
                 <div className="catalog-config-head">
                   <span className="catalog-icon" style={{ color }}>
-                    <PrimitiveIcon type={selectedType} />
+                    <PrimitiveIcon type={tab === 'custom' ? 'custom' : selectedType} />
                   </span>
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <h3>{entry.label}</h3>
                     <p>{entry.shortDesc}</p>
                   </div>
+                  {tab === 'custom' && activeCustomId && onOpenBuilder && (
+                    <button
+                      type="button"
+                      className="btn"
+                      title="Изменить шаблон объекта в конструкторе (обновится во всех проектах)"
+                      onClick={() => {
+                        close()
+                        onOpenBuilder(activeCustomId)
+                      }}
+                    >
+                      <Pencil size={15} />
+                      Изменить
+                    </button>
+                  )}
                 </div>
 
                 <label className="catalog-name-label">
@@ -496,7 +627,7 @@ export function AddObjectModal({
                   />
                 </label>
 
-                {selectedType === 'skid_plate' && (
+                {tab !== 'custom' && selectedType === 'skid_plate' && (
                   <div className="plate-lines-box">
                     <div className="plate-lines-head">
                       <span className="sub-label">
@@ -546,20 +677,78 @@ export function AddObjectModal({
 
                 <div className="section-fields">
                   {entry.fields.map((f) => {
-                    if (selectedType === 'skid_plate' && sourcePartIds.length > 0 && (f.key === 'w' || f.key === 'd')) {
+                    if (tab !== 'custom' && selectedType === 'skid_plate' && sourcePartIds.length > 0 && (f.key === 'w' || f.key === 'd')) {
                       return null
                     }
-                    const b = sliderBounds(selectedType, f, params)
+                    const curVal = params[f.key] ?? entry.defaults[f.key]
+                    if (f.kind === 'toggle') {
+                      const on = curVal >= 0.5
+                      return (
+                        <div
+                          key={(activeCustomId || selectedType) + ':' + f.key}
+                          className="param-field"
+                          onMouseEnter={() => setHoveredParamKey(f.key)}
+                          onMouseLeave={() => setHoveredParamKey((prev) => (prev === f.key ? null : prev))}
+                        >
+                          <div className="param-toggle-row">
+                            <span>{f.label}</span>
+                            <div className="switch param-toggle-seg" role="group" aria-label={f.label}>
+                              <button
+                                type="button"
+                                className={!on ? 'on' : ''}
+                                onClick={() => setParams((prev) => ({ ...prev, [f.key]: 0 }))}
+                              >
+                                Нет
+                              </button>
+                              <button
+                                type="button"
+                                className={on ? 'on' : ''}
+                                onClick={() => setParams((prev) => ({ ...prev, [f.key]: 1 }))}
+                              >
+                                Да
+                              </button>
+                            </div>
+                          </div>
+                          {f.hint && <small className="param-hint">{f.hint}</small>}
+                        </div>
+                      )
+                    }
+                    if (f.kind === 'choice' && f.options?.length) {
+                      return (
+                        <div
+                          key={(activeCustomId || selectedType) + ':' + f.key}
+                          className="param-field"
+                          onMouseEnter={() => setHoveredParamKey(f.key)}
+                          onMouseLeave={() => setHoveredParamKey((prev) => (prev === f.key ? null : prev))}
+                        >
+                          <span className="sub-label">{f.label}</span>
+                          <div className="plate-quick-seg" role="group" aria-label={f.label}>
+                            {f.options.map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                className={Math.round(curVal) === opt.value ? 'on' : ''}
+                                onClick={() => setParams((prev) => ({ ...prev, [f.key]: opt.value }))}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                          {f.hint && <small className="param-hint">{f.hint}</small>}
+                        </div>
+                      )
+                    }
+                    const b = sliderBounds(tab === 'custom' ? 'custom' : selectedType, f, params)
                     return (
                       <ParamField
-                        key={selectedType + ':' + f.key}
+                        key={(activeCustomId || selectedType) + ':' + f.key}
                         label={f.label}
                         unit={f.unit}
                         hint={f.hint}
                         min={b.min}
                         max={b.max}
                         step={b.step}
-                        value={params[f.key] ?? entry.defaults[f.key]}
+                        value={curVal}
                         set={(v) => setParams((prev) => ({ ...prev, [f.key]: f.integer ? Math.round(v) : v }))}
                         onHover={(active) =>
                           setHoveredParamKey((prev) => (active ? f.key : prev === f.key ? null : prev))
@@ -608,7 +797,17 @@ export function AddObjectModal({
                 {error && <p className="warning catalog-error">{error}</p>}
 
                 <div className="catalog-actions">
-                  {selectedType === 'skid_plate' && onStartPickPlateLines ? (
+                  {pickerMode ? (
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={!!error}
+                      onClick={() => onAddNow(makeDraft())}
+                    >
+                      <Plus />
+                      Добавить в объект
+                    </button>
+                  ) : tab !== 'custom' && selectedType === 'skid_plate' && onStartPickPlateLines ? (
                     <>
                       <button
                         type="button"
@@ -631,7 +830,7 @@ export function AddObjectModal({
                     </>
                   ) : (
                     <>
-                      {(selectedType === 'shock' || selectedType === 'chain') && onStartPlaceTwoPoint && (
+                      {tab !== 'custom' && (selectedType === 'shock' || selectedType === 'chain') && onStartPlaceTwoPoint && (
                         <button
                           type="button"
                           className="btn primary"
@@ -653,7 +852,7 @@ export function AddObjectModal({
                       </button>
                       <button
                         type="button"
-                        className={(selectedType === 'shock' || selectedType === 'chain') && onStartPlaceTwoPoint ? 'btn' : 'btn primary'}
+                        className={tab !== 'custom' && (selectedType === 'shock' || selectedType === 'chain') && onStartPlaceTwoPoint ? 'btn' : 'btn primary'}
                         disabled={!!error}
                         onClick={() => onAddNow(makeDraft())}
                       >
@@ -666,12 +865,14 @@ export function AddObjectModal({
               </div>
 
               <ObjectPreview3D
-                type={selectedType}
+                key={activeCustomId ? customObjects.find((def) => def.id === activeCustomId)?.date : undefined}
+                type={tab === 'custom' ? 'custom' : selectedType}
+                customId={activeCustomId}
                 params={params}
                 color={color}
                 opacity={opacity}
                 invalid={!!error}
-                sourcePartIds={selectedType === 'skid_plate' ? sourcePartIds : undefined}
+                sourcePartIds={tab !== 'custom' && selectedType === 'skid_plate' ? sourcePartIds : undefined}
                 existingParts={existingParts}
                 hoveredParamKey={hoveredParamKey}
               />
