@@ -120,6 +120,7 @@ function ParamField({
   min,
   max,
   step,
+  onHover,
 }: {
   value: number
   set: (n: number) => void
@@ -129,13 +130,18 @@ function ParamField({
   min: number
   max: number
   step: number
+  onHover?: (active: boolean) => void
 }) {
   const [raw, change] = useState<string>()
   const skip = useRef(false)
   const clamped = Math.min(max, Math.max(min, value))
   const pct = max > min ? ((clamped - min) / (max - min)) * 100 : 0
   return (
-    <div className="param-field">
+    <div
+      className="param-field"
+      onMouseEnter={() => onHover?.(true)}
+      onMouseLeave={() => onHover?.(false)}
+    >
       <label className="number">
         <span>{label}</span>
         <input
@@ -217,6 +223,7 @@ export function AddObjectModal({
   const [color, setColor] = useState(entry.defaultColor)
   const [opacity, setOpacity] = useState(1)
   const [name, setName] = useState('')
+  const [hoveredParamKey, setHoveredParamKey] = useState<string | null>(null)
   const prelinkedParts = (selectedPartIds ?? []).filter((id) =>
     existingParts.some((pt) => pt.id === id && !pt.route),
   )
@@ -237,6 +244,7 @@ export function AddObjectModal({
     setColor(next.defaultColor)
     setOpacity(1)
     setName('')
+    setHoveredParamKey(null)
     setSourcePartIds(type === 'skid_plate' ? prelinkedParts : [])
   }
 
@@ -553,6 +561,9 @@ export function AddObjectModal({
                         step={b.step}
                         value={params[f.key] ?? entry.defaults[f.key]}
                         set={(v) => setParams((prev) => ({ ...prev, [f.key]: f.integer ? Math.round(v) : v }))}
+                        onHover={(active) =>
+                          setHoveredParamKey((prev) => (active ? f.key : prev === f.key ? null : prev))
+                        }
                       />
                     )
                   })}
@@ -662,6 +673,7 @@ export function AddObjectModal({
                 invalid={!!error}
                 sourcePartIds={selectedType === 'skid_plate' ? sourcePartIds : undefined}
                 existingParts={existingParts}
+                hoveredParamKey={hoveredParamKey}
               />
             </>
           )}

@@ -979,6 +979,9 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
         rearClose,
         reinfCrossX,
         hasReinfCross,
+        extraCrossX,
+        hasExtraCross,
+        extraCrossPt,
         bendX,
         hasTaperBumper,
         rearTipHalf,
@@ -998,6 +1001,11 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
       ]
       if (hasReinfCross) {
         solids.push(cylBetween([reinfCrossX, -rcPt.y, rcPt.z], [reinfCrossX, rcPt.y, rcPt.z], armR))
+      }
+      if (hasExtraCross) {
+        solids.push(
+          cylBetween([extraCrossX, -extraCrossPt.y, extraCrossPt.z], [extraCrossX, extraCrossPt.y, extraCrossPt.z], armR),
+        )
       }
       for (const sy of [-1, 1]) {
         const py = sy * halfPivot

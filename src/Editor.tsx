@@ -33,6 +33,7 @@ import {
   Redo2,
   Rotate3d,
   RotateCcw,
+  RotateCw,
   Ruler,
   ScanEye,
   PenTool,
@@ -187,6 +188,7 @@ import {
   findEndpointCornerPeer,
   insertKnot,
   joinParts,
+  mirrorOrSplitParts,
   near,
   openPathAt,
   prepareCornerJoin,
@@ -203,6 +205,7 @@ import {
   type CornerTipCutInfo,
 } from './pen'
 import { Help, Modal, NameForm } from './ui'
+import type { PartHoverParam } from './paramGuide'
 import { JointDialog } from './JointDialog'
 import type { McpEditorApi, McpStatusInfo } from './mcpBridge'
 import { flushSync } from 'react-dom'
@@ -216,12 +219,14 @@ function Num({
   label,
   unit = '',
   readonly = false,
+  mixed = false,
 }: {
   value: number
   set: (n: number) => void
   label: string
   unit?: string
   readonly?: boolean
+  mixed?: boolean
 }) {
   const [raw, change] = useState<string>()
   const skip = useRef(false)
@@ -232,7 +237,8 @@ function Num({
         aria-label={label}
         inputMode="decimal"
         readOnly={readonly}
-        value={raw ?? fmt(value, 6)}
+        placeholder={mixed ? '—' : undefined}
+        value={raw ?? (mixed ? '' : fmt(value, 6))}
         onChange={(e) => change(e.target.value)}
         onFocus={(e) => {
           skip.current = false
@@ -269,6 +275,42 @@ function Points({ a, set }: { a: Coord; set: (v: Coord) => void }) {
           }}
         />
       ))}
+    </div>
+  )
+}
+function MultiNodePoints({
+  pts,
+  indices,
+  onChange,
+}: {
+  pts: Coord[]
+  indices: number[]
+  onChange: (nextPts: Coord[]) => void
+}) {
+  const indexSet = new Set(indices)
+  return (
+    <div className="triple">
+      {axes.map((name, ax) => {
+        const firstVal = pts[indices[0]]?.[ax] ?? 0
+        const mixed = indices.some((idx) => Math.abs((pts[idx]?.[ax] ?? 0) - firstVal) > 1e-4)
+        return (
+          <Num
+            key={ax}
+            label={name}
+            value={firstVal}
+            mixed={mixed}
+            set={(n) =>
+              onChange(
+                pts.map((pt, idx) =>
+                  indexSet.has(idx)
+                    ? ([ax === 0 ? n : pt[0], ax === 1 ? n : pt[1], ax === 2 ? n : pt[2]] as Coord)
+                    : pt,
+                ),
+              )
+            }
+          />
+        )
+      })}
     </div>
   )
 }
@@ -476,8 +518,19 @@ export default function Editor({
   const [noGL, setNoGL] = useState(false)
   const cad = useJoints(p)
   const [stepProgress, setStepProgress] = useState(0)
+  const [zoomSteps, setZoomSteps] = useState<{ move: number; angle: number }>(() => ({
+    move: settings.step,
+    angle: 5,
+  }))
+  const [hoveredParam, setHoveredParam] = useState<{ objectId: string; key: string } | null>(null)
+  const [hoveredPartParam, setHoveredPartParam] = useState<PartHoverParam | null>(null)
   const [penCount, count] = useState(0),
-    [node, setNode] = useState(0)
+    [node, setNodeIndex] = useState(0),
+    [selectedNodes, setSelectedNodes] = useState<number[]>([])
+  function setNode(i: number) {
+    setNodeIndex(i)
+    setSelectedNodes([i])
+  }
   const [continuing, extend] = useState<Part>()
   const [continueFromStart, setContinueFromStart] = useState(false)
   const [symmetry, setSymmetry] = useState<Symmetry>({ enabled: false, axis: 1, origin: [0, 0, 0] })
@@ -892,6 +945,12 @@ export default function Editor({
     singleObj = selectedObjs.length === 1 && !selected.length ? selectedObjs[0] : undefined
   const current: Profile = selected[0] ?? profile
   const active = Math.min(node, twoPoint(singleObj) ? 1 : (single?.pts.length ?? 1) - 1)
+  const activeNodeSet = useMemo(() => {
+    if (!single) return new Set<number>()
+    const valid = selectedNodes.filter((i) => i >= 0 && i < single.pts.length)
+    return new Set(valid.length ? valid : [active])
+  }, [selectedNodes, single, active])
+  const activeNodeList = useMemo(() => [...activeNodeSet].sort((a, b) => a - b), [activeNodeSet])
   const knot = single?.knots?.[active]
   const nodeCoord = single ? single.pts[active] : undefined
   const coincident = single && nodeCoord ? coincidentNodes(p.parts, nodeCoord) : []
@@ -906,7 +965,7 @@ export default function Editor({
   const hasSelectedPin = Boolean(
     p.pins?.some((g) =>
       g.nodes.some((n) =>
-        single && moveTarget === 'node' ? n.part === single.id && n.index === active : sel.has(n.part),
+        single && moveTarget === 'node' ? n.part === single.id && activeNodeSet.has(n.index) : sel.has(n.part),
       ),
     ) ||
       p.links?.some((l) => sel.has(l.a.id) || sel.has(l.b.id)),
@@ -1022,12 +1081,32 @@ export default function Editor({
     reset()
     save({ ...target, date: Date.now() })
   }
-  function selectNode(i: number, focus = true) {
+  function selectNode(i: number, focus = true, mode: boolean | 'toggle' = false) {
     if (i < 0) {
       setMoveTarget('part')
+      setSelectedNodes([])
       return
     }
-    setNode(i)
+    if (mode === true) {
+      const next = new Set(moveTarget === 'node' ? activeNodeSet : [])
+      next.add(i)
+      setSelectedNodes([...next].sort((a, b) => a - b))
+      setNodeIndex(i)
+    } else if (mode === 'toggle') {
+      const next = new Set(moveTarget === 'node' ? activeNodeSet : [])
+      if (next.has(i) && next.size > 1) {
+        next.delete(i)
+        const sorted = [...next].sort((a, b) => a - b)
+        setSelectedNodes(sorted)
+        if (active === i) setNodeIndex(sorted[0])
+      } else {
+        next.add(i)
+        setSelectedNodes([...next].sort((a, b) => a - b))
+        setNodeIndex(i)
+      }
+    } else {
+      setNode(i)
+    }
     if (focus) setMoveTarget('node')
   }
   function reset() {
@@ -1360,18 +1439,14 @@ export default function Editor({
   }
   function mirrorSelection() {
     if (!sel.size) return
-    const twins: Part[] = []
-    const linkUpdates = new Map<string, Part>()
-    for (const x of selected) {
-      const twin = mirrorPart(x, symmetry.axis, symmetry.origin)
-      if (!twin) continue
-      if (!x.mirror) {
-        const origin: Coord = [...symmetry.origin]
-        linkUpdates.set(x.id, { ...x, mirror: { peer: twin.id, axis: symmetry.axis, origin } })
-        twin.mirror = { peer: x.id, axis: symmetry.axis, origin }
-      }
-      twins.push(twin)
-    }
+    const partRes = mirrorOrSplitParts(
+      p.parts,
+      new Set(selected.map((x) => x.id)),
+      symmetry.axis,
+      symmetry.origin,
+      { pins: p.pins, links: p.links, objects, joints: p.joints },
+    )
+    const baseObjects = partRes.objects ?? objects
     const objTwins: SceneObject[] = []
     const objUpdates = new Map<string, SceneObject>()
     for (const o of selectedObjs) {
@@ -1384,15 +1459,28 @@ export default function Editor({
       }
       objTwins.push(twin)
     }
-    if (!twins.length && !objTwins.length) {
+    if (!partRes.twins.length && !objTwins.length) {
       message('Выбранные элементы уже лежат на плоскости симметрии')
       return
     }
     commit({
-      parts: [...p.parts.map((x) => linkUpdates.get(x.id) ?? x), ...twins],
-      objects: [...objects.map((o) => objUpdates.get(o.id) ?? o), ...objTwins],
+      parts: partRes.parts,
+      objects: [...baseObjects.map((o) => objUpdates.get(o.id) ?? o), ...objTwins],
+      ...(partRes.splitCount
+        ? { pins: partRes.pins, links: partRes.links, joints: partRes.joints }
+        : {}),
     })
-    select(new Set([...twins.map((x) => x.id), ...objTwins.map((o) => o.id)]))
+    const onlySplits = partRes.splitCount > 0 && partRes.twins.length === partRes.splitPrimaries.length && !objTwins.length
+    select(
+      new Set([
+        ...(onlySplits ? partRes.splitPrimaries.map((x) => x.id) : partRes.twins.map((x) => x.id)),
+        ...objTwins.map((o) => o.id),
+      ]),
+    )
+    if (partRes.splitCount > 0) {
+      setNode(0)
+      message('Контур разделён по плоскости симметрии и связан зеркально')
+    }
   }
   function unlinkSymmetry() {
     const toUnlink = new Set<string>()
@@ -1418,13 +1506,15 @@ export default function Editor({
   }
   const mirrorPeer = single?.mirror ? p.parts.find((x) => x.id === single.mirror!.peer) : undefined
   const objMirrorPeer = singleObj?.mirror ? objects.find((o) => o.id === singleObj.mirror!.peer) : undefined
-  const canSnapToSymmetry = Boolean(
-    single?.mirror &&
-      !single.closed &&
-      moveTarget === 'node' &&
-      (active === 0 || active === single.pts.length - 1) &&
-      Math.abs(single.pts[active][single.mirror.axis] - single.mirror.origin[single.mirror.axis]) > 1e-4,
-  )
+  const snapIndices = useMemo(() => {
+    if (!single?.mirror || single.closed || moveTarget !== 'node') return []
+    const last = single.pts.length - 1
+    const { axis, origin } = single.mirror
+    return activeNodeList.filter(
+      (i) => (i === 0 || i === last) && Math.abs(single.pts[i][axis] - origin[axis]) > 1e-4,
+    )
+  }, [single, moveTarget, activeNodeList])
+  const canSnapToSymmetry = snapIndices.length > 0
   const canMergeMirror = Boolean(
     single?.mirror &&
       mirrorPeer &&
@@ -1434,12 +1524,18 @@ export default function Editor({
         near(single.pts.at(-1)!, mirrorPeer.pts.at(-1)!)),
   )
   function snapNodeToSymmetry() {
-    if (!single?.mirror) return
+    if (!single?.mirror || !snapIndices.length) return
     const { axis, origin } = single.mirror
-    const nextPt: Coord = [...single.pts[active]]
-    nextPt[axis] = origin[axis]
-    patch({ pts: single.pts.map((pt, i) => (i === active ? nextPt : pt)) })
-    message('Узел привязан к плоскости симметрии')
+    const snapSet = new Set(snapIndices)
+    patch({
+      pts: single.pts.map((pt, i) => {
+        if (!snapSet.has(i)) return pt
+        const nextPt: Coord = [...pt]
+        nextPt[axis] = origin[axis]
+        return nextPt
+      }),
+    })
+    message(snapIndices.length > 1 ? 'Узлы привязаны к плоскости симметрии' : 'Узел привязан к плоскости симметрии')
   }
   function mergeWithMirror() {
     if (!single || !mirrorPeer) return
@@ -1472,12 +1568,23 @@ export default function Editor({
   }
   function unbindSelection() {
     if (!p.pins?.length && !p.links?.length) return
-    const singleNode =
-      single && moveTarget === 'node' && pinAt(p.pins, single.id, active)
-        ? { part: single.id, index: active }
-        : undefined
-    const nextPins = unbindPins(p.pins, sel, singleNode)
-    const nextLinks = singleNode ? p.links : unbindObjectLinks(p.links, sel)
+    if (single && moveTarget === 'node') {
+      let nextPins = p.pins
+      let removed = false
+      for (const idx of activeNodeList) {
+        if (pinAt(nextPins, single.id, idx)) {
+          nextPins = unbindPins(nextPins, sel, { part: single.id, index: idx })
+          removed = true
+        }
+      }
+      if (removed) {
+        commit({ pins: nextPins?.length ? nextPins : undefined })
+        message('Привязка разделена')
+        return
+      }
+    }
+    const nextPins = unbindPins(p.pins, sel)
+    const nextLinks = unbindObjectLinks(p.links, sel)
     commit({
       pins: nextPins.length ? nextPins : undefined,
       links: nextLinks?.length ? nextLinks : undefined,
@@ -1518,6 +1625,14 @@ export default function Editor({
   }
   function setKnot(k: Knot) {
     if (single?.knots) patch({ knots: single.knots.map((item, i) => (i === active ? k : item)) })
+  }
+  function setSelectedKnotsSmooth(smooth: boolean) {
+    if (!single?.knots) return
+    patch({
+      knots: single.knots.map((item, i) =>
+        activeNodeSet.has(i) ? (smooth ? smoothKnot(single, i) : item.cut ? { cut: item.cut } : {}) : item,
+      ),
+    })
   }
   function patch(changes: Partial<Part>, nextPins?: PinGroup[]) {
     const mapped = p.parts.map((x) => (sel.has(x.id) ? { ...x, ...changes } : x))
@@ -1608,7 +1723,8 @@ export default function Editor({
       return true
     }
     const minPts = single.closed ? 3 : 2
-    if (single.pts.length <= minPts) {
+    const toRemove = activeNodeList
+    if (single.pts.length - toRemove.length < minPts) {
       message(
         single.closed
           ? 'В замкнутом контуре должно быть минимум три узла'
@@ -1616,24 +1732,34 @@ export default function Editor({
       )
       return true
     }
+    const removeSet = new Set(toRemove)
+    const indexMap = new Map<number, number>()
+    let nextIdx = 0
+    for (let i = 0; i < single.pts.length; i++) {
+      if (!removeSet.has(i)) indexMap.set(i, nextIdx++)
+    }
     const peerId = single.mirror?.peer
     const nextPins = (p.pins ?? []).map((g) => ({
       ...g,
-      nodes: g.nodes
-        .filter((n) => !((n.part === single.id || n.part === peerId) && n.index === active))
-        .map((n) =>
-          (n.part === single.id || n.part === peerId) && n.index > active ? { ...n, index: n.index - 1 } : n,
-        ),
+      nodes: g.nodes.flatMap((n) => {
+        if (n.part !== single.id && n.part !== peerId) return [n]
+        const mapped = indexMap.get(n.index)
+        return mapped === undefined ? [] : [{ ...n, index: mapped }]
+      }),
     }))
+    let nextCorners = single.corners
+    for (let k = toRemove.length - 1; k >= 0; k--) {
+      nextCorners = shiftCornersOnRemove(nextCorners, toRemove[k])
+    }
     patch(
       {
-        pts: single.pts.filter((_, i) => i !== active),
-        knots: single.knots.filter((_, i) => i !== active),
-        corners: shiftCornersOnRemove(single.corners, active),
+        pts: single.pts.filter((_, i) => !removeSet.has(i)),
+        knots: single.knots.filter((_, i) => !removeSet.has(i)),
+        corners: nextCorners,
       },
       nextPins,
     )
-    setNode(Math.max(0, active - 1))
+    setNode(Math.max(0, Math.min(toRemove[0] - 1, single.pts.length - toRemove.length - 1)))
     return true
   }
   function remove() {
@@ -2141,7 +2267,10 @@ export default function Editor({
       save({ ...base, date: Date.now() })
     }
     switchTool('select')
+    setNode(0)
     setMoveTarget('part')
+    setHoveredParam(null)
+    setHoveredPartParam(null)
     select(ids)
     if (assemblyOpen && ids.size === 1) {
       const [onlyId] = ids
@@ -2237,6 +2366,7 @@ export default function Editor({
     continueFromStart,
     node: selectNode,
     active,
+    selectedNodes: activeNodeSet,
     activeCornerId: filletDraft?.cornerId,
     onCornerEdit: (partId: string, cornerId: string) => editExistingCorner(partId, cornerId),
     select: setSelection,
@@ -2260,6 +2390,9 @@ export default function Editor({
     coords: setCoords,
     cancel: reset,
     onPlane: (plane: Plane) => configure((prev) => ({ ...prev, plane, height: 0 })),
+    onZoomSteps: (move: number, angle: number) => setZoomSteps({ move, angle }),
+    hoveredParam,
+    hoveredPartParam,
     onSymmetryOrigin: (origin: Coord) => {
       setSymmetry((prev) => ({ ...prev, origin }))
       setPickMode('')
@@ -4859,7 +4992,16 @@ export default function Editor({
                           const clamped = Math.min(b.max, Math.max(b.min, cur))
                           const pct = b.max > b.min ? ((clamped - b.min) / (b.max - b.min)) * 100 : 0
                           return (
-                            <div key={singleObj.id + ':' + f.key} className="param-field">
+                            <div
+                              key={singleObj.id + ':' + f.key}
+                              className="param-field"
+                              onMouseEnter={() => setHoveredParam({ objectId: singleObj.id, key: f.key })}
+                              onMouseLeave={() =>
+                                setHoveredParam((prev) =>
+                                  prev?.objectId === singleObj.id && prev.key === f.key ? null : prev,
+                                )
+                              }
+                            >
                               <Num
                                 label={f.label}
                                 unit={f.unit}
@@ -5365,7 +5507,13 @@ export default function Editor({
                               ))}
                             </select>
                           </label>
-                          <div className="param-field">
+                          <div
+                            className="param-field"
+                            onMouseEnter={() => setHoveredPartParam('diameter')}
+                            onMouseLeave={() =>
+                              setHoveredPartParam((prev) => (prev === 'diameter' ? null : prev))
+                            }
+                          >
                             <Num
                               label="Диаметр Ø"
                               unit="мм"
@@ -5427,24 +5575,44 @@ export default function Editor({
                       <p>Показано сечение первой детали. Изменения применятся ко всем выбранным.</p>
                     )}
                     <div className="section-fields">
-                      <Num
-                        label={current.round ? 'Диаметр' : 'Длина стороны'}
-                        unit="мм"
-                        value={current.w}
-                        set={(w) => applyProfile({ w })}
-                      />
-                      {!current.round && (
-                        <Num label="Высота" unit="мм" value={current.h} set={(h) => applyProfile({ h })} />
-                      )}
-                      <Num label="Стенка" unit="мм" value={current.t} set={(t) => applyProfile({ t })} />
-                      {single && !single.round && (
+                      <div
+                        onMouseEnter={() => setHoveredPartParam('w')}
+                        onMouseLeave={() => setHoveredPartParam((prev) => (prev === 'w' ? null : prev))}
+                      >
                         <Num
-                          label="Поворот профиля"
-                          unit="°"
-                          value={rotation?.roll ?? profileAngle(single)}
-                          readonly={!!rotation}
-                          set={(degrees) => patch({ up: rolledUp({ ...single, up: undefined }, degrees) })}
+                          label={current.round ? 'Диаметр' : 'Длина стороны'}
+                          unit="мм"
+                          value={current.w}
+                          set={(w) => applyProfile({ w })}
                         />
+                      </div>
+                      {!current.round && (
+                        <div
+                          onMouseEnter={() => setHoveredPartParam('h')}
+                          onMouseLeave={() => setHoveredPartParam((prev) => (prev === 'h' ? null : prev))}
+                        >
+                          <Num label="Высота" unit="мм" value={current.h} set={(h) => applyProfile({ h })} />
+                        </div>
+                      )}
+                      <div
+                        onMouseEnter={() => setHoveredPartParam('t')}
+                        onMouseLeave={() => setHoveredPartParam((prev) => (prev === 't' ? null : prev))}
+                      >
+                        <Num label="Стенка" unit="мм" value={current.t} set={(t) => applyProfile({ t })} />
+                      </div>
+                      {single && !single.round && (
+                        <div
+                          onMouseEnter={() => setHoveredPartParam('roll')}
+                          onMouseLeave={() => setHoveredPartParam((prev) => (prev === 'roll' ? null : prev))}
+                        >
+                          <Num
+                            label="Поворот профиля"
+                            unit="°"
+                            value={rotation?.roll ?? profileAngle(single)}
+                            readonly={!!rotation}
+                            set={(degrees) => patch({ up: rolledUp({ ...single, up: undefined }, degrees) })}
+                          />
+                        </div>
                       )}
                     </div>
                   </section>
@@ -5644,6 +5812,92 @@ export default function Editor({
                           </div>
                         )
                       })()
+                    ) : moveTarget === 'node' && activeNodeList.length > 1 ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <b>
+                            Выбрано узлов: {activeNodeList.length} из {single.pts.length}
+                          </b>
+                          <button
+                            type="button"
+                            className="node-reset"
+                            onClick={() => selectNode(active, true, false)}
+                          >
+                            Один узел
+                          </button>
+                        </div>
+                        {single.pts.length <= 32 && (
+                          <div className="node-chips" title="Клик — один узел, Shift+клик — добавить или убрать">
+                            {single.pts.map((_, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                className={'node-chip' + (activeNodeSet.has(i) ? ' on' : '')}
+                                onClick={(e) => selectNode(i, true, e.shiftKey || e.ctrlKey ? 'toggle' : false)}
+                              >
+                                {i + 1}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <MultiNodePoints
+                          pts={single.pts}
+                          indices={activeNodeList}
+                          onChange={(nextPts) => {
+                            const nextCorners = single.corners
+                              ?.map((c) => {
+                                let overlaps = false
+                                for (let idx = c.start; idx < c.start + c.count; idx++) {
+                                  if (activeNodeSet.has(idx)) {
+                                    overlaps = true
+                                    break
+                                  }
+                                }
+                                if (!overlaps) return c
+                                return c.mode === 'cut' && c.count === 1
+                                  ? { ...c, origin: nextPts[c.start] }
+                                  : null
+                              })
+                              .filter((c): c is NonNullable<typeof c> => c !== null)
+                            patch({
+                              pts: nextPts,
+                              corners: nextCorners?.length ? nextCorners : undefined,
+                            })
+                          }}
+                        />
+                        <div className="switch wide mt-3">
+                          <button
+                            className={activeNodeList.every((i) => !single.knots![i].in && !single.knots![i].out) ? 'on' : ''}
+                            onClick={() => setSelectedKnotsSmooth(false)}
+                          >
+                            Угол
+                          </button>
+                          <button
+                            className={activeNodeList.every((i) => (single.knots![i].in || single.knots![i].out) && !single.knots![i].split) ? 'on' : ''}
+                            onClick={() => setSelectedKnotsSmooth(true)}
+                          >
+                            Плавный
+                          </button>
+                        </div>
+                        <div className="node-actions">
+                          <button className="btn" onClick={() => viewport.current?.begin(false)}>
+                            <Move />
+                            Переместить
+                          </button>
+                          <button className="btn" onClick={() => viewport.current?.begin(true)}>
+                            <RotateCw />
+                            Повернуть
+                          </button>
+                        </div>
+                        <button
+                          className="btn wide"
+                          disabled={single.pts.length - activeNodeList.length < (single.closed ? 3 : 2)}
+                          onClick={removeNode}
+                        >
+                          <Trash2 />
+                          Удалить узлы ({activeNodeList.length})
+                        </button>
+                      </>
                     ) : (
                       <>
                         <div className="flex items-center justify-between">
@@ -5667,6 +5921,20 @@ export default function Editor({
                             <ChevronRight />
                           </button>
                         </div>
+                        {single.pts.length <= 32 && (
+                          <div className="node-chips" title="Shift+клик — выбрать несколько узлов">
+                            {single.pts.map((_, i) => (
+                              <button
+                                key={i}
+                                type="button"
+                                className={'node-chip' + (activeNodeSet.has(i) ? ' on' : '')}
+                                onClick={(e) => selectNode(i, true, e.shiftKey || e.ctrlKey ? 'toggle' : false)}
+                              >
+                                {i + 1}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <Points
                           a={single.pts[active]}
                           set={(v) => {
@@ -5904,9 +6172,46 @@ export default function Editor({
                 {single && !single.knots && (
                   <section>
                     <h3>{single.pts.length === 2 ? 'Линия' : 'Кривая Безье'}</h3>
+                    {moveTarget === 'node' && activeNodeList.length > 1 && (
+                      <div className="multi-node-box">
+                        <div className="flex items-center justify-between gap-2">
+                          <b>Выбрано точек: {activeNodeList.length}</b>
+                          <button
+                            type="button"
+                            className="node-reset"
+                            onClick={() => selectNode(active, true, false)}
+                          >
+                            Сбросить
+                          </button>
+                        </div>
+                        <MultiNodePoints
+                          pts={single.pts}
+                          indices={activeNodeList}
+                          onChange={(nextPts) => patch({ pts: nextPts })}
+                        />
+                        <div className="node-actions">
+                          <button className="btn" onClick={() => viewport.current?.begin(false)}>
+                            <Move />
+                            Переместить
+                          </button>
+                          <button className="btn" onClick={() => viewport.current?.begin(true)}>
+                            <RotateCw />
+                            Повернуть
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {single.pts.map((a, i) => (
-                      <div className="point-row" key={single.id + i}>
-                        <p>{!i ? 'Начало' : i === single.pts.length - 1 ? 'Конец' : 'Точка изгиба ' + i}</p>
+                      <div
+                        className={'point-row' + (moveTarget === 'node' && activeNodeSet.has(i) ? ' picked' : '')}
+                        key={single.id + i}
+                      >
+                        <p
+                          title="Клик — выбрать точку, Shift+клик — добавить или убрать"
+                          onClick={(e) => selectNode(i, true, e.shiftKey || e.ctrlKey ? 'toggle' : false)}
+                        >
+                          {!i ? 'Начало' : i === single.pts.length - 1 ? 'Конец' : 'Точка изгиба ' + i}
+                        </p>
                         <Points
                           a={a}
                           set={(v) => patch({ pts: single.pts.map((pt, j) => (j === i ? v : pt)) })}
@@ -6027,7 +6332,11 @@ export default function Editor({
       </main>
       <footer className="ed-foot">
         <span>Плоскость {settings.plane}</span>
-        <span>{settings.snap ? 'Привязка ' + fmt(settings.step) + ' мм' : 'Без привязки'}</span>
+        <span>
+          {settings.snap
+            ? `Шаг ${fmt(zoomSteps.move)} мм${zoomSteps.move !== settings.step ? ` (база ${fmt(settings.step)})` : ''} · Угол ${fmt(zoomSteps.angle)}°`
+            : 'Без привязки'}
+        </span>
         <div className="ml-auto flex gap-4">
           {coords.map((v, i) => (
             <span key={i}>

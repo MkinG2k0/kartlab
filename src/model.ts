@@ -541,30 +541,59 @@ export function transform(
   offset: Vector3,
   axis?: Vector3,
   degrees = 0,
-  point = -1,
+  point: number | Set<number> = -1,
   split = false,
 ) {
-  const pivot = center(parts.filter((p) => ids.has(p.id)))
+  const isSet = point instanceof Set
+  const selectedParts = parts.filter((p) => ids.has(p.id))
+  const pivot = (() => {
+    if (isSet && point.size > 0 && selectedParts.length) {
+      const mid = new Vector3()
+      let count = 0
+      for (const p of selectedParts) {
+        for (const i of point) {
+          if (i >= 0 && i < p.pts.length) {
+            mid.add(vec(p.pts[i]))
+            count++
+          }
+        }
+      }
+      if (count > 0) return mid.divideScalar(count)
+    }
+    return center(selectedParts)
+  })()
   const q = axis ? new Quaternion().setFromAxisAngle(axis, (degrees * Math.PI) / 180) : null
+  const hasPt = (i: number) => (isSet ? point.has(i) : point < 0 || i === point)
+  const isWholePart = !isSet && point < 0
   return parts.map((p) =>
     !ids.has(p.id)
       ? p
       : {
           ...p,
-          up: q ? xyz(sideAxes(p).v.applyQuaternion(q)) : p.up,
+          up: q && isWholePart ? xyz(sideAxes(p).v.applyQuaternion(q)) : p.up,
           knots: q
-            ? mapKnots(p.knots, (v) => v.applyQuaternion(q))
-            : point >= p.pts.length
+            ? isWholePart
+              ? mapKnots(p.knots, (v) => v.applyQuaternion(q))
+              : p.knots?.map((k, i) =>
+                  hasPt(i)
+                    ? {
+                        ...k,
+                        in: k.in && xyz(vec(k.in).applyQuaternion(q)),
+                        out: k.out && xyz(vec(k.out).applyQuaternion(q)),
+                      }
+                    : k,
+                )
+            : !isSet && point >= p.pts.length
               ? moveHandle(p, point, offset, split)
               : p.knots,
           pts: p.pts.map((a, i) =>
-            point >= 0 && i !== point
+            !hasPt(i)
               ? a
               : xyz(q ? vec(a).sub(pivot).applyQuaternion(q).add(pivot) : vec(a).add(offset)),
           ),
           corners: p.corners
             ?.map((c) => {
-              if (point < 0) {
+              if (isWholePart) {
                 const mapV = (v?: Coord) => (v && q ? xyz(vec(v).applyQuaternion(q)) : v)
                 return {
                   ...c,
@@ -583,9 +612,20 @@ export function transform(
                     : {}),
                 }
               }
-              if (point < p.pts.length && point >= c.start && point < c.start + c.count) {
+              const overlaps = (() => {
+                for (let idx = c.start; idx < c.start + c.count; idx++) {
+                  if (idx < p.pts.length && hasPt(idx)) return true
+                }
+                return false
+              })()
+              if (overlaps) {
                 if (c.mode === 'cut' && c.count === 1) {
-                  return { ...c, origin: xyz(vec(c.origin).add(offset)) }
+                  return {
+                    ...c,
+                    origin: xyz(
+                      q ? vec(c.origin).sub(pivot).applyQuaternion(q).add(pivot) : vec(c.origin).add(offset),
+                    ),
+                  }
                 }
                 return null
               }

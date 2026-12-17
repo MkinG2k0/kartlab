@@ -759,6 +759,7 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       bushingDiameter: 44,
       bushingLength: 62,
       shockOffset: 170,
+      extraCrossOffset: 0,
       axleOffset: 380,
       bearingDrop: 46,
       bearingDiameter: 52,
@@ -825,6 +826,17 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
         sliderMax: 550,
         step: 10,
         hint: '0 = без ушей, >0 = отступ ушей амортизатора и поперечного усилителя от шарнира',
+      },
+      {
+        key: 'extraCrossOffset',
+        label: 'Доп. поперечина X',
+        unit: 'мм',
+        min: 0,
+        max: 860,
+        sliderMin: 0,
+        sliderMax: 720,
+        step: 10,
+        hint: '0 = без доп. балки, >0 = отступ дополнительной поперечной балки от шарнира',
       },
       {
         key: 'axleOffset',
@@ -1251,6 +1263,8 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
   } else if (type === 'rear_swingarm') {
     if (p.shockOffset > p.length - 40)
       return 'Ухо амортизатора должно помещаться в пределах длины маятника'
+    if ((p.extraCrossOffset ?? 0) > p.length - 40)
+      return 'Дополнительная балка должна помещаться в пределах длины маятника'
     if (p.axleOffset > p.length)
       return 'Положение оси не может превышать длину маятника'
     if (p.bushingLength > p.pivotSpan * 0.45)
@@ -1605,6 +1619,12 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
           { offset: new T.Vector3(p.shockOffset + l.upX * earOff, sPt.y, sPt.z + l.upZ * earOff), label: 'Ухо аморта прав.' },
         )
       }
+      if (l.hasExtraCross) {
+        pts.push({
+          offset: new T.Vector3(l.extraCrossX + l.upX * l.tubeR, 0, l.extraCrossPt.z + l.upZ * l.tubeR),
+          label: 'Доп. поперечина',
+        })
+      }
       return pts
     }
     case 'pivot_bushing': {
@@ -1785,6 +1805,19 @@ export function rearSwingarmLayout(p: Record<string, number>) {
     }
   }
 
+  const rawExtraX = p.extraCrossOffset ?? 0
+  const extraCrossX = Math.max(frontCrossX + p.tubeSize + 4, Math.min(p.length - p.tubeSize - 4, rawExtraX))
+  const hasExtraCross =
+    rawExtraX > 0 && extraCrossX > frontCrossX + p.tubeSize * 0.85 && extraCrossX < p.length - p.tubeSize * 0.85
+  const extraCrossPt = (() => {
+    if (hasTaperBumper && extraCrossX > bendX) {
+      const tt = Math.max(0, Math.min(1, (extraCrossX - bendX) / Math.max(1, p.length - bendX)))
+      const bPt = beamAtX(bendX)
+      return { y: bPt.y * (1 - tt) + rearTipHalf * tt, z: bPt.z * (1 - tt) + p.dropZ * tt }
+    }
+    return beamAtX(extraCrossX)
+  })()
+
   const axPt = beamAtX(axleX)
   const axlePosX = axleX + sinP * bearingDrop
   const axleZ = axPt.z - cosP * bearingDrop
@@ -1802,6 +1835,9 @@ export function rearSwingarmLayout(p: Record<string, number>) {
     rearClose,
     reinfCrossX,
     hasReinfCross,
+    extraCrossX,
+    hasExtraCross,
+    extraCrossPt,
     bendX,
     hasTaperBumper,
     rearTipHalf,
@@ -2346,6 +2382,9 @@ export function buildAssemblyParts(
       rearClose,
       reinfCrossX,
       hasReinfCross,
+      extraCrossX,
+      hasExtraCross,
+      extraCrossPt,
       bendX,
       hasTaperBumper,
       rearTipHalf,
@@ -2482,6 +2521,15 @@ export function buildAssemblyParts(
     const rcPt = beamAtX(reinfCrossX)
     if (hasReinfCross) {
       pushTube([[reinfCrossX, -rcPt.y, rcPt.z], [reinfCrossX, rcPt.y, rcPt.z]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+    }
+    if (hasExtraCross) {
+      pushTube(
+        [[extraCrossX, -extraCrossPt.y, extraCrossPt.z], [extraCrossX, extraCrossPt.y, extraCrossPt.z]],
+        p.tubeSize,
+        p.tubeSize,
+        'accent',
+        planeNormal,
+      )
     }
 
     // 3. Continuous mitered perimeter frame (side beams + rear closing beam / protective bumper)
@@ -3959,31 +4007,6 @@ export function buildAssemblyParts(
     shellGeo.computeVertexNormals()
     parts.push({ geometry: shellGeo, color: 'accent' })
 
-    // 2 upper shoulder harness slots (like on the kart seat photo)
-    const shoulderDist = p.backHeight * 0.76
-    const shPt = spineCurve.getPoint(0.84)
-    for (const sy of [-1, 1]) {
-      parts.push({
-        geometry: new T.BoxGeometry(shellThick + 12, 26, Math.max(54, p.backHeight * 0.11)),
-        color: '#17191f',
-        position: [shPt.x - shellThick * 0.4, sy * (p.width * 0.2), shPt.z],
-        rotation: [0, p.reclineDeg, 0],
-        showEdges: true,
-        edgeAngle: 35,
-      })
-    }
-    // 2 lap-belt side slots on hip wings
-    const lapPt = spineCurve.getPoint(0.42)
-    for (const sy of [-1, 1]) {
-      parts.push({
-        geometry: new T.BoxGeometry(58, shellThick + 12, 22),
-        color: '#17191f',
-        position: [lapPt.x, sy * (p.width * 0.46), lapPt.z + shoulderDist * 0.08],
-        rotation: [0, -15, 0],
-        showEdges: true,
-        edgeAngle: 35,
-      })
-    }
     // 4 recessed mounting bolts in the seat pan floor
     for (const sx of [-0.24, 0.14]) {
       for (const sy of [-0.22, 0.22]) {

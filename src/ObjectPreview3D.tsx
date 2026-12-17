@@ -4,6 +4,7 @@ import { fmt, type Part, type RouteKind, type SceneObject, type SceneObjectType 
 import { buildSceneObjectMesh, getCatalogEntry, objectSize } from './sceneObjects'
 import { member } from './mesh'
 import { makeSampleRoutePart } from './routes'
+import { buildParamHoverGuide } from './paramGuide'
 
 type Props = {
   type: SceneObjectType
@@ -13,6 +14,7 @@ type Props = {
   invalid?: boolean
   sourcePartIds?: string[]
   existingParts?: Part[]
+  hoveredParamKey?: string | null
   routePreview?: {
     kind: RouteKind
     diameter: number
@@ -51,6 +53,7 @@ export function ObjectPreview3D({
   invalid,
   sourcePartIds,
   existingParts,
+  hoveredParamKey,
   routePreview,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -79,6 +82,7 @@ export function ObjectPreview3D({
     camera: T.PerspectiveCamera
     content: T.Group
     helpers: T.Group
+    guide: T.Group
     yaw: number
     pitch: number
     dist: number
@@ -126,8 +130,10 @@ export function ObjectPreview3D({
 
     const content = new T.Group()
     const helpers = new T.Group()
+    const guide = new T.Group()
     scene.add(helpers)
     scene.add(content)
+    scene.add(guide)
 
     const state = {
       renderer,
@@ -135,6 +141,7 @@ export function ObjectPreview3D({
       camera,
       content,
       helpers,
+      guide,
       yaw: Math.PI * 0.25,
       pitch: 0.44,
       dist: 600,
@@ -245,6 +252,7 @@ export function ObjectPreview3D({
       host.removeEventListener('wheel', onWheel)
       disposeGroup(content)
       disposeGroup(helpers)
+      disposeGroup(guide)
       renderer.dispose()
       if (renderer.domElement.parentNode === host) host.removeChild(renderer.domElement)
       sceneRef.current = null
@@ -341,6 +349,29 @@ export function ObjectPreview3D({
     }
     st.render()
   }, [type, params, color, opacity, invalid, sourcePartIds, existingParts, routeKind, routeDiameter, routeColor])
+
+  useEffect(() => {
+    const st = sceneRef.current
+    if (!st) return
+    disposeGroup(st.guide)
+    if (hoveredParamKey && !invalid && routeKind === undefined) {
+      const entry = getCatalogEntry(type)
+      const previewObj: SceneObject = {
+        id: 'preview',
+        name: '',
+        category: entry.category,
+        type,
+        pos: [0, 0, 0],
+        rot: [0, 0, 0],
+        params,
+        color,
+        ...(sourcePartIds?.length ? { sourcePartIds } : {}),
+      }
+      const res = buildParamHoverGuide(previewObj, hoveredParamKey, existingParts)
+      if (res) st.guide.add(res.group)
+    }
+    st.render()
+  }, [type, params, hoveredParamKey, invalid, sourcePartIds, existingParts, routeKind, color])
 
   return (
     <div className="catalog-preview">

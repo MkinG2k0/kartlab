@@ -68,6 +68,7 @@ import {
 } from './objectLinks'
 import {
   joinParts,
+  mirrorOrSplitParts,
   openPathAt,
   simplifyCollinearPath,
   smoothKnot,
@@ -1545,22 +1546,17 @@ async function executeMcpMethod(
     if (!ids.size && !objIds.size) throw Error('Не найдено деталей для зеркалирования')
     const axis: 0 | 1 | 2 = params.axis === 0 || params.axis === 2 ? params.axis : 1
     const origin: Coord = Array.isArray(params.origin) ? (params.origin as Coord) : [0, 0, 0]
-    const twins: Part[] = []
-    const linkUpdates = new Map<string, Part>()
-    for (const x of p.parts) {
-      if (!ids.has(x.id)) continue
-      const twin = mirrorPart(x, axis, origin)
-      if (!twin) continue
-      if (!x.mirror) {
-        linkUpdates.set(x.id, { ...x, mirror: { peer: twin.id, axis, origin: [...origin] } })
-        twin.mirror = { peer: x.id, axis, origin: [...origin] }
-      }
-      twins.push(twin)
-    }
     const objs = p.objects ?? []
+    const partRes = mirrorOrSplitParts(p.parts, ids, axis, origin, {
+      pins: p.pins,
+      links: p.links,
+      objects: objs,
+      joints: p.joints,
+    })
+    const baseObjs = partRes.objects ?? objs
     const objTwins: SceneObject[] = []
     const objUpdates = new Map<string, SceneObject>()
-    for (const o of objs) {
+    for (const o of baseObjs) {
       if (!objIds.has(o.id)) continue
       const twin = mirrorSceneObject(o, axis, origin)
       if (!twin) continue
@@ -1570,16 +1566,27 @@ async function executeMcpMethod(
       }
       objTwins.push(twin)
     }
-    if (!twins.length && !objTwins.length) throw Error('Детали уже лежат в плоскости симметрии')
+    if (!partRes.twins.length && !objTwins.length) throw Error('Детали уже лежат в плоскости симметрии')
     editor.commit({
-      parts: [...p.parts.map((x) => linkUpdates.get(x.id) ?? x), ...twins],
-      objects: [...objs.map((o) => objUpdates.get(o.id) ?? o), ...objTwins],
+      parts: partRes.parts,
+      objects: [...baseObjs.map((o) => objUpdates.get(o.id) ?? o), ...objTwins],
+      ...(partRes.splitCount
+        ? { pins: partRes.pins, links: partRes.links, joints: partRes.joints }
+        : {}),
     })
-    editor.select(new Set([...twins.map((t) => t.id), ...objTwins.map((t) => t.id)]))
-    editor.notify(`MCP: создано зеркальных копий: ${twins.length + objTwins.length}`)
+    editor.select(new Set([...partRes.twins.map((t) => t.id), ...objTwins.map((t) => t.id)]))
+    editor.notify(
+      partRes.splitCount
+        ? `MCP: разделено по симметрии: ${partRes.splitCount}, зеркальных копий: ${partRes.twins.length + objTwins.length}`
+        : `MCP: создано зеркальных копий: ${partRes.twins.length + objTwins.length}`,
+    )
     return {
-      createdCount: twins.length + objTwins.length,
-      twins: [...twins.map((t) => ({ id: t.id, name: t.name })), ...objTwins.map((t) => ({ id: t.id, name: t.name }))],
+      createdCount: partRes.twins.length + objTwins.length,
+      splitCount: partRes.splitCount,
+      twins: [
+        ...partRes.twins.map((t) => ({ id: t.id, name: t.name })),
+        ...objTwins.map((t) => ({ id: t.id, name: t.name })),
+      ],
     }
   }
 

@@ -407,6 +407,7 @@ export function sliderBounds(
     }
   } else if (type === 'rear_swingarm') {
     if (k === 'shockOffset') max = Math.min(max, Math.max(0, Math.floor(params.length - 40)))
+    else if (k === 'extraCrossOffset') max = Math.min(max, Math.max(0, Math.floor(params.length - 40)))
     else if (k === 'axleOffset') max = Math.min(max, Math.floor(params.length))
     else if (k === 'bushingLength') {
       min = Math.max(min, Math.ceil(params.tubeSize + 8))
@@ -415,6 +416,7 @@ export function sliderBounds(
       max = Math.min(max, Math.floor(params.bushingLength - 8))
     } else if (k === 'length') {
       if (params.shockOffset > 0) min = Math.max(min, Math.ceil(params.shockOffset + 40))
+      if ((params.extraCrossOffset ?? 0) > 0) min = Math.max(min, Math.ceil(params.extraCrossOffset + 40))
       if (params.axleOffset > 0) min = Math.max(min, Math.ceil(params.axleOffset))
     } else if (k === 'pivotSpan') min = Math.max(min, Math.ceil(params.bushingLength / 0.45))
   } else if (type === 'pivot_bushing') {

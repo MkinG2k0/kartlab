@@ -83,6 +83,18 @@ try {
   view.finish()
   close(result.params.length, 365)
   close(snap(result, 'Нижн. ухо').distanceTo(snap(shock, 'Нижн. ухо')), 0)
+
+  const { buildAssemblyParts } = await server.ssrLoadModule('/src/assemblies.ts')
+  const swBase = createSceneObject('rear_swingarm', [], { params: { length: 520, extraCrossOffset: 0 } })
+  const swExtra = createSceneObject('rear_swingarm', [], { params: { length: 520, extraCrossOffset: 320 } })
+  const baseParts = buildAssemblyParts('rear_swingarm', swBase.params, false)
+  const extraParts = buildAssemblyParts('rear_swingarm', swExtra.params, false)
+  assert.equal(extraParts.length, baseParts.length + 1)
+  assert.equal(objectSnapPoints(swBase).some((s) => s.label === 'Доп. поперечина'), false)
+  const extraSnap = objectSnapPoints(swExtra).find((s) => s.label === 'Доп. поперечина')
+  assert.ok(extraSnap)
+  close(extraSnap.point.x, 320)
+
   console.log('Suspension linkage OK')
 } finally {
   await server.close()

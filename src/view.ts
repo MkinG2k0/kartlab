@@ -5,6 +5,7 @@ import type { CutMesh } from './joints'
 import { fit, iso, lighting, member, release } from './mesh'
 import { mirrored, near, reversePath, toPath } from './pen'
 import { findGuide, paintGuides } from './guides'
+import { buildParamHoverGuide, buildPartParamHoverGuide, type PartHoverParam } from './paramGuide'
 import {
   controls,
   partLength,
@@ -125,8 +126,9 @@ type State = Settings & {
   continuing?: Part
   continueFromStart?: boolean
   count: (n: number) => void
-  node: (i: number, focus?: boolean) => void
+  node: (i: number, focus?: boolean, mode?: boolean | 'toggle') => void
   active: number
+  selectedNodes?: Set<number>
   activeCornerId?: string
   onCornerEdit?: (partId: string, cornerId: string) => void
   edit: (parts: Part[], objects?: SceneObject[], newLinks?: ObjectLink[]) => void
@@ -141,6 +143,9 @@ type State = Settings & {
   onTogglePlatePart?: (partId: string) => void
   onLinkPick?: (kind: 'object' | 'part', id: string) => void
   onPickCancel: () => void
+  onZoomSteps?: (moveStep: number, angleStep: number) => void
+  hoveredParam?: { objectId: string; key: string } | null
+  hoveredPartParam?: PartHoverParam | null
 }
 type Motion = {
   rotate: boolean
@@ -150,6 +155,7 @@ type Motion = {
   axisLabel?: string
   value: string
   point: number
+  points?: Set<number>
   drag: boolean
   split?: boolean
   delta: T.Vector3
@@ -168,6 +174,39 @@ function line(points: T.Vector3[], color: string, always = false) {
 }
 const round = (a: number, s: number) => Math.round(a / s) * s
 const clean = (n: number) => Math.round(n * 1e8) / 1e8
+
+export function adaptiveMoveStep(baseStep: number, zoom: number): number {
+  const base = Number.isFinite(baseStep) && baseStep > 0 ? baseStep : 10
+  const z = Math.max(zoom || 1, 0.005)
+  let step = base
+  const downFactors = [0.5, 0.4, 0.5]
+  const upFactors = [2, 2.5, 2]
+  const minStep = Math.max(0.001, base / 1000)
+  const maxStep = Math.min(10000, base * 100)
+  let i = 0
+  while (step * z > 28 && step > minStep && i < 16) {
+    step *= downFactors[i % 3]
+    i++
+  }
+  i = 0
+  while (step * z < 2.5 && step < maxStep && i < 16) {
+    step *= upFactors[i % 3]
+    i++
+  }
+  return Math.max(minStep, Math.min(maxStep, Number(step.toPrecision(6))))
+}
+
+export function adaptiveAngleStep(zoom: number): number {
+  const z = Math.max(zoom || 1, 0.005)
+  if (z >= 24) return 0.1
+  if (z >= 12) return 0.2
+  if (z >= 6) return 0.5
+  if (z >= 3) return 1
+  if (z >= 1.5) return 2
+  if (z >= 0.3) return 5
+  if (z >= 0.12) return 10
+  return 15
+}
 function sameProfile(a: Profile, b: Profile) {
   return (
     a === b ||
@@ -209,6 +248,7 @@ export class View {
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
   private moveGuide = new T.Group()
+  private paramGuide = new T.Group()
   private sectionVisual = new T.Group()
   private sectionContours = new T.Group()
   private fixedLength = 0
@@ -229,6 +269,8 @@ export class View {
     separate?: boolean
     cornerId?: string
     cornerPartId?: string
+    toggleNodeOnClick?: number
+    collapseNodeOnClick?: number
   }
   private draft: Coord[] = []
   private knots: Knot[] = []
@@ -253,6 +295,8 @@ export class View {
   private gizmoHits: { axis: number; sign: 1 | -1; x: number; y: number; z: number }[] = []
   private gizmoDown?: { from: T.Vector2; last: T.Vector2; moved: boolean }
   private pendingMagneticSnap?: MagneticSnapMatch
+  private lastReportedMoveStep?: number
+  private lastReportedAngleStep?: number
   private sectionHandleHit?: { origin: T.Vector3; tip: T.Vector3; normal: T.Vector3 }
   private sectionDrag?: { startPos: T.Vector2; startOffset: number; origin: T.Vector3; normal: T.Vector3 }
   private wheelDrag?: { wheelId: string; startPos: T.Vector2; origin: T.Vector3 }
@@ -287,6 +331,7 @@ export class View {
       this.drawGuide,
       this.snapGuide,
       this.moveGuide,
+      this.paramGuide,
       this.rotationGuide,
       this.gizmo3d,
       this.sectionVisual,
@@ -377,8 +422,18 @@ export class View {
     if (prev.section !== s.section) {
       this.applySection()
     }
-    if (prev.plane !== s.plane || prev.height !== s.height || prev.step !== s.step || prev.grid !== s.grid)
+    if (prev.plane !== s.plane || prev.height !== s.height || prev.step !== s.step || prev.grid !== s.grid) {
       this.grid()
+      this.notifyZoomSteps()
+    }
+    if (
+      prev.hoveredParam !== s.hoveredParam ||
+      prev.hoveredPartParam !== s.hoveredPartParam ||
+      (s.hoveredParam && (prev.objects !== s.objects || prev.parts !== s.parts || prev.inspectKinematics !== s.inspectKinematics)) ||
+      (s.hoveredPartParam && (prev.parts !== s.parts || prev.selected !== s.selected))
+    ) {
+      this.updateParamGuide()
+    }
     if (prev.symmetry !== s.symmetry || prev.parts !== s.parts || prev.objects !== s.objects)
       this.updateSymmetryVisual()
     if (this.motion?.rotate && prev.plane !== s.plane && this.motion.axis !== profileAxis)
@@ -403,6 +458,7 @@ export class View {
     Object.assign(this.camera, { left: -w / 2, right: w / 2, top: h / 2, bottom: -h / 2 })
     this.camera.updateProjectionMatrix()
     this.grid()
+    this.notifyZoomSteps()
     this.render()
   }
   screenshot(): string {
@@ -496,6 +552,7 @@ export class View {
     this.camera.lookAt(pivot)
     this.camera.updateMatrixWorld()
     this.grid()
+    this.notifyZoomSteps()
     this.updateGizmo3d()
     this.axesWidget()
     this.render()
@@ -563,6 +620,52 @@ export class View {
       }
     }
   }
+  private moveStep() {
+    return adaptiveMoveStep(this.state.step, this.camera?.zoom ?? 1)
+  }
+  private angleStep() {
+    return adaptiveAngleStep(this.camera?.zoom ?? 1)
+  }
+  private notifyZoomSteps() {
+    if (!this.state.onZoomSteps) return
+    const ms = this.moveStep()
+    const as = this.angleStep()
+    if (ms !== this.lastReportedMoveStep || as !== this.lastReportedAngleStep) {
+      this.lastReportedMoveStep = ms
+      this.lastReportedAngleStep = as
+      this.state.onZoomSteps(ms, as)
+    }
+  }
+  private updateParamGuide() {
+    release(this.paramGuide)
+    const s = this.state
+    if (this.motion) return
+    if (s.hoveredParam) {
+      const obj = s.objects.find((o) => o.id === s.hoveredParam!.objectId && !o.hidden)
+      if (obj) {
+        const res = buildParamHoverGuide(obj, s.hoveredParam.key, s.parts)
+        if (res) {
+          this.paramGuide.add(res.group)
+          this.showMarker(res.worldFocus, res.label)
+          this.render()
+          return
+        }
+      }
+    } else if (s.hoveredPartParam) {
+      const selParts = s.parts.filter((pt) => s.selected.has(pt.id) && !pt.hidden)
+      if (selParts.length) {
+        const res = buildPartParamHoverGuide(selParts, s.hoveredPartParam)
+        if (res) {
+          this.paramGuide.add(res.group)
+          this.showMarker(res.worldFocus, res.label)
+          this.render()
+          return
+        }
+      }
+    }
+    this.marker.hidden = true
+    this.render()
+  }
   private grid() {
     release(this.lattice)
     if (!this.state.grid) {
@@ -571,6 +674,12 @@ export class View {
     }
     const { step, plane, height } = this.state
     let size = step
+    const downFactors = [0.5, 0.4, 0.5]
+    let d = 0
+    while (size * this.camera.zoom > 72 && size > 0.01 && d < 12) {
+      size *= downFactors[d % 3]
+      d++
+    }
     while (size * this.camera.zoom < 13) size *= 2
     const indices = [0, 1, 2].filter((i) => i !== normal(plane))
     const target = this.target()
@@ -659,6 +768,7 @@ export class View {
       }
     }
     this.grid()
+    this.notifyZoomSteps()
     this.updateGizmo3d()
     this.axesWidget()
     this.render()
@@ -720,7 +830,12 @@ export class View {
           if (pinAt(this.state.pins, p.id, i)) this.ring(vec(pt), this.handles, '#59efb4')
         })
         if (p.knots) {
-          this.penMarkers({ ...p, knots: p.knots }, this.handles, this.state.active)
+          this.penMarkers(
+            { ...p, knots: p.knots },
+            this.handles,
+            this.state.active,
+            this.state.moveTarget === 'node' ? this.state.selectedNodes : undefined,
+          )
           for (const c of p.corners ?? []) {
             if (c.start < 0 || c.start + c.count > p.pts.length) continue
             const isEditing = this.state.activeCornerId === c.id
@@ -744,7 +859,7 @@ export class View {
           this.dot(
             v,
             this.handles,
-            this.state.moveTarget === 'node' && i === this.state.active
+            this.state.moveTarget === 'node' && (i === this.state.active || this.state.selectedNodes?.has(i))
               ? '#63ecff'
               : i === 0 || i === pts.length - 1
                 ? '#ffffff'
@@ -1001,6 +1116,20 @@ export class View {
       colors: ['#ef7372', '#61cf94', '#73aaff'],
     }
   }
+  private selectedNodeIndices(p: Part, override?: Set<number>): number[] {
+    const src = override ?? this.state.selectedNodes
+    if (src?.size) {
+      const valid = [...src].filter((i) => i >= 0 && i < p.pts.length)
+      if (valid.length) return valid
+    }
+    return [Math.min(this.state.active, p.pts.length - 1)]
+  }
+  private selectedNodesCenter(p: Part, override?: Set<number>): T.Vector3 {
+    const indices = this.selectedNodeIndices(p, override)
+    const sum = new T.Vector3()
+    for (const i of indices) sum.add(vec(p.pts[i]))
+    return sum.divideScalar(indices.length || 1)
+  }
   private gizmoOrigin() {
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
     const selectedObjects = this.state.objects.filter((o) => this.state.selected.has(o.id))
@@ -1008,9 +1137,7 @@ export class View {
     if (!selectedParts.length && selectedObjects.every((o) => Boolean(o.sourcePartIds?.length))) return null
     let origin: T.Vector3
     if (this.state.moveTarget === 'node' && selectedParts.length === 1 && !selectedObjects.length) {
-      const p = selectedParts[0]
-      const idx = Math.min(this.state.active, p.pts.length - 1)
-      origin = vec(p.pts[idx])
+      origin = this.selectedNodesCenter(selectedParts[0])
     } else if (
       this.state.moveTarget === 'node' &&
       !selectedParts.length &&
@@ -1289,13 +1416,14 @@ export class View {
       this.dot(basePt, this.drawGuide, '#63ecff', -1)
     }
     const snap = this.state.snap && !free
+    const step = this.moveStep()
     const hit = snap
       ? findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id, this.state.objects)
       : undefined
     if (ref && this.drawAxis >= 0) {
       const axisDir = vectors[this.drawAxis]
       let t = hit ? hit.point.clone().sub(ref).dot(axisDir) : this.projectOnRay(ref, axisDir)
-      if (!hit && snap) t = clean(round(t, this.state.step))
+      if (!hit && snap) t = clean(round(t, step))
       const pt = ref.clone().addScaledVector(axisDir, t)
       this.drawAxisLine(ref, this.drawAxis)
       if (hit) {
@@ -1325,8 +1453,8 @@ export class View {
         const rel = this.pos.clone().sub(scrRef)
         const perp = Math.abs(rel.x * dir2.y - rel.y * dir2.x)
         if (perp < bestPerp) {
-          const t = clean(round(this.projectOnRay(ref, vectors[i]), this.state.step))
-          if (Math.abs(t) > this.state.step * 0.4) {
+          const t = clean(round(this.projectOnRay(ref, vectors[i]), step))
+          if (Math.abs(t) > step * 0.4) {
             bestAxis = i
             bestPerp = perp
             bestT = t
@@ -1345,7 +1473,7 @@ export class View {
     const v = vHit.point
     if (snap) {
       for (let i = 0; i < 3; i++)
-        if (i !== vHit.planeAxis) v.setComponent(i, clean(round(v.getComponent(i), this.state.step)))
+        if (i !== vHit.planeAxis) v.setComponent(i, clean(round(v.getComponent(i), step)))
     }
     return v
   }
@@ -1365,11 +1493,12 @@ export class View {
     }
     this.ghost.add(m)
   }
-  private penMarkers(path: Path, group: T.Group, active: number) {
+  private penMarkers(path: Path, group: T.Group, active: number, selectedNodes?: Set<number>) {
     for (const { point, index, anchor } of controls(path)) {
       const handle = index >= path.pts.length
       if (handle) group.add(line([vec(path.pts[anchor]), point], '#e9b847', true))
-      this.dot(point, group, handle ? '#ffca28' : active === anchor ? '#63ecff' : '#fff', index)
+      const lit = active === anchor || Boolean(selectedNodes?.has(anchor))
+      this.dot(point, group, handle ? '#ffca28' : lit ? '#63ecff' : '#fff', index)
     }
     const out = path.knots.at(-1)?.out
     if (group === this.ghost && out && !path.closed) {
@@ -1389,7 +1518,8 @@ export class View {
     if (!target) return {}
     const d = target.sub(vec(a))
     if (this.state.snap && !e.shiftKey) {
-      for (let i = 0; i < 3; i++) d.setComponent(i, clean(round(d.getComponent(i), this.state.step)))
+      const step = this.moveStep()
+      for (let i = 0; i < 3; i++) d.setComponent(i, clean(round(d.getComponent(i), step)))
     }
     if (d.length() < 1e-6) return {}
     return e.altKey ? { out: xyz(d), split: true } : mirrored(xyz(d))
@@ -1886,6 +2016,8 @@ export class View {
     let point = -1
     let cornerId: string | undefined
     let cornerPartId: string | undefined
+    let toggleNodeOnClick: number | undefined
+    let collapseNodeOnClick: number | undefined
     const selected = this.state.parts.find((p) => this.state.selected.has(p.id))
     if (selected && this.state.selected.size === 1) {
       const virtualHit = (selected.corners ?? [])
@@ -1900,8 +2032,24 @@ export class View {
         cornerPartId = selected.id
       } else if (hit?.d < 12) {
         point = hit.index
-        this.state.node(hit.anchor, hit.index < selected.pts.length)
         if (hit.index < selected.pts.length) {
+          const isAdditive = e.button === 0 && (e.shiftKey || e.ctrlKey)
+          if (isAdditive) {
+            if (this.state.moveTarget === 'node' && this.state.selectedNodes?.has(hit.anchor)) {
+              toggleNodeOnClick = hit.anchor
+            } else {
+              this.state.node(hit.anchor, true, true)
+            }
+          } else if (
+            e.button === 0 &&
+            this.state.moveTarget === 'node' &&
+            (this.state.selectedNodes?.size ?? 0) > 1 &&
+            this.state.selectedNodes?.has(hit.anchor)
+          ) {
+            collapseNodeOnClick = hit.anchor
+          } else {
+            this.state.node(hit.anchor, true, false)
+          }
           const cutCorner = (selected.corners ?? []).find(
             (c) => c.mode === 'cut' && c.start === hit.anchor,
           )
@@ -1909,6 +2057,8 @@ export class View {
             cornerId = cutCorner.id
             cornerPartId = selected.id
           }
+        } else {
+          this.state.node(hit.anchor, false)
         }
       }
     } else if (!selected && this.state.selected.size === 1) {
@@ -1970,6 +2120,8 @@ export class View {
       shift: e.shiftKey || e.ctrlKey,
       cornerId,
       cornerPartId,
+      toggleNodeOnClick,
+      collapseNodeOnClick,
     }
   }
   private orbit(delta: T.Vector2) {
@@ -1986,8 +2138,9 @@ export class View {
     } else {
       theta0 = Math.atan2(viewVec.x, -viewVec.y)
     }
-    const theta = theta0 - delta.x * 0.008
-    const phi = T.MathUtils.clamp(phi0 + delta.y * 0.008, -1.569, 1.569)
+    const orbitSpeed = 0.008 * Math.max(0.35, Math.min(1.25, 1 / Math.pow(Math.max(this.camera.zoom, 0.2), 0.2)))
+    const theta = theta0 - delta.x * orbitSpeed
+    const phi = T.MathUtils.clamp(phi0 + delta.y * orbitSpeed, -1.569, 1.569)
     const newView = new T.Vector3(
       Math.sin(theta) * Math.cos(phi),
       -Math.cos(theta) * Math.cos(phi),
@@ -2216,6 +2369,10 @@ export class View {
       } else s.message('Разверните вид к рабочей плоскости')
     } else if (d.cornerId && d.cornerPartId && this.pos.distanceTo(d.from) <= 4) {
       s.onCornerEdit?.(d.cornerPartId, d.cornerId)
+    } else if (d.toggleNodeOnClick !== undefined) {
+      s.node(d.toggleNodeOnClick, true, 'toggle')
+    } else if (d.collapseNodeOnClick !== undefined) {
+      s.node(d.collapseNodeOnClick, true, false)
     } else if (d.point < 0 && !d.cornerId && d.gizmoAxis < 0) {
       const sel = d.shift ? new Set(s.selected) : new Set<string>()
       if (d.id) {
@@ -2236,6 +2393,7 @@ export class View {
     this.camera.translateY((this.height / 2 - this.pos.y) * change)
     this.updateGizmo3d()
     this.grid()
+    this.notifyZoomSteps()
   }
   private wheel = (e: WheelEvent) => {
     e.preventDefault()
@@ -2251,10 +2409,22 @@ export class View {
   ) {
     if (!this.state.selected.size) return
     if (this.motion) this.clear()
-    if (!rotate && point < 0 && this.state.moveTarget === 'node' && this.state.selected.size === 1) {
+    let points: Set<number> | undefined
+    if (this.state.selected.size === 1) {
       const one = this.state.parts.find((p) => this.state.selected.has(p.id))
-      if (one) point = Math.min(this.state.active, one.pts.length - 1)
-      else {
+      if (one && this.state.moveTarget === 'node') {
+        const selSet = new Set(this.selectedNodeIndices(one))
+        if (point < 0) {
+          if (!rotate) {
+            point = Math.min(this.state.active, one.pts.length - 1)
+            if (selSet.size > 1) points = selSet
+          } else if (selSet.size >= 2) {
+            points = selSet
+          }
+        } else if (point >= 0 && point < one.pts.length && selSet.size > 1 && selSet.has(point)) {
+          points = selSet
+        }
+      } else if (!rotate && point < 0 && this.state.moveTarget === 'node' && !one) {
         const shock = this.state.objects.find((o) => this.state.selected.has(o.id) && twoPoint(o))
         if (shock) point = this.state.active === 1 ? 1 : 0
       }
@@ -2267,6 +2437,7 @@ export class View {
       axisLabel,
       value: '',
       point,
+      points,
       drag: !!from,
       split: this.down?.separate,
       delta: new T.Vector3(),
@@ -2298,7 +2469,7 @@ export class View {
   private rotationFrame(m: Motion) {
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
     const selectedObjects = this.state.objects.filter((o) => this.state.selected.has(o.id))
-    if (m.axis === profileAxis) {
+    if (m.axis === profileAxis && !m.points?.size) {
       if (selectedParts.length) {
         const p = selectedParts[0]
         const axis = startTangent(p)
@@ -2313,7 +2484,10 @@ export class View {
     }
     return {
       axis: vectors[m.axis],
-      pivot: itemsCenter(selectedParts, selectedObjects),
+      pivot:
+        m.points?.size && selectedParts.length === 1
+          ? this.selectedNodesCenter(selectedParts[0], m.points)
+          : itemsCenter(selectedParts, selectedObjects),
       reference: vectors[(m.axis + 1) % 3],
     }
   }
@@ -2378,6 +2552,8 @@ export class View {
     const pivot = itemsCenter(selectedParts, selectedObjects)
     const n = normal(s.plane)
     const snap = s.snap && !free
+    const step = this.moveStep()
+    const degStep = this.angleStep()
     let axis = m.axis
     if (axis < 0 && !m.customAxis && m.value) axis = n === 0 ? 1 : 0
     const diff = this.pos.clone().sub(m.start)
@@ -2387,7 +2563,7 @@ export class View {
       if (m.value) m.angle = numeric
       else if (pointer) {
         const deg = this.rotationDelta(m)
-        m.angle = m.baseAngle + (snap ? round(deg, 5) : deg)
+        m.angle = m.baseAngle + (snap ? round(deg, degStep) : deg)
       }
     } else {
       const shockEyeObj =
@@ -2399,17 +2575,18 @@ export class View {
       const shockBaseEye = shockEyes ? shockEyes[shockEyeIdx] : undefined
       const shockOtherEye = shockEyes ? shockEyes[1 - shockEyeIdx] : undefined
       const dirVec = m.customAxis ?? (axis >= 0 ? vectors[axis] : undefined)
+      const nodesOrigin =
+        selectedParts.length === 1 && !selectedObjects.length && (m.points?.size || m.point >= 0)
+          ? m.points?.size
+            ? this.selectedNodesCenter(selectedParts[0], m.points)
+            : vec(selectedParts[0].pts[Math.min(m.point, selectedParts[0].pts.length - 1)])
+          : undefined
       if (dirVec) {
-        const originForAxis = shockBaseEye ?? pivot
+        const originForAxis = shockBaseEye ?? nodesOrigin ?? pivot
         const dir = this.screen(originForAxis.clone().add(dirVec)).sub(this.screen(originForAxis))
         const units = dir.lengthSq() > 1e-8 ? diff.dot(dir) / dir.lengthSq() : -diff.y / this.camera.zoom
-        m.delta.copy(dirVec).multiplyScalar(m.value ? numeric : snap ? round(units, s.step) : units)
-        const baseOrigin =
-          shockBaseEye
-            ? shockBaseEye
-            : m.point >= 0 && selectedParts.length === 1 && !selectedObjects.length
-              ? vec(selectedParts[0].pts[Math.min(m.point, selectedParts[0].pts.length - 1)])
-              : itemsCenter(selectedParts, selectedObjects)
+        m.delta.copy(dirVec).multiplyScalar(m.value ? numeric : snap ? round(units, step) : units)
+        const baseOrigin = shockBaseEye ?? nodesOrigin ?? itemsCenter(selectedParts, selectedObjects)
         const col = m.customAxis
           ? '#ffca28'
           : ['#ef7372', '#61cf94', '#73aaff'][axis]
@@ -2434,23 +2611,25 @@ export class View {
           const a = projectDrag(m.start), b = projectDrag(this.pos)
           if (a && b) m.delta.copy(b).sub(a)
           if (snap) {
-            for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), s.step))
+            for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), step))
             m.delta.projectOnPlane(chainAxis)
           }
         } else {
-          const z = (shockBaseEye ?? pivot).getComponent(n),
+          const z = (shockBaseEye ?? nodesOrigin ?? pivot).getComponent(n),
             a = this.planeAt(m.start, z),
             b = this.planeAt(this.pos, z)
           if (a && b) m.delta.copy(b).sub(a)
-          if (snap) for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), s.step))
+          if (snap) for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), step))
         }
         if (m.point >= 0 && snap && selectedParts.length) {
           const current = s.parts.find((p) => s.selected.has(p.id))!
-          const handle = controls(current).find((c) => c.index === m.point)!.point
-          const hit = this.snapped(false, handle.getComponent(n), current.id)
-          if (hit) {
-            m.delta.copy(hit).sub(handle)
-            s.coords(xyz(hit))
+          const handle = controls(current).find((c) => c.index === m.point)?.point
+          if (handle) {
+            const hit = this.snapped(false, handle.getComponent(n), current.id)
+            if (hit) {
+              m.delta.copy(hit).sub(handle)
+              s.coords(xyz(hit))
+            }
           }
         }
         text =
@@ -2526,7 +2705,7 @@ export class View {
     const m = this.motion!,
       s = this.state
     const nextParts =
-      m.rotate && m.axis === profileAxis
+      m.rotate && m.axis === profileAxis && !m.points?.size
         ? s.parts.map((p) => (s.selected.has(p.id) ? { ...p, up: rolledUp(p, m.angle) } : p))
         : transform(
             s.parts,
@@ -2534,7 +2713,7 @@ export class View {
             m.delta,
             m.rotate ? vectors[m.axis] : undefined,
             m.angle,
-            m.point,
+            m.points?.size ? m.points : m.point,
             m.split,
           )
     const selectedParts = s.parts.filter((p) => s.selected.has(p.id))
@@ -2690,6 +2869,7 @@ export class View {
     release(this.drawGuide)
     release(this.snapGuide)
     release(this.moveGuide)
+    release(this.paramGuide)
     this.draft = []
     this.knots = []
     this.penRedo = []

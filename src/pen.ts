@@ -3,16 +3,22 @@ import {
   anchors,
   bezier,
   lengthOf,
+  mirrorPart,
   segments,
   sideAxes,
   uid,
+  validPart,
   vec,
   xyz,
   type Coord,
   type CornerFeature,
+  type JointRule,
   type Knot,
+  type ObjectLink,
   type Part,
   type Path,
+  type PinGroup,
+  type SceneObject,
 } from './model'
 import { routeBendLimit } from './routes'
 
@@ -827,4 +833,352 @@ export function findEndpointCornerPeer(
   if (matches.length !== 1) return null
   const res = prepareCornerJoin(part, matches[0], pt)
   return res ? { peer: matches[0], ...res } : null
+}
+
+function splitSpanAtPlane(span: Coord[], axis: 0 | 1 | 2, plane: number, eps = 1e-4): number[] {
+  if (span.length === 2) {
+    const sa = span[0][axis] - plane
+    const sb = span[1][axis] - plane
+    if ((sa < -eps && sb > eps) || (sa > eps && sb < -eps)) {
+      return [-sa / (sb - sa)]
+    }
+    return []
+  }
+  const [a, b, c, d] = span
+  const evalAxis = (t: number) => {
+    const u = 1 - t
+    return u * u * u * a[axis] + 3 * u * u * t * b[axis] + 3 * u * t * t * c[axis] + t * t * t * d[axis] - plane
+  }
+  const roots: number[] = []
+  const steps = 32
+  for (let k = 0; k < steps; k++) {
+    let t0 = k / steps
+    let t1 = (k + 1) / steps
+    let f0 = evalAxis(t0)
+    let f1 = evalAxis(t1)
+    if (k === 0 && Math.abs(f0) <= eps) continue
+    if (k === steps - 1 && Math.abs(f1) <= eps) continue
+    if (Math.abs(f0) <= eps && t0 > 1e-4 && t0 < 1 - 1e-4) {
+      if (!roots.some((r) => Math.abs(r - t0) < 1e-4)) roots.push(t0)
+      continue
+    }
+    if ((f0 < -eps && f1 > eps) || (f0 > eps && f1 < -eps)) {
+      for (let it = 0; it < 48; it++) {
+        const tm = (t0 + t1) / 2
+        const fm = evalAxis(tm)
+        if ((f0 < 0 && fm <= 0) || (f0 > 0 && fm >= 0)) {
+          t0 = tm
+          f0 = fm
+        } else {
+          t1 = tm
+          f1 = fm
+        }
+      }
+      const root = (t0 + t1) / 2
+      if (root > 1e-4 && root < 1 - 1e-4 && !roots.some((r) => Math.abs(r - root) < 1e-4)) {
+        roots.push(root)
+      }
+    }
+  }
+  return roots
+}
+
+/**
+ * Splits a part that is already self-symmetric across `(axis, origin)` along the
+ * symmetry plane into two linked mirror halves. Returns null if the part lies
+ * flat in the plane, is asymmetric, or cannot be cleanly split at 1 (open) or 2
+ * (closed) plane crossings.
+ */
+export function splitPartBySymmetry(
+  part: Part,
+  axis: 0 | 1 | 2,
+  origin: Coord,
+): { primary: Part; twin: Part } | null {
+  if (part.mirror || part.hidden) return null
+  // Only split parts that are already symmetric across this plane.
+  if (mirrorPart(part, axis, origin) !== null) return null
+
+  const plane = origin[axis]
+  const eps = 1e-4
+  const signed = (c: Coord) => c[axis] - plane
+  const path = toPath(part)
+  if (path.pts.every((pt) => Math.abs(signed(pt)) <= eps)) return null
+
+  const lerpCoord = (p0: Coord, p1: Coord, t: number): Coord => [
+    p0[0] + (p1[0] - p0[0]) * t,
+    p0[1] + (p1[1] - p0[1]) * t,
+    p0[2] + (p1[2] - p0[2]) * t,
+  ]
+  const deltaCoord = (to: Coord, from: Coord): Coord | undefined => {
+    const dx = to[0] - from[0]
+    const dy = to[1] - from[1]
+    const dz = to[2] - from[2]
+    return Math.hypot(dx, dy, dz) > 1e-6 ? [dx, dy, dz] : undefined
+  }
+
+  const spans = segments(path)
+  const n = path.pts.length
+  const outPts: Coord[] = [[...path.pts[0]]]
+  const outKnots: Knot[] = [{ ...path.knots[0] }]
+
+  for (let i = 0; i < spans.length; i++) {
+    const j = (i + 1) % n
+    const span = spans[i]
+    const ts = splitSpanAtPlane(span, axis, plane, eps)
+    const isClosingSpan = Boolean(path.closed) && i === spans.length - 1
+    let endInHandle = path.knots[j].in
+
+    if (ts.length > 0) {
+      if (span.length === 2) {
+        for (const t of ts) {
+          const pt = lerpCoord(span[0], span[1], t)
+          pt[axis] = plane
+          outPts.push(pt)
+          outKnots.push({})
+        }
+      } else {
+        let cur = span
+        let tPrev = 0
+        for (const t of ts) {
+          const u = (t - tPrev) / (1 - tPrev)
+          tPrev = t
+          const [a, b, c, d] = cur
+          const ab = lerpCoord(a, b, u)
+          const bc = lerpCoord(b, c, u)
+          const cd = lerpCoord(c, d, u)
+          const left = lerpCoord(ab, bc, u)
+          const right = lerpCoord(bc, cd, u)
+          const pt = lerpCoord(left, right, u)
+          pt[axis] = plane
+
+          const prevKnot = outKnots[outKnots.length - 1]
+          outKnots[outKnots.length - 1] = {
+            ...prevKnot,
+            out: deltaCoord(ab, a),
+            split: true,
+          }
+          outPts.push(pt)
+          outKnots.push({
+            in: deltaCoord(left, pt),
+            out: deltaCoord(right, pt),
+          })
+          cur = [pt, right, cd, d]
+        }
+        endInHandle = deltaCoord(cur[2], cur[3])
+        if (isClosingSpan) {
+          outKnots[0] = {
+            ...outKnots[0],
+            in: endInHandle,
+            split: true,
+          }
+        }
+      }
+    }
+
+    if (!isClosingSpan) {
+      const nextKnot: Knot = { ...path.knots[j] }
+      if (ts.length > 0 && span.length === 4) {
+        nextKnot.in = endInHandle
+        nextKnot.split = true
+      }
+      outPts.push([...path.pts[j]])
+      outKnots.push(nextKnot)
+    }
+  }
+
+  for (const pt of outPts) {
+    if (Math.abs(signed(pt)) <= eps) pt[axis] = plane
+  }
+
+  const expanded: Part = {
+    ...part,
+    pts: outPts,
+    knots: outKnots,
+    corners: undefined,
+    mirror: undefined,
+  }
+  const planeIndices = expanded.pts
+    .map((pt, idx) => (Math.abs(signed(pt)) <= eps ? idx : -1))
+    .filter((idx) => idx >= 0)
+
+  const sideSign = (pts: Coord[]): -1 | 0 | 1 => {
+    let seen: -1 | 0 | 1 = 0
+    for (const pt of pts) {
+      const d = signed(pt)
+      if (Math.abs(d) <= eps) continue
+      const sign: -1 | 1 = d < 0 ? -1 : 1
+      if (seen !== 0 && seen !== sign) return 0
+      seen = sign
+    }
+    return seen
+  }
+
+  let primaryPath: Path | null = null
+  if (!expanded.closed) {
+    if (planeIndices.length !== 1) return null
+    const mid = planeIndices[0]
+    if (mid <= 0 || mid >= expanded.pts.length - 1) return null
+    const [leftPath, rightPath] = splitPathAt(expanded, mid)
+    const sLeft = sideSign(leftPath.pts)
+    const sRight = sideSign(rightPath.pts)
+    if (sLeft === 0 || sRight === 0 || sLeft !== -sRight) return null
+    primaryPath = leftPath
+  } else {
+    if (planeIndices.length !== 2) return null
+    const [c1, c2] = planeIndices
+    const opened = openPathAt(expanded, c1)
+    const openedPart: Part = { ...expanded, ...opened, closed: false }
+    const [arc1, arc2] = splitPathAt(openedPart, c2 - c1)
+    const s1 = sideSign(arc1.pts)
+    const s2 = sideSign(arc2.pts)
+    if (s1 === 0 || s2 === 0 || s1 !== -s2) return null
+    primaryPath = s1 > 0 ? arc1 : arc2
+  }
+
+  const primary: Part = {
+    ...part,
+    ...primaryPath,
+    closed: false,
+    corners: undefined,
+    mirror: undefined,
+  }
+  const twin = mirrorPart(primary, axis, origin)
+  if (!twin || !validPart(primary) || !validPart(twin)) return null
+
+  const linkOrigin: Coord = [...origin]
+  primary.mirror = { peer: twin.id, axis, origin: linkOrigin }
+  twin.mirror = { peer: primary.id, axis, origin: linkOrigin }
+  return { primary, twin }
+}
+
+export function mirrorOrSplitParts(
+  parts: Part[],
+  targetIds: Set<string>,
+  axis: 0 | 1 | 2,
+  origin: Coord,
+  refs?: {
+    pins?: PinGroup[]
+    links?: ObjectLink[]
+    objects?: SceneObject[]
+    joints?: JointRule[]
+  },
+): {
+  parts: Part[]
+  twins: Part[]
+  splitPrimaries: Part[]
+  splitCount: number
+  pins?: PinGroup[]
+  links?: ObjectLink[]
+  objects?: SceneObject[]
+  joints?: JointRule[]
+} {
+  const twins: Part[] = []
+  const splitPrimaries: Part[] = []
+  const linkUpdates = new Map<string, Part>()
+  const splitMap = new Map<string, { orig: Part; primary: Part; twin: Part }>()
+
+  for (const x of parts) {
+    if (!targetIds.has(x.id)) continue
+    const twin = mirrorPart(x, axis, origin)
+    if (twin) {
+      if (!x.mirror) {
+        const linkOrigin: Coord = [...origin]
+        linkUpdates.set(x.id, { ...x, mirror: { peer: twin.id, axis, origin: linkOrigin } })
+        twin.mirror = { peer: x.id, axis, origin: linkOrigin }
+      }
+      twins.push(twin)
+      continue
+    }
+    const split = splitPartBySymmetry(x, axis, origin)
+    if (split) {
+      linkUpdates.set(x.id, split.primary)
+      splitPrimaries.push(split.primary)
+      twins.push(split.twin)
+      splitMap.set(x.id, { orig: x, ...split })
+    }
+  }
+
+  const nextParts = [...parts.map((x) => linkUpdates.get(x.id) ?? x), ...twins]
+  if (!splitMap.size) {
+    return {
+      parts: nextParts,
+      twins,
+      splitPrimaries,
+      splitCount: 0,
+      pins: refs?.pins,
+      links: refs?.links,
+      objects: refs?.objects,
+      joints: refs?.joints,
+    }
+  }
+
+  const matchCoord = (a: Coord, b: Coord) =>
+    Math.abs(a[0] - b[0]) < 1e-3 && Math.abs(a[1] - b[1]) < 1e-3 && Math.abs(a[2] - b[2]) < 1e-3
+
+  const mapNodeRefs = (partId: string, oldIndex: number) => {
+    const entry = splitMap.get(partId)
+    if (!entry) return [{ part: partId, index: oldIndex }]
+    const oldCoord = entry.orig.pts[oldIndex]
+    if (!oldCoord) return []
+    const mapped: { part: string; index: number }[] = []
+    entry.primary.pts.forEach((pt, idx) => {
+      if (matchCoord(pt, oldCoord)) mapped.push({ part: entry.primary.id, index: idx })
+    })
+    entry.twin.pts.forEach((pt, idx) => {
+      if (matchCoord(pt, oldCoord)) mapped.push({ part: entry.twin.id, index: idx })
+    })
+    return mapped
+  }
+
+  const nextPins = refs?.pins?.map((g) => ({
+    ...g,
+    nodes: g.nodes.flatMap((n) => mapNodeRefs(n.part, n.index)),
+  }))
+
+  const remapLinkNode = (node: ObjectLink['a']): ObjectLink['a'] => {
+    if (node.kind !== 'part' || typeof node.node !== 'number') return node
+    const mapped = mapNodeRefs(node.id, node.node)
+    if (!mapped.length) return node
+    return { kind: 'part', id: mapped[0].part, node: mapped[0].index }
+  }
+  const nextLinks = refs?.links?.map((l) => ({
+    ...l,
+    a: remapLinkNode(l.a),
+    b: remapLinkNode(l.b),
+  }))
+
+  const expandPartIds = (ids: string[]) => {
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const id of ids) {
+      const entry = splitMap.get(id)
+      const list = entry ? [entry.primary.id, entry.twin.id] : [id]
+      for (const nextId of list) {
+        if (seen.has(nextId)) continue
+        seen.add(nextId)
+        out.push(nextId)
+      }
+    }
+    return out
+  }
+
+  const nextObjects = refs?.objects?.map((o) =>
+    o.sourcePartIds?.some((id) => splitMap.has(id))
+      ? { ...o, sourcePartIds: expandPartIds(o.sourcePartIds) }
+      : o,
+  )
+  const nextJoints = refs?.joints?.map((r) =>
+    r.ids?.some((id) => splitMap.has(id)) ? { ...r, ids: expandPartIds(r.ids) } : r,
+  )
+
+  return {
+    parts: nextParts,
+    twins,
+    splitPrimaries,
+    splitCount: splitMap.size,
+    pins: nextPins,
+    links: nextLinks,
+    objects: nextObjects,
+    joints: nextJoints,
+  }
 }
