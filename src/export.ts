@@ -1,0 +1,65 @@
+import * as T from 'three'
+import { download, type Project } from './model'
+import { tube, release, cutGeometry } from './mesh'
+import { buildSceneObjectMesh } from './sceneObjects'
+import { computeCad } from './cadClient'
+import type { CutMesh } from './joints'
+export async function export3d(
+  p: Project,
+  format: string,
+  cuts: Map<string, CutMesh>,
+  progress?: (n: number) => void,
+) {
+  const parts = p.parts.filter((part) => !part.hidden)
+  const objects = (p.objects ?? []).filter((obj) => !obj.hidden)
+  if (!parts.length && !objects.length) throw Error('Нет видимых деталей')
+  const file = p.name + '.' + format
+  if (format === 'step') {
+    const result = await computeCad(p.parts, p.joints ?? [], true, progress, undefined, undefined, p.objects ?? [])
+    if (!result.blob) throw Error(result.warnings[0] ?? 'Ошибка STEP')
+    download(result.blob, file)
+    return
+  }
+  const root = new T.Group()
+  const groupNode = (groupId?: string) => {
+    if (!groupId) return root
+    let parent = root.children.find((g) => g.userData.id === groupId) as T.Group | undefined
+    if (!parent) {
+      parent = new T.Group()
+      parent.name = p.groups[groupId]
+      parent.userData.id = groupId
+      root.add(parent)
+    }
+    return parent
+  }
+  for (const part of parts) {
+    const cut = cuts.get(part.id)
+    const mesh = new T.Mesh(
+      cut ? cutGeometry(cut) : tube(part, true),
+      new T.MeshStandardMaterial({ color: part.color }),
+    )
+    mesh.name = part.name
+    groupNode(part.group).add(mesh)
+  }
+  for (const obj of objects) {
+    const objGroup = buildSceneObjectMesh(obj, false, { fine: true, standardMat: true })
+    objGroup.name = obj.name
+    groupNode(obj.group).add(objGroup)
+  }
+  try {
+    if (format === 'stl') {
+      const { STLExporter } = await import('three/examples/jsm/exporters/STLExporter.js')
+      const data = new STLExporter().parse(root, { binary: true })
+      download(new Blob([data.buffer as ArrayBuffer]), file)
+    } else {
+      const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js')
+      root.rotation.x = -Math.PI / 2
+      root.scale.setScalar(0.001)
+      root.updateMatrixWorld()
+      const data = (await new GLTFExporter().parseAsync(root, { binary: true })) as ArrayBuffer
+      download(new Blob([data]), file)
+    }
+  } finally {
+    release(root)
+  }
+}

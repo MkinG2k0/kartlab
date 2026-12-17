@@ -1,0 +1,158 @@
+.joint-dialog {
+  font-size: 13px;
+  display: grid;
+  gap: 12px;
+}
+.joint-dialog .switch {
+  display: flex;
+  width: 100%;
+  font-size: 13px;
+}
+.joint-dialog .switch button {
+  white-space: nowrap;
+}
+.modal .joint-dialog p {
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0;
+  color: #b8bfcb;
+}
+.joint-dialog label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.joint-dialog label.cap-option {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.joint-dialog .field {
+  font-size: 13px;
+  height: 34px;
+}
+.joint-dialog input.field {
+  width: 93px;
+  text-align: right;
+}
+.joint-dialog input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--yellow);
+}
+.priority,
+.joint-summary,
+.joint-errors {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #15171b;
+  max-height: 150px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.priority > div {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.priority small {
+  width: 18px;
+  color: var(--muted);
+}
+.priority span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.priority .icon {
+  width: 26px;
+  height: 26px;
+}
+.priority svg {
+  width: 15px;
+}
+.joint-summary {
+  display: grid;
+  gap: 4px;
+}
+.joint-summary span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.joint-errors {
+  color: #ffb6a2;
+  font-size: 12px;
+  display: grid;
+  gap: 5px;
+}
+.joint-dialog .actions {
+  margin-top: 0;
+  flex-wrap: wrap;
+}
+.joint-dialog .actions button {
+  font-size: 13px;
+  padding: 0 12px;
+}
+.ed-head .btn.joint-tool {
+  color: #e0e5eb;
+  border-color: #393c45;
+  background: #20232a;
+}
+.ed-head .btn.joint-tool.enabled {
+  color: var(--yellow);
+  border-color: #6b5828;
+}
+.ed-head .joint-tool:hover {
+  background: #32363f;
+}
+.stage .joint-state {
+  position: absolute;
+  top: 62px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 90%;
+  font-size: 12px;
+  color: #cbd2dc;
+  background: #202228f5;
+  border: 1px solid #434650;
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+.stage .joint-state svg {
+  width: 15px;
+  height: 15px;
+  color: var(--yellow);
+}
+.stage .joint-state.warning {
+  color: #ffad98;
+}
+@media (max-width: 760px) {
+  .ed-head .btn.joint-tool {
+    margin: 0;
+    padding: 0 6px;
+  }
+  .ed-head .joint-tool span {
+    display: none;
+  }
+  .stage .joint-state {
+    top: 85px;
+  }
+}
+.joint-dialog .crossings {
+  font-size: 12px;
+  line-height: 1.55;
+  max-height: 155px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.crossings summary {
+  cursor: pointer;
+  color: var(--yellow);
+}
+.crossings div {
+  margin-top: 6px;
+}
