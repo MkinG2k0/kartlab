@@ -89,7 +89,10 @@ export function write(item: Project, remove = false) {
   const data = JSON.stringify({ item, remove })
   try {
     localStorage.setItem(key, data)
-    if (remove) localStorage.removeItem(histPrefix + item.id)
+    if (remove) {
+      localStorage.removeItem(histPrefix + item.id)
+      localStorage.removeItem('kartlab.assembly.' + item.id)
+    }
   } catch {
     /* IDB can still have space. */
   }

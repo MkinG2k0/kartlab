@@ -42,7 +42,7 @@ export async function export3d(
     groupNode(part.group).add(mesh)
   }
   for (const obj of objects) {
-    const objGroup = buildSceneObjectMesh(obj, false, { fine: true, standardMat: true })
+    const objGroup = buildSceneObjectMesh(obj, false, { fine: true, standardMat: true }, p.parts)
     objGroup.name = obj.name
     groupNode(obj.group).add(objGroup)
   }

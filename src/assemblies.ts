@@ -1,5 +1,8 @@
 import * as T from 'three'
+import { driveCatalog, driveError, axleProfile, sprocketDisk, centers, chainMesh, sprocketMesh, outerFactor, chainPath } from './drive'
+import { lowerEye, steeringTip, type MovingGroup } from './suspension'
 import type { AssemblyType, Coord, ObjectCategory, SceneObjectType } from './model'
+import { buildSkidPlateSpecs, SKID_PLATE_DEFAULTS } from './skidPlate'
 
 export type ParamDef = {
   key: string
@@ -14,6 +17,12 @@ export type ParamDef = {
   hint?: string
 }
 
+export type ObjectOrientation = {
+  front: Coord
+  up: Coord
+  summary: string
+}
+
 export type ObjectCatalogEntry = {
   type: SceneObjectType
   category: ObjectCategory
@@ -21,17 +30,20 @@ export type ObjectCatalogEntry = {
   shortDesc: string
   defaultName: string
   defaultColor: string
+  orientation: ObjectOrientation
   defaults: Record<string, number>
   fields: ParamDef[]
 }
 
 export type PartMeshSpec = {
+  motion?: MovingGroup
   geometry: T.BufferGeometry
   color: string // hex or 'accent'
   position?: Coord
   rotation?: Coord // degrees Euler XYZ
   showEdges?: boolean
   edgeAngle?: number
+  noSelectEdges?: boolean
 }
 
 const DEG = Math.PI / 180
@@ -44,6 +56,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Шина + диск + ступица с болтами',
     defaultName: 'Колесо',
     defaultColor: '#ffbe18',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Ось вращения вдоль Y; ступица и болты смотрят в +Y (наружу для правой стороны)',
+    },
     defaults: {
       diameter: 410,
       width: 200,
@@ -68,6 +85,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Койловер с витой пружиной и ушами',
     defaultName: 'Амортизатор',
     defaultColor: '#f2543e',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Ось цилиндра по Z (низ −Z, верх +Z), уши крепления вдоль Y (для оси болта по X поверните Z+90°)',
+    },
     defaults: {
       length: 320,
       springDiameter: 64,
@@ -77,6 +99,7 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       rodDiameter: 14,
       eyeDiameter: 26,
       eyeWidth: 24,
+      mounts: 0,
     },
     fields: [
       { key: 'length', label: 'Длина по осям', unit: 'мм', min: 100, max: 1200, sliderMin: 150, sliderMax: 650, step: 5 },
@@ -87,6 +110,15 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       { key: 'rodDiameter', label: 'Шток Ø', unit: 'мм', min: 6, max: 60, sliderMin: 8, sliderMax: 36, step: 1 },
       { key: 'eyeDiameter', label: 'Ухо Ø', unit: 'мм', min: 10, max: 80, sliderMin: 12, sliderMax: 60, step: 1 },
       { key: 'eyeWidth', label: 'Ширина уха', unit: 'мм', min: 8, max: 80, sliderMin: 10, sliderMax: 60, step: 1 },
+      {
+        key: 'mounts',
+        label: 'Кронштейны ушек (0–3)',
+        min: 0,
+        max: 3,
+        integer: true,
+        step: 1,
+        hint: '0 = только ушки, 1 = верх. П-кронштейн, 2 = нижн. П-кронштейн, 3 = оба П-кронштейна',
+      },
     ],
   },
   {
@@ -96,6 +128,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Картер, цилиндр с рёбрами и вал отбора',
     defaultName: 'Двигатель',
     defaultColor: '#f2543e',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Вал отбора (PTO) выходит в +Y, ручной стартер в −Y, цилиндр наклонён к +X, опора снизу (−Z)',
+    },
     defaults: {
       length: 320,
       width: 300,
@@ -113,6 +150,7 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       { key: 'cylinderTilt', label: 'Наклон цилиндра', unit: '°', min: -45, max: 90, sliderMin: -45, sliderMax: 90, step: 1 },
     ],
   },
+  ...driveCatalog,
   {
     type: 'gearbox',
     category: 'object',
@@ -120,6 +158,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Редуктор или вариатор с входным/выходным валом',
     defaultName: 'Коробка',
     defaultColor: '#78b9fa',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Входной вал со стороны −Y, выходной вал выходит в +Y',
+    },
     defaults: {
       length: 260,
       width: 140,
@@ -154,6 +197,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Скруглённый бак с горловиной и кронштейнами',
     defaultName: 'Топливный бак',
     defaultColor: '#44d0a6',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Горловина сверху (+Z), краник снизу (−Z), длина по X',
+    },
     defaults: {
       length: 260,
       width: 180,
@@ -178,6 +226,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Рейка, кардан, вал и рулевое колесо',
     defaultName: 'Рулевая',
     defaultColor: '#ffbe18',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Рейка вдоль Y, рулевой вал и руль уходят назад-вверх (+X, +Z) к пилоту',
+    },
     defaults: {
       rackWidth: 320,
       shaftLength: 520,
@@ -200,6 +253,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'ШРУС или приводной вал с двумя гранатами',
     defaultName: 'Граната',
     defaultColor: '#a68afc',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Вал ориентирован вдоль оси Y, шарнир изгибается в плоскости XY',
+    },
     defaults: {
       jointDiameter: 78,
       jointLength: 80,
@@ -232,6 +290,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Ковш пилота с боковой поддержкой и салазками',
     defaultName: 'Сиденье',
     defaultColor: '#57627a',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Пилот сидит лицом вперёд (−X), спинка сзади (+X) наклонена назад, салазки снизу (−Z)',
+    },
     defaults: {
       width: 410,
       depth: 430,
@@ -254,6 +317,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Газ, тормоз, (сцепление) и ГТЦ с бачком',
     defaultName: 'Педальный узел',
     defaultColor: '#ffbe18',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Накладки педалей смотрят к водителю (+X), рычаги наклонены вперёд (−X), ГТЦ впереди (−X)',
+    },
     defaults: {
       pedalsCount: 2,
       width: 240,
@@ -286,6 +354,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Тормозной ротор и суппорт под обод колеса',
     defaultName: 'Тормоз',
     defaultColor: '#f2543e',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Диск в плоскости XZ (ось вдоль Y), суппорт в плоскости XZ под углом caliperAngle',
+    },
     defaults: {
       discDiameter: 220,
       discThickness: 6,
@@ -308,6 +381,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Корпус АКБ с клеммами +/− и креплением',
     defaultName: 'Аккумулятор',
     defaultColor: '#78b9fa',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Дно на Z=0, крышка и клеммы сверху (+Z)',
+    },
     defaults: {
       length: 195,
       width: 130,
@@ -338,6 +416,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Круглая фара, прямоугольный фонарь или LED-балка',
     defaultName: 'Фонарь',
     defaultColor: '#ffbe18',
+    orientation: {
+      front: [1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'ВНИМАНИЕ: оптика светит в +X! Для передних фар поверните на Z=180°, чтобы светить вперёд (−X)',
+    },
     defaults: {
       style: 2,
       width: 360,
@@ -368,6 +451,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Приварное ухо или П-кронштейн под болт',
     defaultName: 'Кронштейн',
     defaultColor: '#c7d0de',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Пятка сварки на Z=0, ухо вверх (+Z), ось отверстия вдоль Y (для оси по X поверните Z+90°)',
+    },
     defaults: {
       width: 50,
       height: 60,
@@ -400,6 +488,11 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'А-рычаг, верхний U-рычаг и кулак со ступицей 4×110 (ATV)',
     defaultName: 'Рычаги',
     defaultColor: '#3a4250',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Оси сайлентблоков вдоль X; при side=0 рычаг вытянут в +Y, сошка кулака смотрит назад (+X)',
+    },
     defaults: {
       mode: 2,
       reach: 190,
@@ -409,7 +502,10 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       tubeDiameter: 22,
       shockOffset: 105,
       withHub: 1,
+      hubLength: 48,
       side: 0,
+      frameMounts: 1,
+      mountDepth: 26,
     },
     fields: [
       {
@@ -447,6 +543,17 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
         hint: '1 = поворотный кулак и ступица 4×110, 0 = только рычаги',
       },
       {
+        key: 'hubLength',
+        label: 'Длина ступицы',
+        unit: 'мм',
+        min: 25,
+        max: 220,
+        sliderMin: 30,
+        sliderMax: 160,
+        step: 2,
+        hint: 'Вынос цапфы и фланца ступицы 4×110 от поворотного кулака',
+      },
+      {
         key: 'side',
         label: 'Сторона (0/1)',
         min: 0,
@@ -455,11 +562,645 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
         step: 1,
         hint: '0 = правая (+Y), 1 = левая (−Y)',
       },
+      {
+        key: 'frameMounts',
+        label: 'Крепления к раме (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = без креплений, 1 = приварные уши с болтами, 2 = П-кронштейн с площадкой сварки',
+      },
+      {
+        key: 'mountDepth',
+        label: 'Вылет креплений к раме',
+        unit: 'мм',
+        min: 14,
+        max: 80,
+        sliderMin: 16,
+        sliderMax: 60,
+        step: 2,
+        hint: 'Глубина приварных ушей в сторону трубы рамы',
+      },
+    ],
+  },
+  {
+    type: 'skid_plate',
+    category: 'object',
+    label: 'Защитная пластина',
+    shortDesc: 'Рифлёный лист по контуру линий рамы',
+    defaultName: 'Защитная пластина',
+    defaultColor: '#c7d0de',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Лист в плоскости привязанных линий (или XY), нормаль +Z; посадка −1 прижимает снизу к трубам',
+    },
+    defaults: { ...SKID_PLATE_DEFAULTS },
+    fields: [
+      { key: 'thickness', label: 'Толщина', unit: 'мм', min: 1, max: 30, sliderMin: 1, sliderMax: 12, step: 0.5 },
+      {
+        key: 'margin',
+        label: 'Припуск контура',
+        unit: 'мм',
+        min: -200,
+        max: 200,
+        sliderMin: -60,
+        sliderMax: 60,
+        step: 1,
+        hint: '>0 = шире контура (напуск под трубы), <0 = внутрь проёма',
+      },
+      {
+        key: 'mount',
+        label: 'Посадка (−1/0/1)',
+        min: -1,
+        max: 1,
+        integer: true,
+        step: 1,
+        hint: '−1 = прижата снизу труб, 0 = по осям, 1 = сверху труб',
+      },
+      {
+        key: 'normalOffset',
+        label: 'Сдвиг по нормали',
+        unit: 'мм',
+        min: -300,
+        max: 300,
+        sliderMin: -60,
+        sliderMax: 60,
+        step: 1,
+      },
+      { key: 'cornerRadius', label: 'Скругление углов', unit: 'мм', min: 0, max: 150, sliderMin: 0, sliderMax: 60, step: 1 },
+      {
+        key: 'ribStyle',
+        label: 'Рифление (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = гладкий лист, 1 = чечевица/ромб, 2 = продольные рёбра',
+      },
+      { key: 'ribHeight', label: 'Высота рифления', unit: 'мм', min: 0, max: 8, sliderMin: 0, sliderMax: 4, step: 0.5 },
+      { key: 'ribPitch', label: 'Шаг рифления', unit: 'мм', min: 18, max: 160, sliderMin: 25, sliderMax: 100, step: 5 },
+      { key: 'w', label: 'Ширина X (без линий)', unit: 'мм', min: 20, max: 5000, sliderMin: 100, sliderMax: 2000, step: 10 },
+      { key: 'd', label: 'Длина Y (без линий)', unit: 'мм', min: 20, max: 5000, sliderMin: 100, sliderMax: 2000, step: 10 },
+    ],
+  },
+  {
+    type: 'rear_axle',
+    category: 'object',
+    label: 'Задний вал',
+    shortDesc: 'Ось со звездой, тормозным диском и суппортом',
+    defaultName: 'Задний вал',
+    defaultColor: '#f2543e',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Вал вдоль Y (лево −Y, право +Y); звезда в sprocketPos, тормозной диск и суппорт в brakePos (угол caliperAngle° в XZ)',
+    },
+    defaults: {
+      length: 960,
+      shaftDiameter: 30,
+      sprocketPos: 160,
+      sprocketDiameter: 180,
+      sprocketTeeth: 42,
+      sprocketThickness: 6,
+      brakePos: -180,
+      discDiameter: 180,
+      discThickness: 6,
+      caliperSize: 64,
+      caliperAngle: 45,
+      bearingSpan: 480,
+      bearingAngle: 0,
+    },
+    fields: [
+      { key: 'length', label: 'Длина вала Y', unit: 'мм', min: 300, max: 2000, sliderMin: 500, sliderMax: 1500, step: 10 },
+      { key: 'shaftDiameter', label: 'Диаметр вала', unit: 'мм', min: 16, max: 60, sliderMin: 20, sliderMax: 50, step: 1 },
+      {
+        key: 'sprocketPos',
+        label: 'Положение звезды Y',
+        unit: 'мм',
+        min: -950,
+        max: 950,
+        sliderMin: -420,
+        sliderMax: 420,
+        step: 5,
+        hint: 'Сдвиг звезды вдоль вала (−Y влево / +Y вправо)',
+      },
+      { key: 'sprocketDiameter', label: 'Диаметр звезды', unit: 'мм', min: 70, max: 360, sliderMin: 80, sliderMax: 320, step: 5 },
+      { key: 'sprocketTeeth', label: 'Зубьев звезды', min: 16, max: 72, sliderMin: 18, sliderMax: 64, integer: true, step: 2 },
+      { key: 'sprocketThickness', label: 'Толщина звезды', unit: 'мм', min: 3, max: 16, sliderMin: 4, sliderMax: 12, step: 1 },
+      {
+        key: 'brakePos',
+        label: 'Положение тормоза Y',
+        unit: 'мм',
+        min: -950,
+        max: 950,
+        sliderMin: -420,
+        sliderMax: 420,
+        step: 5,
+        hint: 'Сдвиг тормозного диска и суппорта вдоль вала',
+      },
+      { key: 'discDiameter', label: 'Диаметр торм. диска', unit: 'мм', min: 100, max: 340, sliderMin: 110, sliderMax: 300, step: 5 },
+      { key: 'discThickness', label: 'Толщина диска', unit: 'мм', min: 3, max: 16, sliderMin: 3, sliderMax: 12, step: 0.5 },
+      { key: 'caliperSize', label: 'Размер суппорта', unit: 'мм', min: 40, max: 140, sliderMin: 42, sliderMax: 120, step: 2 },
+      {
+        key: 'caliperAngle',
+        label: 'Угол суппорта',
+        unit: '°',
+        min: -180,
+        max: 180,
+        sliderMin: -180,
+        sliderMax: 180,
+        step: 5,
+        hint: 'Поворот суппорта вокруг диска в плоскости XZ',
+      },
+      {
+        key: 'bearingSpan',
+        label: 'Разнос подшипников',
+        unit: 'мм',
+        min: 0,
+        max: 1800,
+        sliderMin: 0,
+        sliderMax: 1000,
+        step: 10,
+        hint: '0 = без подшипников, >0 = пара корпусов на ±разнос/2',
+      },
+      {
+        key: 'bearingAngle',
+        label: 'Угол подшипников',
+        unit: '°',
+        min: -180,
+        max: 180,
+        sliderMin: -180,
+        sliderMax: 180,
+        step: 15,
+        hint: '0° = опора снизу, 180° = вверх ногами (под рамой), ±90° = сбоку',
+      },
+    ],
+  },
+  {
+    type: 'rear_swingarm',
+    category: 'object',
+    label: 'Задний маятник',
+    shortDesc: 'Независимая задняя подвеска на втулках к раме',
+    defaultName: 'Задний маятник',
+    defaultColor: '#ffbe18',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Шарнирные втулки к раме в X=0 (±pivotSpan/2), усилитель и уши амортов на +shockOffset, подшипники оси снизу балок на +axleOffset (-bearingDrop по Z), задняя замыкающая балка в +length',
+    },
+    defaults: {
+      length: 520,
+      pivotSpan: 420,
+      rearWidth: 460,
+      tubeSize: 30,
+      dropZ: 0,
+      bushingDiameter: 44,
+      bushingLength: 62,
+      shockOffset: 170,
+      axleOffset: 380,
+      bearingDrop: 46,
+      bearingDiameter: 52,
+      rearClose: 1,
+      trussStyle: 0,
+      frameMounts: 2,
+      mountDepth: 32,
+    },
+    fields: [
+      {
+        key: 'length',
+        label: 'Длина маятника X',
+        unit: 'мм',
+        min: 220,
+        max: 900,
+        sliderMin: 280,
+        sliderMax: 760,
+        step: 10,
+        hint: 'Общая длина маятника от оси шарнира до задней замыкающей балки',
+      },
+      {
+        key: 'pivotSpan',
+        label: 'База втулок на раме Y',
+        unit: 'мм',
+        min: 180,
+        max: 900,
+        sliderMin: 220,
+        sliderMax: 760,
+        step: 10,
+        hint: 'Расстояние между сайлентблоками крепления к раме',
+      },
+      { key: 'rearWidth', label: 'Ширина под ось Y', unit: 'мм', min: 180, max: 1000, sliderMin: 220, sliderMax: 820, step: 10 },
+      { key: 'tubeSize', label: 'Профиль рычага', unit: 'мм', min: 18, max: 55, sliderMin: 20, sliderMax: 45, step: 2 },
+      {
+        key: 'dropZ',
+        label: 'Смещение балок по Z',
+        unit: 'мм',
+        min: -200,
+        max: 200,
+        sliderMin: -140,
+        sliderMax: 140,
+        step: 5,
+        hint: 'Угол/понижение продольных балок от шарнира к задней части',
+      },
+      {
+        key: 'bushingDiameter',
+        label: 'Диаметр втулки Ø',
+        unit: 'мм',
+        min: 24,
+        max: 72,
+        sliderMin: 28,
+        sliderMax: 64,
+        step: 2,
+        hint: 'Наружный Ø резинометаллической втулки (сайлентблока)',
+      },
+      { key: 'bushingLength', label: 'Длина втулки', unit: 'мм', min: 34, max: 110, sliderMin: 40, sliderMax: 90, step: 2 },
+      {
+        key: 'shockOffset',
+        label: 'Ухо аморта / усилитель X',
+        unit: 'мм',
+        min: 0,
+        max: 750,
+        sliderMin: 0,
+        sliderMax: 550,
+        step: 10,
+        hint: '0 = без ушей, >0 = отступ ушей амортизатора и поперечного усилителя от шарнира',
+      },
+      {
+        key: 'axleOffset',
+        label: 'Положение оси (подшипники) X',
+        unit: 'мм',
+        min: 140,
+        max: 880,
+        sliderMin: 180,
+        sliderMax: 700,
+        step: 10,
+        hint: 'Отступ подшипников задней оси от шарнира (меньше длины = ось защищена задней балкой)',
+      },
+      {
+        key: 'bearingDrop',
+        label: 'Опускание подшипника Z',
+        unit: 'мм',
+        min: 0,
+        max: 140,
+        sliderMin: 0,
+        sliderMax: 100,
+        step: 2,
+        hint: '0 = вровень с балкой, >0 = подшипник снизу балки на кронштейне',
+      },
+      {
+        key: 'bearingDiameter',
+        label: 'Диаметр подшипника Ø',
+        unit: 'мм',
+        min: 30,
+        max: 90,
+        sliderMin: 36,
+        sliderMax: 76,
+        step: 2,
+        hint: 'Наружный Ø корпуса фланцевого подшипника задней оси',
+      },
+      {
+        key: 'rearClose',
+        label: 'Задняя балка (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = открытые концы, 1 = прямая замыкающая балка, 2 = скошенный защитный бампер',
+      },
+      {
+        key: 'trussStyle',
+        label: 'Тип фермы (0/1)',
+        min: 0,
+        max: 1,
+        integer: true,
+        step: 1,
+        hint: '0 = плоская замкнутая рама, 1 = усиленная ферма с нижней раскосиной',
+      },
+      {
+        key: 'frameMounts',
+        label: 'Крепления к раме (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = без креплений, 1 = приварные уши с болтами, 2 = П-кронштейны с площадками сварки',
+      },
+      {
+        key: 'mountDepth',
+        label: 'Вылет креплений к раме',
+        unit: 'мм',
+        min: 18,
+        max: 90,
+        sliderMin: 20,
+        sliderMax: 70,
+        step: 2,
+        hint: 'Глубина приварных кронштейнов в сторону поперечины рамы',
+      },
+    ],
+  },
+  {
+    type: 'pivot_bushing',
+    category: 'object',
+    label: 'Сайлентблок / шарнир',
+    shortDesc: 'Втулка в стальной обойме с П-кронштейном, болтом и ответным креплением',
+    defaultName: 'Шарнир',
+    defaultColor: '#c7d0de',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Ось втулки и болта вдоль Y, пятка сварки кронштейна на -X, стальная обойма и ответное крепление на +X (поворот вокруг Y на mateAngle°)',
+    },
+    defaults: {
+      bushingDiameter: 44,
+      bushingLength: 62,
+      boltDiameter: 12,
+      mountStyle: 2,
+      mountDepth: 32,
+      earThickness: 5.5,
+      sleeveWall: 4,
+      mateStyle: 1,
+      mateHeight: 64,
+      mateWidth: 50,
+      mateThickness: 8,
+      mateOffset: 0,
+      mateAngle: 0,
+    },
+    fields: [
+      {
+        key: 'bushingDiameter',
+        label: 'Диаметр втулки Ø',
+        unit: 'мм',
+        min: 20,
+        max: 90,
+        sliderMin: 24,
+        sliderMax: 72,
+        step: 2,
+        hint: 'Наружный Ø обоймы сайлентблока',
+      },
+      {
+        key: 'bushingLength',
+        label: 'Длина втулки',
+        unit: 'мм',
+        min: 24,
+        max: 140,
+        sliderMin: 30,
+        sliderMax: 100,
+        step: 2,
+        hint: 'Длина резинометаллической втулки вдоль оси Y',
+      },
+      {
+        key: 'boltDiameter',
+        label: 'Болт Ø',
+        unit: 'мм',
+        min: 6,
+        max: 24,
+        sliderMin: 8,
+        sliderMax: 20,
+        step: 1,
+        hint: 'Диаметр осевого болта (M8–M20)',
+      },
+      {
+        key: 'mountStyle',
+        label: 'Крепление к раме (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = только сайлентблок, 1 = уши с болтом, 2 = П-кронштейн с площадкой сварки',
+      },
+      {
+        key: 'mountDepth',
+        label: 'Вылет кронштейна',
+        unit: 'мм',
+        min: 16,
+        max: 100,
+        sliderMin: 20,
+        sliderMax: 70,
+        step: 2,
+        hint: 'Глубина проушин от оси болта до площадки сварки (-X)',
+      },
+      { key: 'earThickness', label: 'Толщина уха', unit: 'мм', min: 3, max: 16, sliderMin: 3, sliderMax: 12, step: 0.5 },
+      {
+        key: 'sleeveWall',
+        label: 'Стенка цилиндра',
+        unit: 'мм',
+        min: 2,
+        max: 14,
+        sliderMin: 2,
+        sliderMax: 10,
+        step: 0.5,
+        hint: 'Толщина стенки металлического цилиндра (обоймы) вокруг втулки',
+      },
+      {
+        key: 'mateStyle',
+        label: 'Ответное крепление (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = нет, 1 = вертикальное крепление, 2 = горизонтальная пластина',
+      },
+      {
+        key: 'mateHeight',
+        label: 'Высота крепления',
+        unit: 'мм',
+        min: 20,
+        max: 220,
+        sliderMin: 24,
+        sliderMax: 140,
+        step: 2,
+        hint: 'Высота вертикального крепления (или вылет горизонтальной пластины)',
+      },
+      {
+        key: 'mateWidth',
+        label: 'Ширина крепления',
+        unit: 'мм',
+        min: 10,
+        max: 200,
+        sliderMin: 16,
+        sliderMax: 140,
+        step: 2,
+        hint: 'Ширина ответного крепления вдоль оси Y',
+      },
+      {
+        key: 'mateThickness',
+        label: 'Толщина крепления',
+        unit: 'мм',
+        min: 2,
+        max: 30,
+        sliderMin: 3,
+        sliderMax: 20,
+        step: 0.5,
+        hint: 'Толщина металла ответного крепления',
+      },
+      {
+        key: 'mateOffset',
+        label: 'Вылет крепления',
+        unit: 'мм',
+        min: 0,
+        max: 150,
+        sliderMin: 0,
+        sliderMax: 100,
+        step: 2,
+        hint: 'Отступ вертикального крепления от цилиндра (при > 0 добавляются косынки)',
+      },
+      {
+        key: 'mateAngle',
+        label: 'Угол крепления',
+        unit: '°',
+        min: -180,
+        max: 180,
+        sliderMin: -180,
+        sliderMax: 180,
+        step: 1,
+        hint: 'Поворот ответного крепления вокруг оси шарнира Y (0° = +X, +90° = вверх +Z, −90° = вниз −Z)',
+      },
+    ],
+  },
+  {
+    type: 'kart_pedal',
+    category: 'object',
+    label: 'Педаль (картинг)',
+    shortDesc: 'Одиночная педаль газа/тормоза с болтом, пружиной и перфорированной накладкой',
+    defaultName: 'Педаль',
+    defaultColor: '#c7d0de',
+    orientation: {
+      front: [-1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Ось шарнира в (0,0,0), болт вдоль ±Y (mirror=0/1), рычаг с отверстиями вверх (+Z) с наклоном вперёд (−X), перфорированная накладка смотрит на водителя (+X)',
+    },
+    defaults: {
+      mirror: 0,
+      height: 175,
+      padWidth: 56,
+      padHeight: 78,
+      armWidth: 22,
+      thickness: 5,
+      angleDeg: 18,
+      offsetY: 24,
+      boltDiameter: 10,
+      boltLength: 52,
+      withSpring: 1,
+    },
+    fields: [
+      {
+        key: 'mirror',
+        label: 'Отзеркалить (0/1)',
+        min: 0,
+        max: 1,
+        integer: true,
+        step: 1,
+        hint: '0 = правая (газ), 1 = левая (тормоз, зеркально по Y)',
+      },
+      {
+        key: 'height',
+        label: 'Высота рычага Z',
+        unit: 'мм',
+        min: 100,
+        max: 320,
+        sliderMin: 120,
+        sliderMax: 260,
+        step: 5,
+        hint: 'Длина рычага от оси болта до центра накладки',
+      },
+      {
+        key: 'padWidth',
+        label: 'Ширина накладки Y',
+        unit: 'мм',
+        min: 32,
+        max: 110,
+        sliderMin: 38,
+        sliderMax: 90,
+        step: 2,
+      },
+      {
+        key: 'padHeight',
+        label: 'Высота накладки Z',
+        unit: 'мм',
+        min: 40,
+        max: 140,
+        sliderMin: 50,
+        sliderMax: 115,
+        step: 2,
+      },
+      {
+        key: 'armWidth',
+        label: 'Ширина рычага',
+        unit: 'мм',
+        min: 12,
+        max: 40,
+        sliderMin: 16,
+        sliderMax: 34,
+        step: 2,
+      },
+      {
+        key: 'thickness',
+        label: 'Толщина металла',
+        unit: 'мм',
+        min: 3,
+        max: 10,
+        sliderMin: 3,
+        sliderMax: 8,
+        step: 0.5,
+      },
+      {
+        key: 'angleDeg',
+        label: 'Наклон вперёд',
+        unit: '°',
+        min: -35,
+        max: 50,
+        sliderMin: -20,
+        sliderMax: 40,
+        step: 2,
+        hint: 'Угол наклона рычага вперёд (−X)',
+      },
+      {
+        key: 'offsetY',
+        label: 'Смещение накладки Y',
+        unit: 'мм',
+        min: 0,
+        max: 80,
+        sliderMin: 0,
+        sliderMax: 60,
+        step: 2,
+        hint: 'Боковой вынос накладки относительно рычага',
+      },
+      {
+        key: 'boltDiameter',
+        label: 'Диаметр болта Ø',
+        unit: 'мм',
+        min: 6,
+        max: 16,
+        sliderMin: 6,
+        sliderMax: 14,
+        step: 1,
+      },
+      {
+        key: 'boltLength',
+        label: 'Длина болта',
+        unit: 'мм',
+        min: 24,
+        max: 100,
+        sliderMin: 30,
+        sliderMax: 80,
+        step: 2,
+      },
+      {
+        key: 'withSpring',
+        label: 'Возвратная пружина (0/1)',
+        min: 0,
+        max: 1,
+        integer: true,
+        step: 1,
+        hint: '0 = без пружины, 1 = пружина кручения на оси',
+      },
     ],
   },
 ]
 
 export function validateAssemblyParams(type: AssemblyType, p: Record<string, number>): string | null {
+  if (type === 'chain' || type === 'sprocket') return driveError(type,p)
   if (type === 'wheel') {
     if (p.rimDiameter > p.diameter - 20) return 'Диаметр диска должен быть минимум на 20 мм меньше шины'
     if (p.hubDiameter > p.rimDiameter - 10) return 'Ступица должна быть минимум на 10 мм меньше диска'
@@ -493,12 +1234,47 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
       return 'База на раме слишком узкая для заданного диаметра трубы'
     if (p.mode === 2 && Math.abs(p.reach - p.upperReach) > p.armSpacing * 1.2)
       return 'Слишком большая разница между верхним и нижним рычагом для заданного разноса'
+  } else if (type === 'skid_plate') {
+    if (p.cornerRadius > Math.min(p.w, p.d) / 2 - 0.1)
+      return 'Радиус скругления слишком велик для габаритов пластины'
+  } else if (type === 'rear_axle') {
+    if (Math.abs(p.sprocketPos) > p.length / 2 - 20)
+      return 'Звезда должна находиться в пределах длины вала'
+    if (Math.abs(p.brakePos) > p.length / 2 - 20)
+      return 'Тормозной диск должен находиться в пределах длины вала'
+    if (p.bearingSpan > p.length - 60)
+      return 'Разнос подшипников должен быть минимум на 60 мм меньше длины вала'
+    if (p.sprocketDiameter < p.shaftDiameter + 30)
+      return 'Диаметр звезды должен быть минимум на 30 мм больше диаметра вала'
+    if (p.discDiameter < p.shaftDiameter + 40)
+      return 'Диаметр тормозного диска должен быть минимум на 40 мм больше диаметра вала'
+  } else if (type === 'rear_swingarm') {
+    if (p.shockOffset > p.length - 40)
+      return 'Ухо амортизатора должно помещаться в пределах длины маятника'
+    if (p.axleOffset > p.length)
+      return 'Положение оси не может превышать длину маятника'
+    if (p.bushingLength > p.pivotSpan * 0.45)
+      return 'Длина втулки слишком велика для заданной базы на раме'
+    if (p.tubeSize > p.bushingLength - 8)
+      return 'Профиль рычага должен помещаться на длине обоймы втулки'
+  } else if (type === 'pivot_bushing') {
+    if (p.boltDiameter > p.bushingDiameter * 0.55)
+      return 'Диаметр болта слишком велик для заданного диаметра втулки'
   }
   return null
 }
 
 export function assemblySize(type: AssemblyType, p: Record<string, number>): Coord {
   switch (type) {
+    case 'sprocket': {
+      const od = outerFactor(p.teeth) * p.pitch
+      return [od, Math.max(p.thickness, p.hubWidth), od]
+    }
+    case 'chain': {
+      const sag = !driveError(type,p) ? chainPath(p).sag : 0
+      return [p.centerDistance+(p.diameterA+p.diameterB)/2+p.plateHeight,
+        p.innerWidth+4*p.thickness+1.6,Math.max(p.diameterA,p.diameterB)+p.plateHeight+sag]
+    }
     case 'wheel':
       return [p.diameter, p.width, p.diameter]
     case 'shock': {
@@ -544,15 +1320,96 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
           ? p.reach
           : p.mode === 1
             ? p.upperReach
-            : Math.max(p.reach, p.upperReach) + (p.withHub >= 1 ? 58 : 18)
+            : Math.max(p.reach, p.upperReach) + (p.withHub >= 1 ? p.hubLength + 12 : 18)
       const h = p.mode === 2 ? p.armSpacing + p.tubeDiameter * 2.5 : p.tubeDiameter * 2.5
-      return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach + p.tubeDiameter, h]
+      const mountPad = p.frameMounts >= 1 ? p.mountDepth : 0
+      return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach + p.tubeDiameter + mountPad, h]
+    }
+    case 'skid_plate': {
+      const ribPad = p.ribStyle > 0 ? p.ribHeight * 2 : 0
+      return [p.w, p.d, p.thickness + ribPad]
+    }
+    case 'rear_axle': {
+      const maxD = Math.max(
+        p.sprocketDiameter,
+        p.discDiameter + p.caliperSize * 0.42,
+        p.shaftDiameter + (p.bearingSpan > 0 ? 36 : 0),
+      )
+      return [maxD, p.length, maxD]
+    }
+    case 'rear_swingarm': {
+      const l = rearSwingarmLayout(p)
+      const maxW = Math.max(p.pivotSpan + l.m.innerSpan + l.m.earThick * 2 + 24, p.rearWidth + p.tubeSize + 40)
+      const trussDrop = p.trussStyle >= 1 ? p.tubeSize * 2.1 : 0
+      const bearExtent = l.bearingDrop + l.bearR + 12
+      const spanZ = Math.abs(p.dropZ) + Math.max(l.m.flangeR, l.m.earHalfH) * 2 + Math.max(trussDrop, bearExtent) + 30
+      return [p.length + (p.frameMounts >= 2 ? l.m.earDepth + l.m.plateThick : l.m.earDepth) + p.tubeSize + 24, maxW, spanZ]
+    }
+    case 'pivot_bushing': {
+      const m = pivotBushingMetrics(
+        p.bushingDiameter,
+        p.bushingLength,
+        p.mountDepth,
+        p.earThickness,
+        p.boltDiameter,
+        p.sleeveWall ?? 0,
+      )
+      const cylR = Math.max(m.housingR, m.flangeR)
+      const frontX = p.mountStyle >= 2 ? m.earDepth + m.plateThick : p.mountStyle >= 1 ? m.earDepth : cylR
+      const backX = Math.max(cylR, p.mountStyle >= 1 ? m.earHalfH : 0)
+      let spanY = p.mountStyle >= 1 ? m.innerSpan + m.earThick * 2 + 24 : m.innerSpan
+      const baseHalfZ = Math.max(cylR, p.mountStyle >= 1 ? m.earHalfH : 0)
+      let minX = -frontX
+      let maxX = backX
+      let minZ = -baseHalfZ
+      let maxZ = baseHalfZ
+      const mateStyle = p.mateStyle ?? 0
+      if (mateStyle >= 1) {
+        const mm = pivotBushingMateMetrics(m, mateStyle, {
+          height: p.mateHeight ?? 64,
+          width: p.mateWidth ?? 50,
+          thickness: p.mateThickness ?? 8,
+          offset: p.mateOffset ?? 0,
+        })
+        spanY = Math.max(spanY, mm.widthY)
+        const rad = (p.mateAngle ?? 0) * DEG
+        const ca = Math.cos(rad)
+        const sa = Math.sin(rad)
+        for (const u of [mm.startX, mm.endX]) {
+          for (const zl of [-mm.halfH, mm.halfH]) {
+            const x = u * ca - zl * sa
+            const z = u * sa + zl * ca
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (z < minZ) minZ = z
+            if (z > maxZ) maxZ = z
+          }
+        }
+      }
+      return [maxX - minX, spanY, maxZ - minZ]
+    }
+    case 'kart_pedal': {
+      const topZ = p.height + p.padHeight * 0.5
+      const rad = p.angleDeg * DEG
+      const spanX = Math.abs(Math.sin(rad)) * topZ + p.armWidth + p.thickness + 12
+      const spanY = Math.max(p.boltLength + 12, p.offsetY + p.padWidth + p.thickness + 10)
+      const spanZ = Math.abs(Math.cos(rad)) * topZ + Math.max(p.armWidth * 0.6, p.boltDiameter) + 12
+      return [spanX, spanY, spanZ]
     }
   }
 }
 
+export function armMountDepth(p: Record<string, number>, upper: boolean) {
+  const sleeveR = p.tubeDiameter * 0.64 * (upper ? 0.92 : 1)
+  return Math.max(Math.max(14, sleeveR * 1.12) + 4, p.mountDepth)
+}
+
 export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>): { offset: T.Vector3; label: string }[] {
   switch (type) {
+    case 'chain':
+      return centers.map((label,i)=>({label,offset:new T.Vector3((i-0.5)*p.centerDistance,0,0)}))
+    case 'sprocket':
+      return []
     case 'wheel':
       return [
         { offset: new T.Vector3(0, p.offset, 0), label: 'Ступица' },
@@ -573,6 +1430,7 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       return [
         { offset: new T.Vector3(-cx, -p.width * 0.45, 0), label: 'Входной вал' },
         { offset: new T.Vector3(cx, p.width * 0.425 + p.shaftLength, 0), label: 'Выходной вал' },
+        { offset: new T.Vector3(cx, p.width * 0.425 + p.shaftLength / 2, 0), label: 'Посадка звезды' },
       ]
     }
     case 'fuel_tank':
@@ -605,8 +1463,10 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
         { offset: new T.Vector3(0, 0, 0), label: 'База пола' },
       ]
       if (p.masterCyl) {
+        const count = Math.max(2, Math.min(3, Math.round(p.pedalsCount)))
+        const brakeY = count === 2 ? -p.width * 0.22 : 0
         pts.push({
-          offset: new T.Vector3(-p.baseDepth / 2 - 125, -p.width * 0.14, 52),
+          offset: new T.Vector3(-p.baseDepth / 2 - 113, brakeY, 52),
           label: 'Выход ГТЦ',
         })
       }
@@ -636,33 +1496,47 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       ]
     case 'bracket':
       return [
-        { offset: new T.Vector3(0, 0, p.height - p.width * 0.38), label: 'Ось болта' },
+        { offset: new T.Vector3(0, 0, Math.max(p.height * 0.45, p.height - p.width * 0.39) + (p.gap > 0.5 ? p.thickness * 0.4 : 0)), label: 'Ось болта' },
         { offset: new T.Vector3(0, 0, 0), label: 'База сварки' },
       ]
     case 'a_arm': {
       const sign = p.side === 1 ? -1 : 1
+      const base = (upper: boolean) => -sign * (armMountDepth(p, upper) + (p.frameMounts >= 2 ? 6 : 0))
       if (p.mode === 0) {
         const pts: { offset: T.Vector3; label: string }[] = [
           { offset: new T.Vector3(0, 0, 0), label: 'Ось к раме' },
           { offset: new T.Vector3(0, sign * p.reach, 0), label: 'Внешняя ось' },
         ]
+        if (p.frameMounts >= 1) {
+          pts.push({ offset: new T.Vector3(0, base(false), 0), label: 'База к раме низ' })
+        }
         if (p.shockOffset > 0) {
-          pts.push({ offset: new T.Vector3(0, sign * p.shockOffset, p.tubeDiameter * 0.9), label: 'Ухо аморта' })
+          pts.push({ offset: lowerEye(p), label: 'Ухо аморта' })
         }
         return pts
       }
       if (p.mode === 1) {
-        return [
+        const pts: { offset: T.Vector3; label: string }[] = [
           { offset: new T.Vector3(0, 0, 0), label: 'Ось к раме' },
           { offset: new T.Vector3(0, sign * p.upperReach, 0), label: 'Внешняя ось' },
         ]
+        if (p.frameMounts >= 1) {
+          pts.push({ offset: new T.Vector3(0, base(true), 0), label: 'База к раме верх' })
+        }
+        return pts
       }
       const pts: { offset: T.Vector3; label: string }[] = [
         { offset: new T.Vector3(0, 0, 0), label: 'Крепление низ' },
         { offset: new T.Vector3(0, 0, p.armSpacing), label: 'Крепление верх' },
       ]
+      if (p.frameMounts >= 1) {
+        pts.push(
+          { offset: new T.Vector3(0, base(false), 0), label: 'База к раме низ' },
+          { offset: new T.Vector3(0, base(true), p.armSpacing), label: 'База к раме верх' },
+        )
+      }
       if (p.shockOffset > 0) {
-        pts.push({ offset: new T.Vector3(0, sign * p.shockOffset, p.tubeDiameter * 0.9), label: 'Ухо аморта' })
+        pts.push({ offset: lowerEye(p), label: 'Ухо аморта' })
       }
       const outerR = (p.tubeDiameter / 2) * 1.18
       const spineLowY = p.reach + outerR + 4
@@ -670,13 +1544,117 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       const hubOriginY = spineLowY * 0.55 + spineUpY * 0.45
       pts.push({ offset: new T.Vector3(0, sign * hubOriginY, p.armSpacing * 0.45), label: 'Ось кулака' })
       if (p.withHub >= 1) {
-        const spindleLen = Math.max(44, Math.abs(p.reach - p.upperReach) * 0.55 + 34)
+        pts.push({ offset: steeringTip(p), label: 'Сошка' })
+        const spindleLen = p.hubLength
         pts.push({
           offset: new T.Vector3(0, sign * (hubOriginY + spindleLen), p.armSpacing * 0.45),
           label: 'Ступица 4×110',
         })
       }
       return pts
+    }
+    case 'skid_plate':
+      return [
+        { offset: new T.Vector3(0, 0, p.thickness / 2), label: 'Верх' },
+        { offset: new T.Vector3(0, 0, -p.thickness / 2), label: 'Низ' },
+      ]
+    case 'rear_axle': {
+      const calRad = p.caliperAngle * DEG
+      const calR = p.discDiameter * 0.45 + p.caliperSize * 0.25
+      const pts: { offset: T.Vector3; label: string }[] = [
+        { offset: new T.Vector3(0, -p.length / 2, 0), label: 'Левый торец' },
+        { offset: new T.Vector3(0, p.length / 2, 0), label: 'Правый торец' },
+        { offset: new T.Vector3(0, p.sprocketPos, 0), label: 'Звезда (центр)' },
+        { offset: new T.Vector3(0, p.sprocketPos, p.sprocketDiameter / 2), label: 'Звезда (верх)' },
+        { offset: new T.Vector3(0, p.brakePos, 0), label: 'Тормозной диск' },
+        {
+          offset: new T.Vector3(Math.cos(calRad) * calR, p.brakePos, Math.sin(calRad) * calR),
+          label: 'Штуцер суппорта',
+        },
+      ]
+      if (p.bearingSpan > 0) {
+        pts.push(
+          { offset: new T.Vector3(0, -p.bearingSpan / 2, 0), label: 'Подшипник левый' },
+          { offset: new T.Vector3(0, p.bearingSpan / 2, 0), label: 'Подшипник правый' },
+        )
+      }
+      return pts
+    }
+    case 'rear_swingarm': {
+      const l = rearSwingarmLayout(p)
+      const deckX = l.hasReinfCross ? (l.frontCrossX + l.reinfCrossX) * 0.5 : l.a0x + (l.axleX - l.a0x) * 0.4
+      const deckPt = l.beamAtX(deckX)
+      const pts: { offset: T.Vector3; label: string }[] = [
+        { offset: new T.Vector3(0, 0, 0), label: 'Ось шарнира (к раме)' },
+        { offset: new T.Vector3(0, -l.halfPivot, 0), label: 'Втулка рамы лев.' },
+        { offset: new T.Vector3(0, l.halfPivot, 0), label: 'Втулка рамы прав.' },
+        ...(p.frameMounts >= 1 ? [{ offset: new T.Vector3(-l.m.earDepth - (p.frameMounts >= 2 ? l.m.plateThick : 0), 0, 0), label: 'База к раме' }] : []),
+        { offset: new T.Vector3(deckX + l.upX * l.tubeR, 0, deckPt.z + l.upZ * l.tubeR), label: 'Площадка (верх)' },
+        { offset: new T.Vector3(l.axlePosX, 0, l.axleZ), label: 'Ось заднего вала' },
+        { offset: new T.Vector3(l.axlePosX, -l.axPt.y, l.axleZ), label: 'Левая опора оси' },
+        { offset: new T.Vector3(l.axlePosX, l.axPt.y, l.axleZ), label: 'Правая опора оси' },
+      ]
+      if (l.rearClose >= 1) {
+        pts.push({ offset: new T.Vector3(p.length, 0, p.dropZ), label: 'Задняя балка' })
+      }
+      if (p.shockOffset > 0) {
+        const sPt = l.beamAtX(p.shockOffset)
+        const earOff = p.tubeSize * (0.5 + 1.25 * 0.45)
+        pts.push(
+          { offset: new T.Vector3(p.shockOffset + l.upX * earOff, -sPt.y, sPt.z + l.upZ * earOff), label: 'Ухо аморта лев.' },
+          { offset: new T.Vector3(p.shockOffset + l.upX * earOff, sPt.y, sPt.z + l.upZ * earOff), label: 'Ухо аморта прав.' },
+        )
+      }
+      return pts
+    }
+    case 'pivot_bushing': {
+      const m = pivotBushingMetrics(
+        p.bushingDiameter,
+        p.bushingLength,
+        p.mountDepth,
+        p.earThickness,
+        p.boltDiameter,
+        p.sleeveWall ?? 0,
+      )
+      const pts: { offset: T.Vector3; label: string }[] = [
+        { offset: new T.Vector3(0, 0, 0), label: 'Ось шарнира' },
+      ]
+      const mateStyle = p.mateStyle ?? 0
+      if (mateStyle >= 1) {
+        const mm = pivotBushingMateMetrics(m, mateStyle, {
+          height: p.mateHeight ?? 64,
+          width: p.mateWidth ?? 50,
+          thickness: p.mateThickness ?? 8,
+          offset: p.mateOffset ?? 0,
+        })
+        const rad = (p.mateAngle ?? 0) * DEG
+        pts.push({
+          offset: new T.Vector3(mm.endX * Math.cos(rad), 0, mm.endX * Math.sin(rad)),
+          label: 'Ответное крепление',
+        })
+      } else {
+        pts.push({ offset: new T.Vector3(m.housingR, 0, 0), label: 'Сварка рычага' })
+      }
+      if (p.mountStyle >= 1) {
+        const baseX = p.mountStyle >= 2 ? m.earDepth + m.plateThick : m.earDepth
+        pts.push({ offset: new T.Vector3(-baseX, 0, 0), label: 'База к раме' })
+      }
+      return pts
+    }
+    case 'kart_pedal': {
+      const side = p.mirror >= 1 ? -1 : 1
+      const rad = p.angleDeg * DEG
+      const tiltPt = (lx: number, ly: number, lz: number) =>
+        new T.Vector3(lx * Math.cos(rad) - lz * Math.sin(rad), ly, lx * Math.sin(rad) + lz * Math.cos(rad))
+      const cableZ = Math.max(24, (p.height - p.padHeight * 0.35) * 0.55)
+      const padCenterY = side * (p.offsetY + p.padWidth * 0.5)
+      const padX = p.armWidth * 0.42
+      return [
+        { offset: new T.Vector3(0, 0, 0), label: 'Ось шарнира' },
+        { offset: new T.Vector3(0, side * Math.max(12, p.boltLength - p.thickness - 8), 0), label: 'Болт к раме' },
+        { offset: tiltPt(0, 0, cableZ), label: 'Зацеп троса' },
+        { offset: tiltPt(padX + p.thickness * 0.5, padCenterY, p.height), label: 'Центр накладки' },
+      ]
     }
   }
 }
@@ -743,12 +1721,1212 @@ function tubeBetween(a: Coord, b: Coord, r: number, seg: number): { geometry: T.
   return { geometry: g, position: [mid.x, mid.y, mid.z] }
 }
 
+function makeRoundedEarGeo(depth: number, halfH: number, holeR: number, thick: number, seg: number): T.BufferGeometry {
+  const s = new T.Shape()
+  s.moveTo(-depth, -halfH)
+  s.lineTo(0, -halfH)
+  s.absarc(0, 0, halfH, -Math.PI / 2, Math.PI / 2, false)
+  s.lineTo(-depth, halfH)
+  s.closePath()
+  if (holeR > 0.5 && holeR < halfH - 1.5) {
+    const hole = new T.Path()
+    hole.absarc(0, 0, holeR, 0, Math.PI * 2, true)
+    s.holes.push(hole)
+  }
+  const geo = new T.ExtrudeGeometry(s, {
+    depth: thick,
+    bevelEnabled: false,
+    curveSegments: Math.max(8, Math.round(seg * 0.6)),
+  })
+  geo.translate(0, 0, -thick / 2)
+  return geo
+}
+
+export function rearSwingarmLayout(p: Record<string, number>) {
+  const m = pivotBushingMetrics(p.bushingDiameter, p.bushingLength, p.mountDepth)
+  const halfPivot = p.pivotSpan / 2
+  const halfRear = p.rearWidth / 2
+  const tubeR = p.tubeSize / 2
+  const a0x = m.bushR * 0.9
+  const pivotClearX = Math.max(m.flangeR, m.earHalfH) + 6
+  const frontCrossX = Math.min(p.length - 64, pivotClearX + tubeR)
+  const axleX = Math.max(frontCrossX + p.tubeSize + 16, Math.min(p.length, p.axleOffset ?? p.length))
+  const bearR = (p.bearingDiameter ?? 52) / 2
+  const bearingDrop = Math.max(0, p.bearingDrop ?? 46)
+  const rearClose = Math.round(p.rearClose ?? 1)
+  const rawReinfX =
+    p.shockOffset > 0
+      ? p.shockOffset
+      : frontCrossX + Math.max(p.tubeSize * 2, (axleX - frontCrossX) * 0.42)
+  const reinfCrossX = Math.max(frontCrossX + p.tubeSize + 4, Math.min(p.length - p.tubeSize - 4, rawReinfX))
+  const hasReinfCross =
+    reinfCrossX > frontCrossX + p.tubeSize * 0.85 && reinfCrossX < p.length - p.tubeSize * 0.85
+  const bendX = Math.max(
+    axleX + bearR + 14,
+    p.length - Math.min(110, Math.max(0, p.length - axleX) * 0.72),
+  )
+  const hasTaperBumper = rearClose === 2 && bendX < p.length - p.tubeSize * 0.6
+  const rearTipHalf = halfRear * 0.72
+
+  const runX = Math.max(1, p.length - a0x)
+  const pitchRad = Math.atan2(p.dropZ, runX)
+  const pitchDeg = (pitchRad * 180) / Math.PI
+  const cosP = Math.cos(pitchRad)
+  const sinP = Math.sin(pitchRad)
+  const upX = -sinP
+  const upZ = cosP
+
+  const beamAtX = (x: number) => {
+    const t = Math.max(0, Math.min(1, (x - a0x) / runX))
+    return {
+      t,
+      y: halfPivot * (1 - t) + halfRear * t,
+      z: p.dropZ * t,
+    }
+  }
+
+  const axPt = beamAtX(axleX)
+  const axlePosX = axleX + sinP * bearingDrop
+  const axleZ = axPt.z - cosP * bearingDrop
+  return {
+    m,
+    halfPivot,
+    halfRear,
+    tubeR,
+    a0x,
+    frontCrossX,
+    axleX,
+    axlePosX,
+    bearR,
+    bearingDrop,
+    rearClose,
+    reinfCrossX,
+    hasReinfCross,
+    bendX,
+    hasTaperBumper,
+    rearTipHalf,
+    pitchRad,
+    pitchDeg,
+    cosP,
+    sinP,
+    upX,
+    upZ,
+    beamAtX,
+    axPt,
+    axleZ,
+  }
+}
+
+export function pivotBushingMetrics(
+  bushingDiameter: number,
+  bushingLength: number,
+  mountDepth: number,
+  earThickness = 5.5,
+  boltDiameter?: number,
+  sleeveWall = 0,
+) {
+  const bushR = bushingDiameter / 2
+  const wall = Math.max(0, sleeveWall)
+  const housingR = bushR + wall
+  const flangeR =
+    wall > 0
+      ? Math.max(bushR * 0.92, Math.min(bushR + Math.min(3.5, Math.max(2, bushR * 0.14)), housingR - 0.8))
+      : bushR + Math.min(5, Math.max(2.5, bushR * 0.22))
+  const flangeThick = Math.min(5.5, Math.max(3, bushingLength * 0.09))
+  const outerSleeveLen = Math.max(8, bushingLength - flangeThick * 2)
+  const boltR = boltDiameter ? boltDiameter / 2 : Math.max(4, Math.max(7, bushR * 0.36) * 0.68)
+  const sleeveR = Math.min(bushR * 0.78, Math.max(boltR + 2.5, bushR * 0.36))
+  const innerSpan = bushingLength + 10
+  const earThick = earThickness
+  const earHalfH = bushR * 1.05
+  const earDepth = Math.max(housingR + 4, flangeR + 4, earHalfH + 4, mountDepth)
+  const plateThick = Math.max(6, earThick + 1.5)
+  const earOffY = innerSpan / 2 + earThick / 2
+  return {
+    bushR,
+    sleeveWall: wall,
+    housingR,
+    flangeR,
+    flangeThick,
+    outerSleeveLen,
+    boltR,
+    sleeveR,
+    innerSpan,
+    earThick,
+    earHalfH,
+    earDepth,
+    plateThick,
+    earOffY,
+  }
+}
+
+export function pivotBushingMateMetrics(
+  m: ReturnType<typeof pivotBushingMetrics>,
+  mateStyle: number,
+  opts: { height: number; width: number; thickness: number; offset: number },
+) {
+  const height = Math.max(20, opts.height)
+  const widthY = Math.max(10, opts.width)
+  const thick = Math.max(2, opts.thickness)
+  const offset = Math.max(0, opts.offset)
+  if (mateStyle === 1) {
+    const hasRibs = offset > 0.5
+    const embed = Math.min(2.2, m.sleeveWall > 0 ? m.sleeveWall * 0.5 : 1.8, thick * 0.35)
+    const padInnerX = hasRibs ? m.housingR + offset : m.housingR - embed
+    const endX = padInnerX + thick
+    const padMidX = padInnerX + thick * 0.5
+    const ribSpanY = Math.min(widthY, Math.max(8, m.outerSleeveLen - 1))
+    const ribThick = Math.min(m.earThick, ribSpanY * 0.35)
+    const ribOffY = ribSpanY * 0.5 - ribThick * 0.5
+    const ribStartX = m.housingR * 0.55
+    const ribEndX = padInnerX + Math.min(1, thick * 0.25)
+    const ribLenX = hasRibs ? Math.max(2, ribEndX - ribStartX) : 0
+    const ribMidX = hasRibs ? (ribStartX + ribEndX) * 0.5 : 0
+    const ribHeightZ = Math.min(height, m.housingR * 1.5)
+    const startX = hasRibs ? ribStartX : padInnerX
+    const halfH = height * 0.5
+    return {
+      widthY,
+      thick,
+      height,
+      startX,
+      endX,
+      lenX: endX - startX,
+      midX: (startX + endX) * 0.5,
+      halfH,
+      hasRibs,
+      padInnerX,
+      padMidX,
+      ribThick,
+      ribOffY,
+      ribLenX,
+      ribMidX,
+      ribHeightZ,
+    }
+  }
+  const startX = m.housingR * 0.55
+  const endX = m.housingR + height + offset
+  const lenX = endX - startX
+  const midX = (startX + endX) * 0.5
+  const halfH = thick * 0.5
+  return {
+    widthY,
+    thick,
+    height,
+    startX,
+    endX,
+    lenX,
+    midX,
+    halfH,
+    hasRibs: false,
+    padInnerX: startX,
+    padMidX: midX,
+    ribThick: 0,
+    ribOffY: 0,
+    ribLenX: 0,
+    ribMidX: 0,
+    ribHeightZ: 0,
+  }
+}
+
+type PivotBushingOpts = {
+  center: Coord
+  bushingDiameter: number
+  bushingLength: number
+  mountStyle: number
+  mountDepth: number
+  earThickness?: number
+  boltDiameter?: number
+  sleeveWall?: number
+  mateStyle?: number
+  mateHeight?: number
+  mateWidth?: number
+  mateThickness?: number
+  mateOffset?: number
+  mateAngle?: number
+  useAccent?: boolean
+  seg: number
+}
+
+function appendPivotBushingParts(parts: PartMeshSpec[], opts: PivotBushingOpts) {
+  const [cx, cy, cz] = opts.center
+  const m = pivotBushingMetrics(
+    opts.bushingDiameter,
+    opts.bushingLength,
+    opts.mountDepth,
+    opts.earThickness ?? 5.5,
+    opts.boltDiameter,
+    opts.sleeveWall ?? 0,
+  )
+  // Outer steel housing cylinder around the silentblock
+  if (m.sleeveWall > 0) {
+    parts.push({
+      geometry: ringGeometryY(m.housingR * 2, m.bushR * 2, m.outerSleeveLen, opts.seg),
+      color: '#9aa6ba',
+      position: [cx, cy, cz],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    // Rubber silentblock core + end flanges
+    parts.push({
+      geometry: new T.CylinderGeometry(m.bushR, m.bushR, opts.bushingLength, opts.seg),
+      color: '#1c1f26',
+      position: [cx, cy, cz],
+    })
+  } else {
+    parts.push({
+      geometry: new T.CylinderGeometry(m.bushR, m.bushR, m.outerSleeveLen, opts.seg),
+      color: opts.useAccent && opts.mountStyle === 0 ? 'accent' : '#454e5e',
+      position: [cx, cy, cz],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    // Rubber silentblock core + end flanges
+    parts.push({
+      geometry: new T.CylinderGeometry(m.bushR * 0.86, m.bushR * 0.86, opts.bushingLength, opts.seg),
+      color: '#1c1f26',
+      position: [cx, cy, cz],
+    })
+  }
+  for (const side of [-1, 1]) {
+    parts.push({
+      geometry: new T.CylinderGeometry(m.flangeR, m.flangeR, m.flangeThick, opts.seg),
+      color: '#1c1f26',
+      position: [cx, cy + side * (opts.bushingLength / 2 - m.flangeThick / 2), cz],
+    })
+  }
+  // Inner steel crush sleeve protruding past rubber flanges
+  parts.push({
+    geometry: new T.CylinderGeometry(m.sleeveR, m.sleeveR, m.innerSpan, opts.seg),
+    color: '#b7c0cf',
+    position: [cx, cy, cz],
+  })
+  if (opts.mountStyle >= 1) {
+    const earGeo = makeRoundedEarGeo(m.earDepth, m.earHalfH, m.boltR, m.earThick, opts.seg)
+    earGeo.rotateX(Math.PI / 2)
+    for (const side of [-1, 1]) {
+      parts.push({
+        geometry: earGeo.clone(),
+        color: opts.useAccent ? 'accent' : '#c7d0de',
+        position: [cx, cy + side * m.earOffY, cz],
+        showEdges: true,
+        edgeAngle: 35,
+      })
+    }
+    earGeo.dispose()
+    if (opts.mountStyle >= 2) {
+      parts.push({
+        geometry: new T.BoxGeometry(m.plateThick, m.innerSpan + m.earThick * 2, m.earHalfH * 2),
+        color: '#9aa4b5',
+        position: [cx - (m.earDepth + m.plateThick / 2), cy, cz],
+        showEdges: true,
+        edgeAngle: 35,
+      })
+    }
+    const boltLen = m.innerSpan + m.earThick * 2 + 20
+    parts.push({
+      geometry: new T.CylinderGeometry(m.boltR, m.boltR, boltLen, 14),
+      color: '#dde3ed',
+      position: [cx, cy, cz],
+    })
+    for (const side of [-1, 1]) {
+      parts.push({
+        geometry: new T.CylinderGeometry(m.boltR * 1.85, m.boltR * 1.85, 2.5, 16),
+        color: '#b7c0cf',
+        position: [cx, cy + side * (m.earOffY + m.earThick / 2 + 1.5), cz],
+      })
+    }
+    parts.push({
+      geometry: new T.CylinderGeometry(m.boltR * 1.9, m.boltR * 1.9, 8.5, 6),
+      color: '#dde3ed',
+      position: [cx, cy - (m.earOffY + m.earThick / 2 + 7), cz],
+    })
+    parts.push({
+      geometry: new T.CylinderGeometry(m.boltR * 1.9, m.boltR * 1.9, 9.5, 6),
+      color: '#dde3ed',
+      position: [cx, cy + (m.earOffY + m.earThick / 2 + 7.5), cz],
+    })
+    parts.push({
+      geometry: new T.CylinderGeometry(m.boltR * 1.5, m.boltR * 1.5, 3, 12),
+      color: '#4a78c2',
+      position: [cx, cy + (m.earOffY + m.earThick / 2 + 13), cz],
+    })
+  }
+  const mateStyle = opts.mateStyle ?? 0
+  if (mateStyle >= 1) {
+    const mm = pivotBushingMateMetrics(m, mateStyle, {
+      height: opts.mateHeight ?? 64,
+      width: opts.mateWidth ?? 50,
+      thickness: opts.mateThickness ?? 8,
+      offset: opts.mateOffset ?? 0,
+    })
+    const mateAngle = opts.mateAngle ?? 0
+    const rad = mateAngle * DEG
+    const ca = Math.cos(rad)
+    const sa = Math.sin(rad)
+    if (mateStyle === 1) {
+      if (mm.hasRibs) {
+        for (const side of [-1, 1]) {
+          parts.push({
+            geometry: new T.BoxGeometry(mm.ribLenX, mm.ribThick, mm.ribHeightZ),
+            color: '#9aa6ba',
+            position: [cx + mm.ribMidX * ca, cy + side * mm.ribOffY, cz + mm.ribMidX * sa],
+            rotation: [0, -mateAngle, 0],
+            showEdges: true,
+            edgeAngle: 35,
+          })
+        }
+      }
+      parts.push({
+        geometry: new T.BoxGeometry(mm.thick, mm.widthY, mm.height),
+        color: opts.useAccent ? 'accent' : '#c7d0de',
+        position: [cx + mm.padMidX * ca, cy, cz + mm.padMidX * sa],
+        rotation: [0, -mateAngle, 0],
+        showEdges: true,
+        edgeAngle: 35,
+      })
+    } else {
+      parts.push({
+        geometry: new T.BoxGeometry(mm.lenX, mm.widthY, mm.thick),
+        color: opts.useAccent ? 'accent' : '#c7d0de',
+        position: [cx + mm.midX * ca, cy, cz + mm.midX * sa],
+        rotation: [0, -mateAngle, 0],
+        showEdges: true,
+        edgeAngle: 35,
+      })
+    }
+  }
+}
+
 export function buildAssemblyParts(
   type: AssemblyType,
   p: Record<string, number>,
   fine = false,
 ): PartMeshSpec[] {
+  if (type === 'chain') return chainMesh(p, fine)
+  if (type === 'sprocket') return sprocketMesh(p)
+  if (type === 'skid_plate') {
+    return buildSkidPlateSpecs(
+      {
+        id: 'preview',
+        name: '',
+        category: 'object',
+        type: 'skid_plate',
+        pos: [0, 0, 0],
+        rot: [0, 0, 0],
+        params: p,
+        color: '#c7d0de',
+      },
+      undefined,
+      fine,
+    ).specs
+  }
   const seg = fine ? 40 : 26
+
+  if (type === 'pivot_bushing') {
+    const parts: PartMeshSpec[] = []
+    appendPivotBushingParts(parts, {
+      center: [0, 0, 0],
+      bushingDiameter: p.bushingDiameter,
+      bushingLength: p.bushingLength,
+      mountStyle: p.mountStyle,
+      mountDepth: p.mountDepth,
+      earThickness: p.earThickness,
+      boltDiameter: p.boltDiameter,
+      sleeveWall: p.sleeveWall,
+      mateStyle: p.mateStyle,
+      mateHeight: p.mateHeight,
+      mateWidth: p.mateWidth,
+      mateThickness: p.mateThickness,
+      mateOffset: p.mateOffset,
+      mateAngle: p.mateAngle,
+      useAccent: true,
+      seg,
+    })
+    return parts
+  }
+
+  if (type === 'kart_pedal') {
+    const parts: PartMeshSpec[] = []
+    const side = p.mirror >= 1 ? -1 : 1
+    const rad = p.angleDeg * DEG
+    const cosA = Math.cos(rad)
+    const sinA = Math.sin(rad)
+    const tiltPt = (lx: number, ly: number, lz: number): Coord => [
+      lx * cosA - lz * sinA,
+      ly,
+      lx * sinA + lz * cosA,
+    ]
+    const thick = p.thickness
+    const armW = p.armWidth
+    const boltR = p.boltDiameter / 2
+    const bossR = Math.max(armW * 0.54, boltR + 4.5)
+    const bendZ = Math.max(bossR + 28, p.height - p.padHeight * 0.32)
+    const padX = armW * 0.42
+    const padCenterY = side * (p.offsetY + p.padWidth * 0.5)
+
+    // 1. Horizontal pivot bolt + hex head + washer + locknut along ±Y
+    const boltOut = thick * 0.5 + 2
+    const boltLen = p.boltLength
+    const boltMidY = side * (boltLen * 0.5 - boltOut)
+    parts.push({
+      geometry: new T.CylinderGeometry(boltR, boltR, boltLen, seg),
+      color: '#2c313d',
+      position: [0, boltMidY, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    parts.push({
+      geometry: new T.CylinderGeometry(boltR * 1.65, boltR * 1.65, Math.max(5, boltR * 0.9), 6),
+      color: '#232730',
+      position: [0, -side * (boltOut + boltR * 0.45), 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    const nutY = side * (boltLen - boltOut - Math.max(5, boltR * 0.95) * 0.5)
+    parts.push({
+      geometry: new T.CylinderGeometry(boltR * 1.65, boltR * 1.65, Math.max(5, boltR * 0.95), 6),
+      color: '#dde3ed',
+      position: [0, nutY, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    parts.push({
+      geometry: new T.CylinderGeometry(boltR * 1.9, boltR * 1.9, 2, seg),
+      color: '#c7d0de',
+      position: [0, nutY - side * (Math.max(5, boltR * 0.95) * 0.5 + 1.1), 0],
+    })
+
+    // 2. Optional torsion return spring wrapped around pivot bolt
+    if (p.withSpring >= 1) {
+      const springR = boltR + 5.5
+      const wireR = Math.max(1.1, Math.min(2.2, boltR * 0.25))
+      const coils = 3.5
+      const springStartY = side * (thick * 0.5 + 3)
+      const springSpanY = Math.min(boltLen - boltOut - 14, Math.max(10, coils * wireR * 2.5))
+      if (springSpanY > 6) {
+        const sPts: T.Vector3[] = []
+        const steps = 48
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps
+          const a = t * coils * Math.PI * 2
+          const y = springStartY + side * springSpanY * t
+          sPts.push(new T.Vector3(Math.cos(a) * springR, y, Math.sin(a) * springR))
+        }
+        const coilCurve = new T.CatmullRomCurve3(sPts)
+        parts.push({
+          geometry: new T.TubeGeometry(coilCurve, 44, wireR, 8, false),
+          color: '#d8dfe9',
+        })
+        // Two hooked spring legs
+        const leg1 = new T.CatmullRomCurve3([
+          sPts[0].clone(),
+          new T.Vector3(...tiltPt(springR * 0.6, springStartY, 26)),
+          new T.Vector3(...tiltPt(springR * 0.3, springStartY - side * 5, 30)),
+        ])
+        const leg2 = new T.CatmullRomCurve3([
+          sPts.at(-1)!.clone(),
+          new T.Vector3(springR + 18, springStartY + side * springSpanY, -10),
+          new T.Vector3(springR + 22, springStartY + side * springSpanY, -18),
+        ])
+        parts.push(
+          { geometry: new T.TubeGeometry(leg1, 14, wireR, 8, false), color: '#d8dfe9' },
+          { geometry: new T.TubeGeometry(leg2, 14, wireR, 8, false), color: '#d8dfe9' },
+        )
+      }
+    }
+
+    // 3. Lower flat steel arm with rounded pivot boss and 4 punched adjustment holes
+    const armShape = new T.Shape()
+    const halfArm = armW / 2
+    armShape.absarc(0, 0, bossR, Math.PI, Math.PI * 2, false)
+    armShape.lineTo(halfArm, bendZ)
+    armShape.lineTo(-halfArm, bendZ)
+    armShape.closePath()
+    const pivotHole = new T.Path()
+    pivotHole.absarc(0, 0, boltR + 0.5, 0, Math.PI * 2, true)
+    armShape.holes.push(pivotHole)
+    const holeStart = bossR + 14
+    const holeEnd = bendZ - 12
+    const holeCount = holeEnd - holeStart >= 48 ? 4 : holeEnd - holeStart >= 28 ? 3 : 2
+    const holeR = Math.max(2.2, Math.min(armW * 0.2, 3.6))
+    for (let i = 0; i < holeCount; i++) {
+      const hz = holeStart + ((holeEnd - holeStart) * i) / (holeCount - 1)
+      const h = new T.Path()
+      h.absarc(0, hz, holeR, 0, Math.PI * 2, true)
+      armShape.holes.push(h)
+    }
+    const armGeo = new T.ExtrudeGeometry(armShape, { depth: thick, bevelEnabled: false, curveSegments: Math.max(16, seg) })
+    armGeo.translate(0, 0, -thick / 2)
+    armGeo.rotateX(Math.PI / 2)
+    parts.push({
+      geometry: armGeo,
+      color: 'accent',
+      rotation: [0, -p.angleDeg, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+
+    // 4. Curved stamped steel neck connecting top of arm to inner edge of perforated footpad
+    const neckPts: T.Vector3[] = []
+    const neckSegs = 12
+    const neckZ0 = bendZ - 2
+    const neckZ1 = p.height - p.padHeight * 0.12
+    const neckY1 = side * (p.offsetY + 6)
+    for (let i = 0; i <= neckSegs; i++) {
+      const t = i / neckSegs
+      const s = t * t * (3 - 2 * t)
+      const lx = padX * s
+      const ly = neckY1 * s
+      const lz = neckZ0 + (neckZ1 - neckZ0) * t
+      neckPts.push(new T.Vector3(...tiltPt(lx, ly, lz)))
+    }
+    for (let i = 0; i < neckSegs; i++) {
+      const a = neckPts[i]
+      const b = neckPts[i + 1]
+      const dir = b.clone().sub(a)
+      const len = Math.max(1, dir.length())
+      const t = (i + 0.5) / neckSegs
+      const wSeg = thick * (1 - t) + armW * 0.9 * t
+      const hSeg = armW * (1 - t) + thick * t
+      const mid = a.clone().add(b).multiplyScalar(0.5)
+      const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, 1), dir.normalize())
+      const e = new T.Euler().setFromQuaternion(q, 'XYZ')
+      parts.push({
+        geometry: new T.BoxGeometry(hSeg, wSeg, len + 2.5),
+        color: 'accent',
+        position: [mid.x, mid.y, mid.z],
+        rotation: [(e.x * 180) / Math.PI, (e.y * 180) / Math.PI, (e.z * 180) / Math.PI],
+        showEdges: true,
+        edgeAngle: 40,
+      })
+    }
+
+    // 5. Perforated rounded-rectangle footpad (3x3 holes) facing driver (+X)
+    const padCR = Math.min(9, p.padWidth * 0.18, p.padHeight * 0.14)
+    const padShape = roundedRectShape(p.padWidth, p.padHeight, padCR)
+    const padHoleR = Math.max(2.6, Math.min(6.2, Math.min(p.padWidth, p.padHeight) * 0.088))
+    for (const gx of [-0.27, 0, 0.27]) {
+      for (const gy of [-0.27, 0, 0.27]) {
+        const ph = new T.Path()
+        ph.absarc(gx * p.padWidth, gy * p.padHeight, padHoleR, 0, Math.PI * 2, true)
+        padShape.holes.push(ph)
+      }
+    }
+    const padGeo = new T.ExtrudeGeometry(padShape, { depth: thick, bevelEnabled: false, curveSegments: Math.max(14, seg) })
+    padGeo.translate(0, 0, -thick / 2)
+    // Rotate from XY (width=X, height=Y, thick=Z) to YZ (thick=X, width=Y, height=Z)
+    padGeo.rotateX(Math.PI / 2)
+    padGeo.rotateZ(Math.PI / 2)
+    parts.push({
+      geometry: padGeo,
+      color: 'accent',
+      position: tiltPt(padX, padCenterY, p.height),
+      rotation: [0, -p.angleDeg, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+
+    return parts
+  }
+
+  if (type === 'rear_swingarm') {
+    const parts: PartMeshSpec[] = []
+    const l = rearSwingarmLayout(p)
+    const {
+      halfPivot,
+      halfRear,
+      tubeR,
+      a0x,
+      frontCrossX,
+      axleX,
+      axlePosX,
+      bearR,
+      bearingDrop,
+      rearClose,
+      reinfCrossX,
+      hasReinfCross,
+      bendX,
+      hasTaperBumper,
+      rearTipHalf,
+      pitchDeg,
+      cosP,
+      sinP,
+      upX,
+      upZ,
+      beamAtX,
+      axPt,
+      axleZ,
+    } = l
+
+    const planeNormal = new T.Vector3(upX, 0, upZ).normalize()
+
+    const miteredSquareTube = (pts: Coord[], w: number, h: number, fixedUp?: T.Vector3): T.BufferGeometry => {
+      const vecs = pts.map((c) => new T.Vector3(...c))
+      const segDirs: T.Vector3[] = []
+      for (let i = 0; i < vecs.length - 1; i++) {
+        segDirs.push(vecs[i + 1].clone().sub(vecs[i]).normalize())
+      }
+      const miterVec = (axis: T.Vector3, other?: T.Vector3) => {
+        if (!other) return new T.Vector3()
+        const dot = axis.dot(other)
+        if (dot > 0.9999) return new T.Vector3()
+        return other
+          .clone()
+          .addScaledVector(axis, -dot)
+          .divideScalar(Math.max(1 + dot, 0.05))
+      }
+
+      const hw = w / 2
+      const hh = h / 2
+      const corners: [number, number][] = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ]
+      const pos: number[] = []
+      const pushQuad = (a: T.Vector3, b: T.Vector3, c: T.Vector3, d: T.Vector3) => {
+        pos.push(
+          a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z,
+          a.x, a.y, a.z, c.x, c.y, c.z, d.x, d.y, d.z,
+        )
+      }
+
+      const ringAt = (
+        origin: T.Vector3,
+        axis: T.Vector3,
+        u: T.Vector3,
+        v: T.Vector3,
+        m: T.Vector3,
+      ) =>
+        corners.map(([sx, sz]) => {
+          const du = sx * hw
+          const dv = sz * hh
+          const along = -(u.dot(m) * du + v.dot(m) * dv)
+          return origin
+            .clone()
+            .addScaledVector(u, du)
+            .addScaledVector(v, dv)
+            .addScaledVector(axis, along)
+        })
+
+      let prevAxis = segDirs[0]
+      let curV = fixedUp
+        ? fixedUp.clone().normalize()
+        : Math.abs(prevAxis.z) < 0.95
+          ? new T.Vector3(0, 0, 1)
+          : new T.Vector3(0, 1, 0)
+      let curU = curV.clone().cross(prevAxis).normalize()
+      curV = prevAxis.clone().cross(curU).normalize()
+
+      for (let i = 0; i < segDirs.length; i++) {
+        const d = segDirs[i]
+        if (fixedUp) {
+          curV = fixedUp.clone().normalize()
+          curU = curV.clone().cross(d).normalize()
+          curV = d.clone().cross(curU).normalize()
+        } else if (i > 0) {
+          const q = new T.Quaternion().setFromUnitVectors(prevAxis, d)
+          curU.applyQuaternion(q).normalize()
+          curV.applyQuaternion(q).normalize()
+        }
+        prevAxis = d
+
+        const mStart = miterVec(d, i > 0 ? segDirs[i - 1] : undefined)
+        const mEnd = miterVec(d, i + 1 < segDirs.length ? segDirs[i + 1] : undefined)
+        const r0 = ringAt(vecs[i], d, curU, curV, mStart)
+        const r1 = ringAt(vecs[i + 1], d, curU, curV, mEnd)
+
+        for (let f = 0; f < 4; f++) {
+          const fn = (f + 1) % 4
+          pushQuad(r0[f], r0[fn], r1[fn], r1[f])
+        }
+        if (i === 0) pushQuad(r0[3], r0[2], r0[1], r0[0])
+        if (i === segDirs.length - 1) pushQuad(r1[0], r1[1], r1[2], r1[3])
+      }
+
+      const geo = new T.BufferGeometry()
+      geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+      geo.computeVertexNormals()
+      return geo
+    }
+
+    const pushTube = (pts: Coord[], w: number, h: number, color: string, fixedUp?: T.Vector3) => {
+      parts.push({
+        geometry: miteredSquareTube(pts, w, h, fixedUp),
+        color,
+        showEdges: true,
+        edgeAngle: 35,
+      })
+    }
+
+    // 1. Frame pivot bushings + weld-on frame clevises + bolts & nuts on left & right
+    for (const sy of [-1, 1]) {
+      appendPivotBushingParts(parts, {
+        center: [0, sy * halfPivot, 0],
+        bushingDiameter: p.bushingDiameter,
+        bushingLength: p.bushingLength,
+        mountStyle: p.frameMounts,
+        mountDepth: p.mountDepth,
+        useAccent: false,
+        seg,
+      })
+    }
+
+    for (const spec of parts) spec.motion = 'mount'
+
+    // 2. Front crossmember (behind bushings) + shock-level reinforcement crossmember ("усилитель")
+    const fPt = beamAtX(frontCrossX)
+    pushTube([[frontCrossX, -fPt.y, fPt.z], [frontCrossX, fPt.y, fPt.z]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+    const rcPt = beamAtX(reinfCrossX)
+    if (hasReinfCross) {
+      pushTube([[reinfCrossX, -rcPt.y, rcPt.z], [reinfCrossX, rcPt.y, rcPt.z]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+    }
+
+    // 3. Continuous mitered perimeter frame (side beams + rear closing beam / protective bumper)
+    const bPt = beamAtX(bendX)
+    if (rearClose === 1) {
+      pushTube(
+        [
+          [a0x, -halfPivot, 0],
+          [p.length, -halfRear, p.dropZ],
+          [p.length, halfRear, p.dropZ],
+          [a0x, halfPivot, 0],
+        ],
+        p.tubeSize,
+        p.tubeSize,
+        'accent',
+        planeNormal,
+      )
+    } else if (rearClose === 2 && hasTaperBumper) {
+      pushTube(
+        [
+          [a0x, -halfPivot, 0],
+          [bendX, -bPt.y, bPt.z],
+          [p.length, -rearTipHalf, p.dropZ],
+          [p.length, rearTipHalf, p.dropZ],
+          [bendX, bPt.y, bPt.z],
+          [a0x, halfPivot, 0],
+        ],
+        p.tubeSize,
+        p.tubeSize,
+        'accent',
+        planeNormal,
+      )
+    } else if (rearClose === 2) {
+      pushTube(
+        [
+          [a0x, -halfPivot, 0],
+          [p.length, -halfRear, p.dropZ],
+          [p.length, halfRear, p.dropZ],
+          [a0x, halfPivot, 0],
+        ],
+        p.tubeSize,
+        p.tubeSize,
+        'accent',
+        planeNormal,
+      )
+    } else {
+      for (const sy of [-1, 1]) {
+        pushTube([[a0x, sy * halfPivot, 0], [p.length, sy * halfRear, p.dropZ]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+      }
+    }
+
+    for (const sy of [-1, 1]) {
+      // Optional lower truss brace & vertical web strut (continuous mitered lower tube)
+      if (p.trussStyle >= 1) {
+        const trussDrop = p.tubeSize * 2.1
+        const tTop: Coord = [frontCrossX, sy * fPt.y, fPt.z]
+        const tBot: Coord = [frontCrossX - upX * trussDrop, sy * fPt.y, fPt.z - upZ * trussDrop]
+        const tEnd: Coord = [axleX - upX * (tubeR * 0.5), sy * axPt.y, axPt.z - upZ * (tubeR * 0.5)]
+        pushTube([tTop, tBot, tEnd], p.tubeSize * 0.72, p.tubeSize * 0.72, 'accent', new T.Vector3(0, 1, 0))
+        const webX = hasReinfCross ? reinfCrossX : (frontCrossX + axleX) * 0.5
+        const webPt = beamAtX(webX)
+        const wt = Math.max(0, Math.min(1, (webX - frontCrossX) / Math.max(1, axleX - frontCrossX)))
+        const webBotX = tBot[0] * (1 - wt) + tEnd[0] * wt
+        const webBotZ = tBot[2] * (1 - wt) + tEnd[2] * wt
+        pushTube(
+          [
+            [webBotX, sy * webPt.y, webBotZ],
+            [webX, sy * webPt.y, webPt.z],
+          ],
+          p.tubeSize * 0.65,
+          p.tubeSize * 0.65,
+          'accent',
+          new T.Vector3(0, 1, 0),
+        )
+      }
+
+      // 4. Underslung (or inline) axle bearing hanger bracket + flanged pillow-block bearing, aligned with swingarm slope
+      const by = sy * axPt.y
+      if (bearingDrop > 0) {
+        const rPlate = bearR + 7
+        const topHalfW = Math.max(rPlate + 8, p.tubeSize * 1.25)
+        const vTop = Math.max(rPlate * 0.5, bearingDrop - tubeR)
+        const plateThick = 8
+
+        // Top weld saddle plate flush against sloped underside of longitudinal beam
+        const saddleOff = tubeR + 2.5
+        parts.push({
+          geometry: new T.BoxGeometry(topHalfW * 2 + 4, p.tubeSize + 4, 5),
+          color: '#2c313d',
+          position: [axleX - upX * saddleOff, by, axPt.z - upZ * saddleOff],
+          rotation: [0, -pitchDeg, 0],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+
+        // Vertical laser-cut drop hanger plate with rounded bottom & center axle bore (rotates with beam)
+        const hShape = new T.Shape()
+        hShape.moveTo(rPlate, 0)
+        hShape.lineTo(topHalfW, vTop)
+        hShape.lineTo(-topHalfW, vTop)
+        hShape.lineTo(-rPlate, 0)
+        hShape.absarc(0, 0, rPlate, Math.PI, Math.PI * 2, false)
+        const boreHole = new T.Path()
+        boreHole.absarc(0, 0, Math.max(6, bearR * 0.42), 0, Math.PI * 2, true)
+        hShape.holes.push(boreHole)
+        const hGeo = new T.ExtrudeGeometry(hShape, { depth: plateThick, bevelEnabled: false, curveSegments: Math.max(16, seg) })
+        hGeo.translate(0, 0, -plateThick / 2)
+        hGeo.rotateX(Math.PI / 2)
+        parts.push({
+          geometry: hGeo,
+          color: '#2c313d',
+          position: [axlePosX, by, axleZ],
+          rotation: [0, -pitchDeg, 0],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+
+        // Flanged bearing housing (2-bolt flangette + spherical outer race + inner steel collar + bolts)
+        parts.push({
+          geometry: new T.CylinderGeometry(bearR + 4, bearR + 4, 15, seg),
+          color: '#6e788a',
+          position: [axlePosX, by, axleZ],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(bearR * 0.8, bearR * 0.8, 22, seg),
+          color: '#454e5e',
+          position: [axlePosX, by, axleZ],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(bearR * 0.54, bearR * 0.54, 28, seg),
+          color: '#c7d0de',
+          position: [axlePosX, by, axleZ],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(bearR * 0.36, bearR * 0.36, 30, seg),
+          color: '#1e232c',
+          position: [axlePosX, by, axleZ],
+        })
+        const boltDist = bearR + 1.5
+        for (const sx of [-1, 1]) {
+          parts.push({
+            geometry: new T.CylinderGeometry(4, 4, 22, 6),
+            color: '#dde3ed',
+            position: [
+              axlePosX + sx * boltDist * cosP + upX * 2,
+              by,
+              axleZ + sx * boltDist * sinP + upZ * 2,
+            ],
+            showEdges: true,
+            edgeAngle: 35,
+          })
+        }
+      } else {
+        // Inline bearing boss (when bearingDrop == 0), aligned with beam slope
+        parts.push({
+          geometry: new T.BoxGeometry(Math.max(44, bearR * 1.7), 18, Math.max(p.tubeSize * 1.6, bearR * 1.9)),
+          color: '#2c313d',
+          position: [axleX, by, axPt.z],
+          rotation: [0, -pitchDeg, 0],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(bearR * 0.85, bearR * 0.85, 24, seg),
+          color: '#454e5e',
+          position: [axleX, by, axPt.z],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(bearR * 0.52, bearR * 0.52, 28, seg),
+          color: '#c7d0de',
+          position: [axleX, by, axPt.z],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+      }
+    }
+
+    if (p.trussStyle >= 1) {
+      // Diagonal torsional gussets from front crossmember center to shock-level reinforcement crossmember
+      const gX = hasReinfCross ? reinfCrossX : Math.max(frontCrossX + p.tubeSize * 1.5, axleX * 0.45)
+      const gPt = beamAtX(gX)
+      pushTube([[frontCrossX, 0, fPt.z], [gX, gPt.y, gPt.z]], p.tubeSize * 0.65, p.tubeSize * 0.65, 'accent', planeNormal)
+      pushTube([[frontCrossX, 0, fPt.z], [gX, -gPt.y, gPt.z]], p.tubeSize * 0.65, p.tubeSize * 0.65, 'accent', planeNormal)
+    }
+
+    // 5. Shock mounting U-ears on left & right arms (aligned with beam slope & reinforcement crossmember)
+    if (p.shockOffset > 0) {
+      const sPt = beamAtX(p.shockOffset)
+      const earW = p.tubeSize * 1.05
+      const earH = p.tubeSize * 1.25
+      const earMidOff = tubeR + earH * 0.5
+      const boltOff = tubeR + earH * 0.45
+      for (const sy of [-1, 1]) {
+        const py = sy * sPt.y
+        for (const side of [-1, 1]) {
+          parts.push({
+            geometry: new T.BoxGeometry(earW, 5, earH),
+            color: '#c7d0de',
+            position: [p.shockOffset + upX * earMidOff, py + side * 16.5, sPt.z + upZ * earMidOff],
+            rotation: [0, -pitchDeg, 0],
+            showEdges: true,
+            edgeAngle: 35,
+          })
+        }
+        parts.push({
+          geometry: new T.CylinderGeometry(5, 5, 44, 12),
+          color: '#dde3ed',
+          position: [p.shockOffset + upX * boltOff, py, sPt.z + upZ * boltOff],
+        })
+      }
+    }
+
+    return parts
+  }
+
+  if (type === 'rear_axle') {
+    const parts: PartMeshSpec[] = []
+    const shaftR = p.shaftDiameter / 2
+
+    // Main brushed-steel axle shaft along Y
+    parts.push({
+      geometry: new T.CylinderGeometry(shaftR, shaftR, p.length, seg),
+      color: '#c7d0de',
+      showEdges: true,
+      edgeAngle: 40,
+    })
+
+    // Keyway strip along +Z
+    parts.push({
+      geometry: new T.BoxGeometry(Math.min(6, shaftR * 0.45), p.length * 0.72, 3),
+      color: '#323844',
+      position: [0, 0, shaftR - 0.8],
+    })
+
+    // Axle end shoulder collars & hex locknuts
+    for (const sy of [-1, 1]) {
+      parts.push({
+        geometry: new T.CylinderGeometry(shaftR + 4, shaftR + 4, 8, seg),
+        color: '#8e98aa',
+        position: [0, sy * (p.length / 2 - 22), 0],
+        showEdges: true,
+        edgeAngle: 40,
+      })
+      parts.push({
+        geometry: new T.CylinderGeometry(shaftR * 0.85, shaftR * 0.85, 14, 6),
+        color: '#dde3ed',
+        position: [0, sy * (p.length / 2 - 9), 0],
+        showEdges: true,
+        edgeAngle: 35,
+      })
+    }
+
+    // Toothed chain sprocket at y = p.sprocketPos
+    const profile = axleProfile(p)
+    const { carrierR } = profile
+    const spGeo = sprocketDisk(profile, p.sprocketThickness)
+    parts.push({
+      geometry: spGeo,
+      color: '#c8d0dc',
+      position: [0, p.sprocketPos, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+
+    // Sprocket carrier hub & hex bolts
+    parts.push({
+      geometry: new T.CylinderGeometry(carrierR, carrierR, p.sprocketThickness + 22, seg),
+      color: '#2c313d',
+      position: [0, p.sprocketPos, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    const spBoltR = (carrierR + shaftR) * 0.55
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6
+      parts.push({
+        geometry: new T.CylinderGeometry(3.4, 3.4, p.sprocketThickness + 26, 6),
+        color: '#dde3ed',
+        position: [Math.cos(a) * spBoltR, p.sprocketPos, Math.sin(a) * spBoltR],
+      })
+    }
+
+    // Brake disc + caliper at y = p.brakePos
+    const dR = p.discDiameter / 2
+    const dIr = Math.min(dR - 12, Math.max(shaftR + 8, dR * 0.42))
+    const discShape = new T.Shape()
+    discShape.absarc(0, 0, dR, 0, Math.PI * 2, false)
+    const discHole = new T.Path()
+    discHole.absarc(0, 0, dIr, 0, Math.PI * 2, true)
+    discShape.holes.push(discHole)
+    if (dR - dIr > 20) {
+      const ventOrbit = (dR + dIr) * 0.52
+      const ventR = Math.min(3.5, (dR - dIr) * 0.14)
+      if (ventR >= 1.5) {
+        for (let i = 0; i < 12; i++) {
+          const a = (i * Math.PI * 2) / 12
+          const vh = new T.Path()
+          vh.absarc(Math.cos(a) * ventOrbit, Math.sin(a) * ventOrbit, ventR, 0, Math.PI * 2, true)
+          discShape.holes.push(vh)
+        }
+      }
+    }
+    const discGeo = new T.ExtrudeGeometry(discShape, {
+      depth: p.discThickness,
+      bevelEnabled: false,
+      curveSegments: seg,
+    })
+    discGeo.translate(0, 0, -p.discThickness / 2)
+    discGeo.rotateX(Math.PI / 2)
+    parts.push({
+      geometry: discGeo,
+      color: '#cfd6e2',
+      position: [0, p.brakePos, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+
+    // Brake hub hat
+    const hatShape = new T.Shape()
+    hatShape.absarc(0, 0, dIr + 4, 0, Math.PI * 2, false)
+    const hatBore = new T.Path()
+    hatBore.absarc(0, 0, shaftR, 0, Math.PI * 2, true)
+    hatShape.holes.push(hatBore)
+    const hatGeo = new T.ExtrudeGeometry(hatShape, {
+      depth: p.discThickness + 16,
+      bevelEnabled: false,
+      curveSegments: seg,
+    })
+    hatGeo.translate(0, 0, -(p.discThickness + 16) / 2)
+    hatGeo.rotateX(Math.PI / 2)
+    parts.push({
+      geometry: hatGeo,
+      color: '#2c313d',
+      position: [0, p.brakePos, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    const brBoltR = (dIr + shaftR) * 0.52
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6
+      parts.push({
+        geometry: new T.CylinderGeometry(3.2, 3.2, p.discThickness + 19, 6),
+        color: '#dde3ed',
+        position: [Math.cos(a) * brBoltR, p.brakePos, Math.sin(a) * brBoltR],
+      })
+    }
+
+    // Caliper body + piston bosses + brass banjo port
+    const calRad = p.caliperAngle * DEG
+    const calDist = dR - p.caliperSize * 0.12
+    const calW = p.caliperSize
+    const calH = p.caliperSize * 0.65
+    const calY = Math.max(p.discThickness + 28, p.caliperSize * 0.68)
+    parts.push({
+      geometry: new T.BoxGeometry(calW, calY, calH),
+      color: 'accent',
+      position: [Math.cos(calRad) * calDist, p.brakePos, Math.sin(calRad) * calDist],
+      rotation: [0, -p.caliperAngle + 90, 0],
+      showEdges: true,
+      edgeAngle: 35,
+    })
+    for (const sy of [-1, 1]) {
+      parts.push({
+        geometry: new T.CylinderGeometry(p.caliperSize * 0.2, p.caliperSize * 0.2, 8, 16),
+        color: '#b7c0cf',
+        position: [Math.cos(calRad) * (calDist - 6), p.brakePos + sy * (calY / 2 + 2), Math.sin(calRad) * (calDist - 6)],
+      })
+    }
+    const banjoR = p.discDiameter * 0.45 + p.caliperSize * 0.25
+    parts.push({
+      geometry: new T.CylinderGeometry(4.5, 4.5, 10, 10),
+      color: '#e5b84b',
+      position: [Math.cos(calRad) * banjoR, p.brakePos, Math.sin(calRad) * banjoR],
+      rotation: [0, -p.caliperAngle + 90, 0],
+    })
+
+    // Pillow-block bearings
+    if (p.bearingSpan > 0) {
+      const bOutR = shaftR + 14
+      const ringShape = new T.Shape()
+      ringShape.absarc(0, 0, bOutR, 0, Math.PI * 2, false)
+      const ringBore = new T.Path()
+      ringBore.absarc(0, 0, shaftR + 3, 0, Math.PI * 2, true)
+      ringShape.holes.push(ringBore)
+      const housingBase = new T.ExtrudeGeometry(ringShape, {
+        depth: 26,
+        bevelEnabled: false,
+        curveSegments: seg,
+      })
+      housingBase.translate(0, 0, -13)
+      housingBase.rotateX(Math.PI / 2)
+
+      const bRad = p.bearingAngle * DEG
+      const cb = Math.cos(bRad)
+      const sb = Math.sin(bRad)
+      const rotY = (lx: number, lz: number): [number, number] => [lx * cb + lz * sb, -lx * sb + lz * cb]
+      const [footX, footZ] = rotY(0, -(bOutR + 3))
+
+      for (const sy of [-1, 1]) {
+        const by = sy * (p.bearingSpan / 2)
+        parts.push({
+          geometry: housingBase.clone(),
+          color: '#383f4d',
+          position: [0, by, 0],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(shaftR + 3.5, shaftR + 3.5, 32, seg),
+          color: '#9aa4b5',
+          position: [0, by, 0],
+        })
+        parts.push({
+          geometry: new T.BoxGeometry(bOutR * 2.5, 28, 12),
+          color: '#383f4d',
+          position: [footX, by, footZ],
+          rotation: [0, p.bearingAngle, 0],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        for (const sx of [-1, 1]) {
+          const boltGeo = new T.CylinderGeometry(3.5, 3.5, 16, 6)
+          boltGeo.rotateX(Math.PI / 2)
+          const [bx, bz] = rotY(sx * (bOutR * 0.9), -(bOutR - 1))
+          parts.push({
+            geometry: boltGeo,
+            color: '#dde3ed',
+            position: [bx, by, bz],
+            rotation: [0, p.bearingAngle, 0],
+          })
+        }
+      }
+      housingBase.dispose()
+    }
+
+    return parts
+  }
 
   if (type === 'wheel') {
     const parts: PartMeshSpec[] = []
@@ -944,6 +3122,59 @@ export function buildAssemblyParts(
       geometry: new T.TubeGeometry(curve, steps, p.wireDiameter / 2, fine ? 12 : 8, false),
       color: 'accent',
     })
+    if (p.mounts >= 1) {
+      const addEyeClevis = (zEye: number, dirSign: 1 | -1) => {
+        const earThick = 5
+        const earHalfH = Math.max(12, p.eyeDiameter * 0.58)
+        const depth = Math.max(earHalfH + 4, 24)
+        const boltR = bore * 0.48
+        const earGeo = makeRoundedEarGeo(depth, earHalfH, boltR, earThick, seg)
+        earGeo.rotateX(Math.PI / 2)
+        earGeo.rotateY(dirSign > 0 ? Math.PI / 2 : -Math.PI / 2)
+        const innerGap = p.eyeWidth + 4
+        const earOffY = innerGap / 2 + earThick / 2
+        for (const sy of [-1, 1]) {
+          parts.push({
+            geometry: earGeo.clone(),
+            color: '#c7d0de',
+            position: [0, sy * earOffY, zEye],
+            showEdges: true,
+            edgeAngle: 35,
+          })
+        }
+        earGeo.dispose()
+        parts.push({
+          geometry: new T.BoxGeometry(earHalfH * 2, innerGap + earThick * 2, 5),
+          color: '#9aa4b5',
+          position: [0, 0, zEye + dirSign * (depth + 2.5)],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        const boltLen = innerGap + earThick * 2 + 16
+        parts.push({
+          geometry: new T.CylinderGeometry(boltR, boltR, boltLen, 12),
+          color: '#dde3ed',
+          position: [0, 0, zEye],
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(boltR * 1.9, boltR * 1.9, 7, 6),
+          color: '#dde3ed',
+          position: [0, -(earOffY + earThick / 2 + 4.5), zEye],
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(boltR * 1.9, boltR * 1.9, 8, 6),
+          color: '#dde3ed',
+          position: [0, earOffY + earThick / 2 + 5, zEye],
+        })
+        parts.push({
+          geometry: new T.CylinderGeometry(boltR * 1.45, boltR * 1.45, 2.5, 10),
+          color: '#4a78c2',
+          position: [0, earOffY + earThick / 2 + 9.5, zEye],
+        })
+      }
+      if (p.mounts === 1 || p.mounts === 3) addEyeClevis(hz, 1)
+      if (p.mounts === 2 || p.mounts === 3) addEyeClevis(-hz, -1)
+    }
     return parts
   }
 
@@ -1786,17 +4017,19 @@ export function buildAssemblyParts(
       showEdges: true,
       edgeAngle: 35,
     })
-    // Pivot cross-tube & end brackets
+    // Pivot cross-tube & end brackets toward rear of base plate so forward-leaning arms stay over the base
+    const armPivotX = p.baseDepth * 0.14
+    const armPivotZ = 32
     parts.push({
       geometry: new T.CylinderGeometry(9, 9, p.width * 0.92, seg),
       color: '#6b7588',
-      position: [-p.baseDepth * 0.28, 0, 32],
+      position: [armPivotX, 0, armPivotZ],
     })
     for (const sy of [-1, 1]) {
       parts.push({
         geometry: new T.BoxGeometry(46, 6, 46),
         color: '#4e5666',
-        position: [-p.baseDepth * 0.28, sy * (p.width * 0.44), 26],
+        position: [armPivotX, sy * (p.width * 0.44), 26],
         showEdges: true,
         edgeAngle: 35,
       })
@@ -1812,15 +4045,13 @@ export function buildAssemblyParts(
     ys.forEach((py, idx) => {
       const isBrake = (count === 2 && idx === 0) || (count === 3 && idx === 1)
       const isThrottle = idx === count - 1
-      const armPivotX = -p.baseDepth * 0.28
-      const armPivotZ = 32
-      const cx = armPivotX + Math.sin(tiltRad) * (armLen * 0.5)
+      const cx = armPivotX - Math.sin(tiltRad) * (armLen * 0.5)
       const cz = armPivotZ + Math.cos(tiltRad) * (armLen * 0.5)
       parts.push({
         geometry: new T.BoxGeometry(16, 10, armLen),
         color: '#9aa4b5',
         position: [cx, py, cz],
-        rotation: [0, p.angleDeg, 0],
+        rotation: [0, -p.angleDeg, 0],
         showEdges: true,
         edgeAngle: 35,
       })
@@ -1831,11 +4062,11 @@ export function buildAssemblyParts(
         geometry: new T.BoxGeometry(7, padW, padH),
         color: 'accent',
         position: [
-          armPivotX + Math.sin(tiltRad) * padDist - Math.cos(tiltRad) * 9,
+          armPivotX - Math.sin(tiltRad) * padDist + Math.cos(tiltRad) * 9,
           py,
           armPivotZ + Math.cos(tiltRad) * padDist + Math.sin(tiltRad) * 9,
         ],
-        rotation: [0, p.angleDeg, 0],
+        rotation: [0, -p.angleDeg, 0],
         showEdges: true,
         edgeAngle: 35,
       })
@@ -1852,12 +4083,15 @@ export function buildAssemblyParts(
         color: '#bcc5d4',
         position: [mcX, brakeY, mcZ],
       })
-      const rodGeo = new T.CylinderGeometry(4.5, 4.5, 55, 12)
+      const mcBackX = mcX + 55
+      const armAtMcX = armPivotX - Math.sin(tiltRad) * 20
+      const rodLen = Math.max(20, armAtMcX - mcBackX)
+      const rodGeo = new T.CylinderGeometry(4.5, 4.5, rodLen, 12)
       rodGeo.rotateZ(Math.PI / 2)
       parts.push({
         geometry: rodGeo,
         color: '#7c8596',
-        position: [-p.baseDepth * 0.36, brakeY, mcZ],
+        position: [(mcBackX + armAtMcX) / 2, brakeY, mcZ],
       })
       const resGeo = new T.CylinderGeometry(19, 18, 46, seg)
       resGeo.rotateX(Math.PI / 2)
@@ -2110,6 +4344,70 @@ export function buildAssemblyParts(
       })
     }
 
+    const addFramePivotMount = (cz: number, sleeveLen: number, sleeveR: number) => {
+      if (p.frameMounts < 1) return
+      const tabThick = 5
+      const halfH = Math.max(14, sleeveR * 1.12)
+      const depth = armMountDepth(p, mode === 1 || cz > 0)
+      const boltR = Math.max(4, boreR * 0.92)
+      const earGeo = makeRoundedEarGeo(depth, halfH, boltR, tabThick, seg)
+      earGeo.rotateY(-Math.PI / 2)
+      earGeo.rotateX(sign > 0 ? -Math.PI / 2 : Math.PI / 2)
+      const innerSpan = sleeveLen + 6
+      const earOffX = innerSpan / 2 + tabThick / 2
+      for (const sx of [-1, 1]) {
+        parts.push({
+          geometry: earGeo.clone(),
+          color: '#c7d0de',
+          position: [sx * earOffX, 0, cz],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+      }
+      earGeo.dispose()
+      if (p.frameMounts >= 2) {
+        parts.push({
+          geometry: new T.BoxGeometry(innerSpan + tabThick * 2, 6, halfH * 2),
+          color: '#9aa4b5',
+          position: [0, -sign * (depth + 3), cz],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+      }
+      const boltLen = innerSpan + tabThick * 2 + 18
+      parts.push({
+        geometry: cylX(boltR, boltLen, 12),
+        color: '#dde3ed',
+        position: [0, 0, cz],
+      })
+      for (const sx of [-1, 1]) {
+        parts.push({
+          geometry: cylX(boltR * 1.8, 2.5, 14),
+          color: '#b7c0cf',
+          position: [sx * (earOffX + tabThick / 2 + 1.5), 0, cz],
+        })
+      }
+      parts.push({
+        geometry: cylX(boltR * 1.85, 7.5, 6),
+        color: '#dde3ed',
+        position: [-(earOffX + tabThick / 2 + 6), 0, cz],
+      })
+      parts.push({
+        geometry: cylX(boltR * 1.85, 8.5, 6),
+        color: '#dde3ed',
+        position: [earOffX + tabThick / 2 + 6.5, 0, cz],
+      })
+      parts.push({
+        geometry: cylX(boltR * 1.45, 2.8, 12),
+        color: '#4a78c2',
+        position: [earOffX + tabThick / 2 + 11.5, 0, cz],
+      })
+    }
+
+    // The clevises belong to the chassis, even while the sleeves turn.
+    if (mode !== 1) addFramePivotMount(0, p.pivotWidth, pivotR)
+    if (mode !== 0) addFramePivotMount(mode === 2 ? p.armSpacing : 0, p.pivotWidth, pivotR * 0.92)
+    const lowerStart = parts.length
     // Lower triangular A-arm (modes 0 & 2)
     if (mode === 0 || mode === 2) {
       addPivotSleeve(0, 0, 0, p.pivotWidth, pivotR, 'accent')
@@ -2120,7 +4418,7 @@ export function buildAssemblyParts(
       addPivotSleeve(0, sign * p.reach, 0, outerW, outerR, 'accent')
 
       if (p.shockOffset > 0) {
-        const syOff = Math.min(Math.max(p.shockOffset, rTube * 1.8), p.reach - outerR * 1.4)
+        const syOff = Math.abs(lowerEye(p).y)
         const t = syOff / p.reach
         const xSpan = xAttach * (1 - t) + xOuter * t
         parts.push({
@@ -2129,8 +4427,8 @@ export function buildAssemblyParts(
           position: [0, sign * syOff, 0],
         })
         // U-bracket on top of lower arm cross-tube for shock lower eye
-        const brBaseZ = rTube * 0.85
-        const brGap = 22
+        const brBaseZ = lowerEye(p).z - 18
+        const brGap = 28
         const brThick = 4
         const brW = 28
         const brH = 26
@@ -2158,6 +4456,7 @@ export function buildAssemblyParts(
       }
     }
 
+    const upperStart = parts.length
     // Upper U-arm (modes 1 & 2)
     if (mode === 1 || mode === 2) {
       const zUp = mode === 2 ? p.armSpacing : 0
@@ -2181,6 +4480,7 @@ export function buildAssemblyParts(
       addPivotSleeve(0, sign * uReach, zUp, upOuterW, outerR * 0.92, 'accent')
     }
 
+    const uprightStart = parts.length
     // Steering knuckle with upper/lower clevis forks ("рожки"), steering arm & 4x110 hub
     if (mode === 2 && p.withHub >= 1) {
       const lowY = sign * p.reach
@@ -2234,7 +4534,7 @@ export function buildAssemblyParts(
 
       // Steering arm ("сошка") welded onto kingpin spine toward rear (+X)
       const armOrigin = spineAt(0.36)
-      const armTip: Coord = [68, armOrigin[1] - sign * 16, armOrigin[2]]
+      const armTip: Coord = steeringTip(p).toArray()
       parts.push({
         geometry: cylZ(spineR + 3, spineR + 3, 20, seg),
         color: clevisColor,
@@ -2251,7 +4551,7 @@ export function buildAssemblyParts(
       // Spindle boss + shaft + 4x110 flange hub (150-A) anchored directly on kingpin spine
       const hubOrigin = spineAt(0.45)
       const hubZ = hubOrigin[2]
-      const spindleLen = Math.max(44, Math.abs(lowY - upY) * 0.55 + 34)
+      const spindleLen = p.hubLength
       const hubFaceY = hubOrigin[1] + sign * spindleLen
       parts.push({
         geometry: new T.BoxGeometry(28, spineR * 2 + 8, 32),
@@ -2295,6 +4595,9 @@ export function buildAssemblyParts(
       })
     }
 
+    for (let i = lowerStart; i < parts.length; i++) {
+      parts[i].motion = i < upperStart ? 'lower' : i < uprightStart ? 'upper' : 'upright'
+    }
     // Keep bushR referenced cleanly
     void bushR
     return parts

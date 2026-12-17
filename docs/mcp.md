@@ -36,6 +36,17 @@ curl http://127.0.0.1:4177
 
 В редакторе кнопка MCP открывает журнал. Там видно связь, активный проект и каждый вызов с параметрами, временем и ошибкой. Скриншот в журнале показывается картинкой. Кнопка «Переподключить» рвёт сокет и пробует снова; без этого вкладка сама повторяет попытку каждые 3 секунды.
 
+## Подключение в Codex
+
+В каталоге `kartlab` сервер можно зарегистрировать через PowerShell.
+
+```powershell
+codex mcp add kartlab -- (Get-Command node).Source (Resolve-Path mcp/server.mjs).Path
+codex mcp get kartlab
+```
+
+При запуске через Codex отдельный `npm run mcp` на том же порту не нужен. Перед правкой проверьте `projectId` из `kartlab_status`. Для тестовых вкладок есть параметр `?mcpPort=0`, который отключает мост.
+
 ## Подключение в Cursor
 
 Файл настроек MCP (глобально или в проекте):
@@ -67,12 +78,12 @@ sequenceDiagram
   MCP-->>Agent: текст JSON или картинка PNG
 ```
 
-1. Агент говорит с процессом по stdin/stdout, JSON-RPC 2.0, протокол MCP `2024-11-05`. Имя сервера `kartlab-mcp`, версия `1.1.0`. Одна JSON-строка — одно сообщение.
-2. Процесс поднимает WebSocket на `ws://127.0.0.1:4177`. Вкладка при открытии шлёт `{ "type": "hello", "info": { "screen", "projectName" } }`.
+1. Агент говорит с процессом по stdin/stdout, JSON-RPC 2.0, протокол MCP `2024-11-05`. Имя сервера `kartlab-mcp`, версия `1.3.0`, поддерживается `tools.listChanged`. Одна JSON-строка — одно сообщение.
+2. Процесс поднимает WebSocket на `ws://127.0.0.1:4177`. Вкладка при открытии шлёт `{ "type": "hello", "info": { "screen", "projectName" }, "catalog": { "objects", "routes" } }`. При подключении вкладки сервер обновляет схемы типов объектов, полей `params` и трасс напрямую из редактора и отправляет `notifications/tools/list_changed`.
 3. Имя инструмента `kartlab_<метод>` превращается в метод без префикса и уходит во вкладку. Ответ вкладки возвращается агенту текстом JSON.
 4. `kartlab_capture_screenshot` дополнительно кладёт в ответ блок `image` (PNG). Префикс `data:image/png;base64,` срезается.
-5. Нет вкладки — ошибка с номером порта. Вкладка молчит дольше 15 секунд — ошибка таймаута. Ошибка инструмента приходит как `isError: true` и текст, а не как обрыв JSON-RPC.
-6. `kartlab_status` без вкладки не падает: возвращает `{ "connected": false, "port": 4177 }`.
+5. Нет вкладки — ошибка с номером порта. Вкладка молчит дольше 15 секунд (180 секунд для `kartlab_export`) — ошибка таймаута. Ошибка инструмента приходит как `isError: true` и текст, а не как обрыв JSON-RPC.
+6. `kartlab_status` и `kartlab_capabilities` работают и без открытой вкладки: `kartlab_status` возвращает `{ "connected": false, "port": 4177, "catalogSource": "bundled", ... }`.
 
 Сообщения журнала и stderr сервера на stdout не пишутся, чтобы не ломать поток MCP.
 
@@ -95,19 +106,23 @@ sequenceDiagram
 
 Имена ниже — как их видит агент. Во вкладку уходит хвост после `kartlab_`.
 
-### Связь и проекты
+### Связь, каталог и проекты
 
 | Инструмент | Что делает |
 |---|---|
+| `kartlab_capabilities` | Все 52 команды, типы объектов и трасс, статус подключения и `catalogSource` (`editor` или `bundled`). Фильтры `search` и `details` |
 | `kartlab_status` | Есть ли вкладка и краткая сводка активного проекта |
+| `kartlab_list_templates` | Список встроенных шаблонов (`Arachnid 01`, `Sprint Kart`, `Cross Buggy`) |
 | `kartlab_list_projects` | Все сохранённые проекты. Работает и с главной, и из редактора |
-| `kartlab_create_project` | Пустой проект и сразу редактор. Обязателен `name` |
+| `kartlab_create_project` | Пустой проект или копия шаблона по `templateId` и сразу редактор. Обязателен `name` |
 | `kartlab_open_project` | Открыть по `id` или `name` |
 | `kartlab_clear_project` | Удалить детали, объекты, группы, стыки и пины открытого проекта |
-| `kartlab_get_project` | Полный JSON открытого проекта |
-| `kartlab_get_report` | Метраж, куски, углы реза. `wastePct` — запас в процентах, по умолчанию 10 |
+| `kartlab_get_project` | Состояние открытого проекта, включая `date` и `links` |
+| `kartlab_apply_geometry` | Пакет правок с одной отменой. Передайте `projectId` и `date` из текущего снимка, массив `updates` с координатами существующих объектов и деталей, включая зеркальные пары. Необязательный `links` заменяет весь список связей. При смене проекта или даты команда отклоняется |
+| `kartlab_get_report` | Метраж, куски, углы реза и сводка трасс. `wastePct` — запас в процентах, по умолчанию 10 |
+| `kartlab_export` | Запуск скачивания в браузере: `json`, `step`, `glb`, `stl`, `csv`, `txt` (`wastePct` для отчёта). Возвращает запрошенное имя файла |
 
-Команды, которые меняют сцену, требуют открытый редактор. Список и создание проекта доступны с главной.
+Команды, которые меняют сцену, требуют открытый редактор. `kartlab_capabilities`, `kartlab_status`, `kartlab_list_projects`, `kartlab_list_templates`, `kartlab_create_project`, `kartlab_open_project` и `kartlab_get_catalog` доступны и с главной страницы.
 
 ### Геометрия труб
 
@@ -123,6 +138,9 @@ sequenceDiagram
 | `kartlab_delete_parts` | `ids`, `names` или `group` | Удаляет и трубы, и объекты сцены. `includeMirrors` по умолчанию `true` |
 | `kartlab_join_parts` | `ids` или `names` | Склеивает открытые куски одного профиля по совпавшим концам. `simplifyCollinear` по умолчанию `true` |
 | `kartlab_split_contour` | `nodeIndex` плюс `id` или `name` | Режет открытый контур или размыкает замкнутый в этом узле |
+| `kartlab_fillet_corner` | `nodeIndex` плюс `id`/`name` | Скругляет угол контура или стык двух труб (`peerId`). Без `radius` возвращает допустимый диапазон |
+| `kartlab_edit_path` | `nodeIndex`, `action` | Правка узла контура: `insert`, `remove`, `smooth`, `corner` |
+| `kartlab_bind_endpoint` | `partId`, `end`, `objectId` | Привязывает/отвязывает конец рулевой тяги или тормозного шланга к узлу объекта (`node`) |
 
 Элемент `items` в пакете повторяет поля линии, контура или Безье и требует `kind`: `line`, `contour` или `bezier`.
 
@@ -136,25 +154,34 @@ sequenceDiagram
 
 `in` и `out` — смещения ручек от точки `pts[i]`. `smoothIndices` помечает номера узлов, которые надо сгладить автоматически.
 
-### Объекты
+### Объекты и привод
 
 | Инструмент | Что делает |
 |---|---|
-| `kartlab_add_object` | Примитив или узел. Обязателен `type`. Дальше `name`, `pos`, `rot` (градусы XYZ), `params`, `color`, `opacity` (0.05…1), `group`, `mirrorAxis`, `mirrorOrigin` |
-| `kartlab_update_object` | Правка по `id` или `targetName`. Зеркальная пара обновляется сама |
+| `kartlab_get_catalog` | Схемы примитивов, сборок и трасс. Фильтр `types`, компактный режим `summary`, точки привязки `snapPoints: true` |
+| `kartlab_add_object` | Примитив или узел. Обязателен `type`. Дальше `name`, `pos`, `rot` (градусы XYZ), `endpoints`, `params`, `color`, `opacity` (0.05…1), `group`, `sourcePartIds`/`sourcePartNames`, `linkTo`, `mirrorAxis`, `mirrorOrigin` |
+| `kartlab_update_object` | Правка по `id` или `targetName`. Зеркальная пара и связанные узлы обновляются сами |
+| `kartlab_get_drive` | Центры, звёзды, валы, передаточное отношение, натянутая/смоделированная длина цепи, число звеньев, провис и предупреждения (`inspectionPose: true` учитывает кинематику) |
+| `kartlab_bind_drive` | Привязывает звезду к валу (`shaftId`) или цепь к концам (`firstId`/`secondId`). `null` отвязывает, `preview: true` проверяет без сохранения |
 
-Типы: `box`, `cylinder`, `torus`, `sphere`, `cone`, `capsule`, `prism`, `plate`, `wheel`, `shock`, `engine`, `gearbox`, `fuel_tank`, `steering`, `cv_joint`, `seat`, `pedals`, `brake`, `battery`, `light`, `bracket`, `a_arm`.
+Типы: `box`, `cylinder`, `torus`, `sphere`, `cone`, `capsule`, `prism`, `plate`, `wheel`, `shock`, `chain`, `sprocket`, `engine`, `gearbox`, `fuel_tank`, `steering`, `cv_joint`, `seat`, `pedals`, `brake`, `battery`, `light`, `bracket`, `a_arm`, `skid_plate`, `rear_axle`, `rear_swingarm`, `pivot_bushing`, `kart_pedal`.
 
 Ключи `params` — в [таблице ниже](#параметры-объектов). Непереданные ключи получают значения каталога.
+
+Для `chain` параметр `endpoints` задаёт два центра в мировых координатах, а `kartlab_bind_drive` связывает звезду с `gearbox`/`engine` и концы цепи со звёздами или встроенной звездой `rear_axle`. Длина `0` включает автоподбор чётного числа звеньев. При ручной передаче полного списка `links` используйте `kartlab_apply_geometry` (или `kartlab_link_objects` / `kartlab_unlink_objects` для общих связей).
 
 ### Группы, пины, симметрия, сдвиг
 
 | Инструмент | Что делает |
 |---|---|
 | `kartlab_create_group` | Папка. Обязателен `name`. `partIds` сразу кладёт в неё трубы и объекты |
+| `kartlab_edit_group` | Переименовать (`action: "rename"`, `name`) или расформировать без удаления деталей (`action: "dissolve"`) |
+| `kartlab_set_visibility` | Показать/скрыть (`visible`) выбранные трубы и объекты по `ids`, `names`, `group` или `all: true` |
 | `kartlab_pin_nodes` | Связать якоря. Либо `nodes` (от двух `{partId\|partName, index}`), либо деталь (`partId` / `partName` + `nodeIndex`), либо `coord`. `tol` в мм, по умолчанию 1. `bindMirrors` по умолчанию `true` |
-| `kartlab_auto_pin` | Найти все совпавшие якоря. Можно сузить `ids`, `names`, `group` |
-| `kartlab_unpin_nodes` | Снять связь. `all: true` чистит все пины. `nodeIndex` снимает один узел одной детали |
+| `kartlab_auto_pin` | Найти все совпавшие якоря и совместимые узлы объектов (`tol`, `objectTol`). Можно сузить `ids`, `names`, `group` |
+| `kartlab_unpin_nodes` | Снять связь. `all: true` чистит все пины и связи объектов. `nodeIndex` снимает один узел одной детали |
+| `kartlab_link_objects` | Притянуть (`snap`) и связать узел объекта со вторым объектом или трубой рамы (`mid` или индекс узла) |
+| `kartlab_unlink_objects` | Удалить связи объектов по `linkId`, `ids`/`names`/`group` или `all: true` |
 | `kartlab_mirror_parts` | Создать связанного близнеца. Ось по умолчанию Y |
 | `kartlab_unlink_mirror` | Разорвать связь, чтобы стороны правились отдельно |
 | `kartlab_merge_mirror` | Сшить деталь с близнецом в один контур, если концы встречаются на плоскости симметрии. `newName` задаёт имя результата |
@@ -163,15 +190,20 @@ sequenceDiagram
 
 Выбор целей везде одинаковый: `ids`, `names` и/или `group`. Имя сравнивается без учёта регистра.
 
-### Стыки, вид, проверка
+### Стыки, рабочая область, инспекция и вид
 
 | Инструмент | Что делает |
 |---|---|
 | `kartlab_set_auto_joints` | Авто-врез на всю раму. Обязателен `enabled`. `gap` в мм (0), `caps` (false) |
 | `kartlab_set_joint_rule` | `mode`: `auto`, `mitre`, `butt`. Без `ids`/`names` — правило на всю раму, с ними — на выбранный узел. `clearAll: true` стирает все правила |
+| `kartlab_set_workspace` | Чтение и настройка рабочей плоскости (`plane`, `height`, `step`), `grid`, `snap`, `lines`, `symmetry`, `mirrorAxis`, `mirrorOrigin` и `selection` |
+| `kartlab_get_inspection` | Состояние инспекции: плоскость сечения, границы модели, телеметрия подвески, таймлайн, закладки и маркеры |
+| `kartlab_set_section` | Включить/настроить плоскость сечения (`axis`, `offset`, `angleA`, `angleB`, `flip`, `showPlane`, `showContours`, `reset`) |
+| `kartlab_set_kinematics` | Предпросмотр хода в мм через `frontLeft`, `frontRight`, `rearSwingarm` или раздельные `rearLeft` и `rearRight`. Для возврата к исходной геометрии передайте `enabled: false` |
+| `kartlab_set_timeline` | Управление таймлайном инспекции: `mode`, `track` (`wave`/`bump`/`diagonal`/`roll`), `playing`, `speed`, `position`, `bookmark` (`add`/`remove`), `close` |
 | `kartlab_undo` / `kartlab_redo` | Отмена и повтор |
 | `kartlab_set_view` | `view`: `3D`, `XY`, `XZ`, `YZ`. Можно указать деталь и `frame` (по умолчанию вписать в кадр) |
-| `kartlab_inspect` | Габариты рамы и групп, виды деталей, пары симметрии, число пинов, предупреждения стыков, пересечения середин. `measurePairs`: `{label, a, b}` считает расстояние между двумя точками |
+| `kartlab_inspect` | Габариты рамы и групп, виды деталей, пары симметрии, число пинов, связи объектов, предупреждения стыков, пересечения середин. `measurePairs`: `{label, a, b}` считает расстояние между двумя точками |
 | `kartlab_capture_screenshot` | PNG вьюпорта. `view`, `partId` или `partName` приближают нужную деталь |
 
 `mitre` — рез на ус, `butt` — первая деталь целая, остальные подрезаются по ней. Смысл режимов тот же, что в редакторе, см. [проект](project.md#стыки).
@@ -198,19 +230,26 @@ sequenceDiagram
 | `type` | Ключи |
 |---|---|
 | `wheel` | `diameter`, `width`, `rimDiameter`, `hubDiameter`, `offset` (вылет ET), `bolts` (3…8) |
-| `shock` | `length` (по осям ушей), `springDiameter`, `wireDiameter`, `coils`, `bodyDiameter`, `rodDiameter`, `eyeDiameter`, `eyeWidth` |
+| `chain` | `centerDistance`, `diameterA`, `diameterB`, `length`, `pitch`, `rollerDiameter`, `innerWidth`, `plateHeight`, `thickness`, `pinDiameter` |
+| `sprocket` | `teeth`, `pitch`, `thickness`, `boreDiameter`, `hubDiameter`, `hubWidth`, `holes`, `boltCircle`, `holeDiameter`, `phase` |
+| `shock` | `length` (по осям ушей), `springDiameter`, `wireDiameter`, `coils`, `bodyDiameter`, `rodDiameter`, `eyeDiameter`, `eyeWidth`, `mounts` (0…3) |
 | `engine` | `length`, `width`, `height`, `shaftDiameter`, `shaftLength`, `cylinderTilt` |
 | `gearbox` | `length`, `width`, `height`, `centerDistance`, `shaftDiameter`, `shaftLength` |
 | `fuel_tank` | `length`, `width`, `height`, `cornerRadius`, `capDiameter`, `capHeight` |
 | `steering` | `rackWidth`, `shaftLength`, `wheelDiameter`, `columnAngle`, `shaftDiameter` |
-| `cv_joint` | `jointDiameter`, `jointLength`, `shaftDiameter`, `shaftLength`, `articulationDeg` |
+| `cv_joint` | `jointDiameter`, `jointLength`, `shaftDiameter`, `shaftLength` (0 = одиночная граната), `articulationDeg` |
 | `seat` | `width`, `depth`, `backHeight`, `reclineDeg`, `thickness` |
 | `pedals` | `pedalsCount` (2…3), `width`, `pedalHeight`, `baseDepth`, `angleDeg`, `masterCyl` (1 = с ГТЦ) |
 | `brake` | `discDiameter`, `discThickness`, `boreDiameter`, `caliperSize`, `caliperAngle` |
 | `battery` | `length`, `width`, `height`, `terminalHeight`, `holdDown` (1 = прижимная рамка) |
 | `light` | `style` (0 фара, 1 прямоугольный, 2 LED-балка), `width`, `height`, `depth`, `mountHeight` |
 | `bracket` | `width`, `height`, `thickness`, `holeDiameter`, `gap` (0 = одно ухо, больше нуля = П-скоба) |
-| `a_arm` | `mode` (0 нижний А-рычаг, 1 верхний U, 2 полный узел), `reach`, `upperReach`, `pivotWidth`, `armSpacing`, `tubeDiameter`, `shockOffset` (0 = без уха), `withHub` (1 = кулак и ступица 4×110), `side` (0 = +Y, 1 = −Y) |
+| `a_arm` | `mode` (0 нижний А-рычаг, 1 верхний U, 2 полный узел), `reach`, `upperReach`, `pivotWidth`, `armSpacing`, `tubeDiameter`, `shockOffset` (0 = без уха), `withHub` (1 = кулак и ступица 4×110), `hubLength`, `side` (0 = +Y, 1 = −Y), `frameMounts` (0…2), `mountDepth` |
+| `skid_plate` | `thickness`, `margin`, `mount` (−1/0/1), `normalOffset`, `cornerRadius`, `ribStyle` (0…2), `ribHeight`, `ribPitch`, `w`, `d` |
+| `rear_axle` | `length`, `shaftDiameter`, `sprocketPos`, `sprocketDiameter`, `sprocketTeeth`, `sprocketThickness`, `brakePos`, `discDiameter`, `discThickness`, `caliperSize`, `caliperAngle`, `bearingSpan`, `bearingAngle` |
+| `rear_swingarm` | `length`, `pivotSpan`, `rearWidth`, `tubeSize`, `dropZ`, `bushingDiameter`, `bushingLength`, `shockOffset` (уши амортов и поперечный усилитель), `axleOffset` (положение подшипников оси X), `bearingDrop` (опускание подшипников под балку Z), `bearingDiameter`, `rearClose` (0 открыто, 1 прямая задняя балка, 2 скошенный бампер), `trussStyle` (0 плоская рама, 1 ферма), `frameMounts` (0…2), `mountDepth` |
+| `pivot_bushing` | `bushingDiameter`, `bushingLength`, `boltDiameter`, `mountStyle` (0…2), `mountDepth`, `earThickness`, `sleeveWall`, `mateStyle` (0…2), `mateHeight`, `mateWidth`, `mateThickness`, `mateOffset`, `mateAngle` |
+| `kart_pedal` | `mirror` (0 правая, 1 левая), `height`, `padWidth`, `padHeight`, `armWidth`, `thickness`, `angleDeg`, `offsetY`, `boltDiameter`, `boltLength`, `withSpring` (0/1) |
 
 Пример рычага на правой стороне:
 

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Vector3 } from 'three'
+import { fitEnds, twoPoint } from './driveLinks'
 import {
   anchorIndices,
+  backup,
   base,
   bindNodesAt,
   coincidentNodes,
+  download,
   empty,
   mirrorPart,
   pinAt,
@@ -21,6 +24,7 @@ import {
   type Coord,
   type JointRule,
   type Knot,
+  type ObjectLinkNode,
   type Part,
   type PinGroup,
   type PinRef,
@@ -28,6 +32,7 @@ import {
   type RouteKind,
   type SceneObject,
   type SceneObjectType,
+  type Symmetry,
 } from './model'
 import {
   ROUTE_CATALOG,
@@ -45,20 +50,49 @@ import {
   objectQuaternion,
   objectSize,
   objectSnapPoints,
+  objectWorldOrientation,
   syncObjectMirrors,
   transformSceneObjects,
   validateObjectParams,
 } from './sceneObjects'
+import { resolveSkidPlateFrame, sanitizeObjectSourceParts } from './skidPlate'
+import {
+  addObjectLink,
+  autoBindObjectLinks,
+  removeObjectLink,
+  resolveLinkNodePos,
+  sanitizeObjectLinks,
+  snapAndLinkObjects,
+  syncObjectLinks,
+  unbindObjectLinks,
+} from './objectLinks'
 import {
   joinParts,
   openPathAt,
   simplifyCollinearPath,
   smoothKnot,
   splitPathAt,
+  type CornerChamferInfo,
+  type CornerFilletInfo,
+  type CornerMode,
+  type CornerTipCutInfo,
 } from './pen'
 import type { Plane } from './view'
 import { crossings } from './joints'
-import { buildProjectReport } from './report'
+import { buildProjectReport, reportToCsv, reportToText } from './report'
+import {
+  solveSuspensionKinematics,
+  type CornerKey,
+  type KinematicsConfig,
+  type KinematicsMarker,
+  type KinematicsTelemetry,
+  type KinematicsTrack,
+  type SectionConfig,
+  type SuspensionSummary,
+} from './inspection'
+import type { TimelineSpeed } from './InspectTimeline'
+import { templates } from './templates'
+import { bindDrive, bindEndpoint, driveInfo, editPath } from './mcpFeatures'
 
 export type McpLogEntry = {
   id: string
@@ -92,10 +126,94 @@ export type McpCadState = {
   caps: number
 }
 
+export type McpWorkspaceParams = {
+  plane?: Plane
+  height?: number
+  step?: number
+  grid?: boolean
+  snap?: boolean
+  lines?: boolean
+  symmetry?: boolean
+  mirrorAxis?: 0 | 1 | 2
+  mirrorOrigin?: Coord
+  selection?: string[]
+}
+
+export type McpWorkspaceState = {
+  plane: Plane
+  height: number
+  step: number
+  grid: boolean
+  snap: boolean
+  lines: boolean
+  symmetry: Symmetry
+  selection: string[]
+}
+
+export type McpFilletOptions = {
+  mode?: CornerMode
+  distance?: number
+  depth?: number
+  cap?: boolean
+  clear?: boolean
+}
+
+export type McpFilletResult =
+  | (CornerFilletInfo & ({ applied: false } | { applied: true; id: string; radius: number }))
+  | (CornerChamferInfo & { mode: 'chamfer' } & ({ applied: false } | { applied: true; id: string; distance: number }))
+  | (CornerTipCutInfo & { mode: 'cut' } & ({ applied: false } | { applied: true; id: string; depth: number; cap: boolean }))
+  | { applied: boolean; mode: 'cut'; id: string; cleared: boolean }
+
+export type McpSectionParams = Partial<SectionConfig> & { reset?: boolean }
+
+export type McpTimelineParams = {
+  mode?: 'section' | 'kinematics'
+  track?: KinematicsTrack
+  playing?: boolean
+  speed?: TimelineSpeed
+  position?: number
+  bookmark?: 'add' | 'remove'
+  close?: boolean
+}
+
+export type McpInspectionState = {
+  open: boolean
+  tab: 'section' | 'kinematics'
+  bounds: { min: Coord; max: Coord; center: Coord; size: Coord }
+  section: SectionConfig & { normal: number[]; origin: number[] }
+  kinematics: KinematicsConfig
+  summary: Omit<SuspensionSummary, 'wheelToCorner'> & { wheelToCorner: Record<string, CornerKey> }
+  telemetry: KinematicsTelemetry[]
+  timeline: {
+    playing: boolean
+    speed: TimelineSpeed
+    track: KinematicsTrack
+    kinematicsPosition: number
+    sectionPosition: number
+    kinematicsDuration: number
+    sectionDuration: number
+    kinBookmarks: number[]
+    secBookmarks: number[]
+    markers: KinematicsMarker[]
+  }
+}
+
 export type McpEditorApi = {
   getProject: () => Project
   getCadState: () => McpCadState
   commit: (change: Partial<Project>) => void
+  workspace: (params: McpWorkspaceParams) => McpWorkspaceState
+  exportModel: (format: 'step' | 'glb' | 'stl') => Promise<void>
+  fillet: (
+    part: Part,
+    nodeIndex: number,
+    peerId?: string,
+    radius?: number,
+    opts?: McpFilletOptions,
+  ) => McpFilletResult
+  inspection: () => McpInspectionState
+  section: (params: McpSectionParams) => void
+  timeline: (params: McpTimelineParams) => void
   select: (ids: Set<string>) => void
   orient: (view: '3D' | Plane) => void
   frame: (focusSelected?: boolean) => void
@@ -104,6 +222,8 @@ export type McpEditorApi = {
   undo: () => void
   redo: () => void
   getHistoryState: () => { undoCount: number; redoCount: number }
+  getKinematics: () => KinematicsConfig
+  setKinematics: (cfg: Partial<KinematicsConfig> & { openPanel?: boolean }) => KinematicsConfig
 }
 
 export type McpAppApi = {
@@ -400,40 +520,90 @@ async function executeMcpMethod(
   }
 
   if (method === 'get_catalog') {
+    const typeFilter = Array.isArray(params.types)
+      ? new Set(params.types.filter((t): t is string => typeof t === 'string').map((t) => t.toLowerCase()))
+      : null
+    const summaryOnly = params.summary === true
+    const includeSnapPoints = params.snapPoints === true
+    const r2 = (n: number) => Math.round(n * 100) / 100
     const serializeCatalog = (list: typeof OBJECT_CATALOG) =>
-      list.map((e) => ({
-        type: e.type,
-        category: e.category,
-        label: e.label,
-        shortDesc: e.shortDesc,
-        defaultColor: e.defaultColor,
-        defaults: e.defaults,
-        fields: e.fields.map((f) => ({
-          key: f.key,
-          label: f.label,
-          ...(f.unit ? { unit: f.unit } : {}),
-          min: f.min,
-          max: f.max,
-          ...(f.step !== undefined ? { step: f.step } : {}),
-          ...(f.integer ? { integer: true } : {}),
-          ...(f.hint ? { hint: f.hint } : {}),
-        })),
-      }))
+      list
+        .filter((e) => !typeFilter?.size || typeFilter.has(e.type.toLowerCase()))
+        .map((e) => {
+          if (summaryOnly) {
+            return {
+              type: e.type,
+              category: e.category,
+              label: e.label,
+              shortDesc: e.shortDesc,
+            }
+          }
+          const snapPoints = includeSnapPoints
+            ? objectSnapPoints(createSceneObject(e.type, [], { pos: [0, 0, 0], rot: [0, 0, 0] }), []).map((sp) => ({
+                label: sp.label,
+                offset: sp.point.toArray().map(r2),
+              }))
+            : undefined
+          return {
+            type: e.type,
+            category: e.category,
+            label: e.label,
+            shortDesc: e.shortDesc,
+            defaultColor: e.defaultColor,
+            orientation: e.orientation,
+            defaults: e.defaults,
+            fields: e.fields.map((f) => ({
+              key: f.key,
+              label: f.label,
+              ...(f.unit ? { unit: f.unit } : {}),
+              min: f.min,
+              max: f.max,
+              ...(f.sliderMin !== undefined ? { sliderMin: f.sliderMin } : {}),
+              ...(f.sliderMax !== undefined ? { sliderMax: f.sliderMax } : {}),
+              ...(f.step !== undefined ? { step: f.step } : {}),
+              ...(f.integer ? { integer: true } : {}),
+              ...(f.hint ? { hint: f.hint } : {}),
+            })),
+            ...(snapPoints ? { snapPoints } : {}),
+          }
+        })
+    const routes = ROUTE_CATALOG.filter((r) => !typeFilter?.size || typeFilter.has(r.kind.toLowerCase())).map((r) =>
+      summaryOnly
+        ? {
+            kind: r.kind,
+            label: r.label,
+            shortDesc: r.shortDesc,
+          }
+        : {
+            kind: r.kind,
+            label: r.label,
+            shortDesc: r.shortDesc,
+            defaultDiameter: r.defaultDiameter,
+            minDiameter: r.min,
+            maxDiameter: r.max,
+            step: r.step,
+            defaultColor: r.defaultColor,
+            minBendFactor: r.minBendFactor,
+            recommendedMinBendMm: routeBendLimit(r.kind, r.defaultDiameter),
+            fittingLabel: r.fittingLabel,
+          },
+    )
     return {
       primitives: serializeCatalog(PRIMITIVE_CATALOG),
       objects: serializeCatalog(OBJECT_CATALOG),
-      routes: ROUTE_CATALOG.map((r) => ({
-        kind: r.kind,
-        label: r.label,
-        shortDesc: r.shortDesc,
-        defaultDiameter: r.defaultDiameter,
-        minDiameter: r.min,
-        maxDiameter: r.max,
-        step: r.step,
-        defaultColor: r.defaultColor,
-        minBendFactor: r.minBendFactor,
-        recommendedMinBendMm: routeBendLimit(r.kind, r.defaultDiameter),
-        fittingLabel: r.fittingLabel,
+      routes,
+    }
+  }
+
+  if (method === 'list_templates') {
+    return {
+      templates: templates.map((t) => ({
+        id: t.id,
+        name: t.name,
+        partsCount: t.parts.length,
+        objectsCount: (t.objects ?? []).length,
+        groupsCount: Object.keys(t.groups).length,
+        routesCount: t.parts.filter((pt) => Boolean(pt.route)).length,
       })),
     }
   }
@@ -455,10 +625,31 @@ async function executeMcpMethod(
 
   if (method === 'create_project') {
     const name = typeof params.name === 'string' && params.name.trim() ? params.name.trim() : 'Новый карт'
-    const proj = empty(name)
+    let proj: Project
+    let templateId: string | undefined
+    if (typeof params.templateId === 'string' && params.templateId.trim()) {
+      const q = params.templateId.trim()
+      const tpl = templates.find((t) => t.id === q || t.name.toLowerCase() === q.toLowerCase())
+      if (!tpl) throw Error('Шаблон не найден')
+      templateId = tpl.id
+      proj = { ...structuredClone(tpl), id: uid(), name, date: Date.now(), star: false }
+    } else {
+      proj = empty(name)
+    }
     app.createProject(proj)
     await waitForEditor(app, proj.id)
-    return { id: proj.id, name: proj.name, opened: true }
+    return {
+      id: proj.id,
+      name: proj.name,
+      opened: true,
+      ...(templateId
+        ? {
+            templateId,
+            partsCount: proj.parts.length,
+            objectsCount: (proj.objects ?? []).length,
+          }
+        : {}),
+    }
   }
 
   if (method === 'open_project') {
@@ -491,12 +682,46 @@ async function executeMcpMethod(
     return {
       id: p.id,
       name: p.name,
+      date: p.date,
       groups: p.groups,
       joints: p.joints ?? [],
       pins: p.pins ?? [],
+      links: p.links ?? [],
       parts: p.parts,
       objects: p.objects ?? [],
     }
+  }
+
+  if (method === 'apply_geometry') {
+    if (params.projectId !== p.id || params.date !== p.date) throw Error('Проект изменился. Повторите get_project.')
+    const updates = params.updates as { id: string; pos?: Coord; rot?: Coord; params?: Record<string, number>; pts?: Coord[] }[]
+    if (!Array.isArray(updates)) throw Error('Ожидается список правок')
+    const edits = new Map(updates.map((u) => [u.id, u]))
+    if (edits.size !== updates.length) throw Error('Повторяющийся id')
+    const objects = (p.objects ?? []).map((o) => {
+      const u = edits.get(o.id)
+      if (!u) return o
+      edits.delete(o.id)
+      const next = { ...o, pos: u.pos ?? o.pos, rot: u.rot ?? o.rot, params: { ...o.params, ...u.params } }
+      if (u.pts || !validSceneObject(next) || validateObjectParams(o.type, next.params)) throw Error(o.name)
+      return next
+    })
+    const parts = p.parts.map((pt) => {
+      const u = edits.get(pt.id)
+      if (!u) return pt
+      edits.delete(pt.id)
+      if (!Array.isArray(u.pts) || u.pts.length !== pt.pts.length || !validPart({ ...pt, pts: u.pts })) throw Error(pt.name)
+      return { ...pt, pts: u.pts }
+    })
+    if (edits.size) throw Error('Не найдена деталь')
+    let links = p.links ?? []
+    if (params.links !== undefined) {
+      if (!Array.isArray(params.links)) throw Error('Ожидается список связей')
+      links = sanitizeObjectLinks(objects, parts, params.links)
+      if (links.length !== params.links.length) throw Error('Недопустимые связи')
+    }
+    editor.commit({ objects, parts, links })
+    return { updated: updates.length, links: links.length }
   }
 
   if (method === 'get_report') {
@@ -650,7 +875,11 @@ async function executeMcpMethod(
     if (!validPart(updated)) throw Error('Некорректные параметры после обновления')
     const mapped = p.parts.map((x) => (x.id === target.id ? updated : x))
     const synced = syncAll(mapped, p.parts, p.pins, new Set([target.id]))
-    editor.commit({ parts: synced, groups })
+    const objs = p.objects ?? []
+    const nextObjs = p.links?.length
+      ? syncObjectLinks(objs, objs, synced, p.parts, p.links, new Set(), new Set([target.id]))
+      : objs
+    editor.commit({ parts: synced, ...(nextObjs !== objs ? { objects: nextObjs } : {}), groups })
     editor.notify('MCP: обновлена деталь «' + updated.name + '»')
     return { id: updated.id, name: updated.name }
   }
@@ -672,7 +901,30 @@ async function executeMcpMethod(
     const normParams = normalizeObjectParams(type, rawParams)
     const paramErr = validateObjectParams(type, normParams)
     if (paramErr) throw Error(paramErr)
-    const obj = createSceneObject(type, existing, {
+    const resolveSourceIds = (idsArg: unknown, namesArg: unknown): string[] | undefined => {
+      const out: string[] = []
+      const seen = new Set<string>()
+      const addId = (id: string) => {
+        if (!seen.has(id) && p.parts.some((pt) => pt.id === id)) {
+          seen.add(id)
+          out.push(id)
+        }
+      }
+      if (Array.isArray(idsArg)) {
+        for (const id of idsArg) if (typeof id === 'string') addId(id)
+      }
+      if (Array.isArray(namesArg)) {
+        for (const name of namesArg) {
+          if (typeof name === 'string') {
+            const pt = p.parts.find((x) => x.name === name)
+            if (pt) addId(pt.id)
+          }
+        }
+      }
+      return out.length ? out : undefined
+    }
+    const sourcePartIds = resolveSourceIds(params.sourcePartIds, params.sourcePartNames)
+    let obj = createSceneObject(type, existing, {
       name: typeof params.name === 'string' ? params.name : undefined,
       pos: Array.isArray(params.pos) ? (params.pos as Coord) : undefined,
       rot: Array.isArray(params.rot) ? (params.rot as Coord) : undefined,
@@ -680,11 +932,77 @@ async function executeMcpMethod(
       color: typeof params.color === 'string' ? params.color : undefined,
       opacity: typeof params.opacity === 'number' ? params.opacity : undefined,
       group: groupId,
+      sourcePartIds,
     })
+    if (twoPoint(obj) && Array.isArray(params.endpoints) && params.endpoints.length === 2) {
+      const [e0, e1] = params.endpoints as [Coord, Coord]
+      obj = fitEnds(obj, new Vector3(...e0), new Vector3(...e1))
+    }
+    if (obj.type === 'skid_plate' && obj.sourcePartIds?.length) {
+      const fr = resolveSkidPlateFrame(obj, p.parts)
+      obj.pos = fr.origin
+      obj.rot = fr.rot
+    }
     if (!validSceneObject(obj)) throw Error(`Некорректные параметры объекта «${obj.name}»`)
+    let allObjs = [...existing, obj]
+    let nextLinks = p.links
+    const lt =
+      params.linkTo && typeof params.linkTo === 'object' && !Array.isArray(params.linkTo)
+        ? (params.linkTo as Record<string, unknown>)
+        : null
+    if (lt && obj.type !== 'skid_plate') {
+      const targetKind: 'object' | 'part' = lt.kind === 'part' ? 'part' : 'object'
+      const targetObj =
+        targetKind === 'object'
+          ? existing.find((x) => (typeof lt.id === 'string' && x.id === lt.id) || (typeof lt.name === 'string' && x.name === lt.name))
+          : undefined
+      const targetPart =
+        targetKind === 'part' || (!targetObj && (lt.partId || lt.partName || lt.kind !== 'object'))
+          ? p.parts.find(
+              (pt) =>
+                (typeof (lt.partId ?? lt.id) === 'string' && pt.id === (lt.partId ?? lt.id)) ||
+                (typeof (lt.partName ?? lt.name) === 'string' && pt.name === (lt.partName ?? lt.name)),
+            )
+          : undefined
+      const finalKind: 'object' | 'part' | null = targetObj ? 'object' : targetPart ? 'part' : null
+      const finalId = targetObj?.id ?? targetPart?.id
+      if (!finalKind || !finalId) throw Error('Целевой элемент для linkTo не найден')
+
+      if (typeof lt.fromNode === 'string' && lt.toNode !== undefined) {
+        const toNodeVal: string | number =
+          finalKind === 'part' && lt.toNode !== 'mid' ? Number(lt.toNode) : (lt.toNode as string | number)
+        const toNode: ObjectLinkNode = { kind: finalKind, id: finalId, node: toNodeVal }
+        const fromNode: ObjectLinkNode = { kind: 'object', id: obj.id, node: lt.fromNode }
+        if (lt.snap !== false) {
+          const fromPos = resolveLinkNodePos(fromNode, allObjs, p.parts)
+          const toPos = resolveLinkNodePos(toNode, allObjs, p.parts)
+          if (fromPos && toPos) {
+            obj.pos = [
+              obj.pos[0] + (toPos.x - fromPos.x),
+              obj.pos[1] + (toPos.y - fromPos.y),
+              obj.pos[2] + (toPos.z - fromPos.z),
+            ]
+          }
+        }
+        nextLinks = addObjectLink(nextLinks, fromNode, toNode)
+      } else {
+        const snapped = snapAndLinkObjects(obj, finalKind, finalId, allObjs, p.parts, nextLinks)
+        if (snapped) {
+          if (lt.snap !== false) {
+            obj.pos = [
+              obj.pos[0] + snapped.delta.x,
+              obj.pos[1] + snapped.delta.y,
+              obj.pos[2] + snapped.delta.z,
+            ]
+          }
+          nextLinks = snapped.links
+        }
+      }
+    }
+
     const added: SceneObject[] = [obj]
     let twinId: string | undefined
-    if (params.mirrorAxis === 0 || params.mirrorAxis === 1 || params.mirrorAxis === 2) {
+    if (!obj.sourcePartIds?.length && (params.mirrorAxis === 0 || params.mirrorAxis === 1 || params.mirrorAxis === 2)) {
       const origin: Coord = Array.isArray(params.mirrorOrigin) ? (params.mirrorOrigin as Coord) : [0, 0, 0]
       const twin = mirrorSceneObject(obj, params.mirrorAxis, origin)
       if (twin && validSceneObject(twin)) {
@@ -694,10 +1012,19 @@ async function executeMcpMethod(
         twinId = twin.id
       }
     }
-    editor.commit({ objects: [...existing, ...added], groups })
+    allObjs = [...existing, ...added]
+    const cleanLinks = nextLinks ? sanitizeObjectLinks(allObjs, p.parts, nextLinks) : p.links
+    editor.commit({ objects: allObjs, groups, ...(cleanLinks !== p.links ? { links: cleanLinks } : {}) })
     editor.select(new Set([obj.id]))
     editor.notify('MCP: добавлен объект «' + obj.name + '»')
-    return { id: obj.id, name: obj.name, category: obj.category, type: obj.type, twinId }
+    return {
+      id: obj.id,
+      name: obj.name,
+      category: obj.category,
+      type: obj.type,
+      twinId,
+      linksAdded: (cleanLinks?.length ?? 0) - (p.links?.length ?? 0),
+    }
   }
 
   if (method === 'update_object') {
@@ -719,7 +1046,32 @@ async function executeMcpMethod(
     const normParams = normalizeObjectParams(target.type, rawParams)
     const paramErr = validateObjectParams(target.type, normParams)
     if (paramErr) throw Error(paramErr)
-    const updated: SceneObject = {
+    let nextSourceIds = target.sourcePartIds
+    if (params.sourcePartIds !== undefined || params.sourcePartNames !== undefined) {
+      const out: string[] = []
+      const seen = new Set<string>()
+      if (Array.isArray(params.sourcePartIds)) {
+        for (const id of params.sourcePartIds) {
+          if (typeof id === 'string' && !seen.has(id) && p.parts.some((pt) => pt.id === id)) {
+            seen.add(id)
+            out.push(id)
+          }
+        }
+      }
+      if (Array.isArray(params.sourcePartNames)) {
+        for (const name of params.sourcePartNames) {
+          if (typeof name === 'string') {
+            const pt = p.parts.find((x) => x.name === name)
+            if (pt && !seen.has(pt.id)) {
+              seen.add(pt.id)
+              out.push(pt.id)
+            }
+          }
+        }
+      }
+      nextSourceIds = out.length ? out : undefined
+    }
+    let updated: SceneObject = {
       ...target,
       name: typeof params.name === 'string' && params.name.trim() ? params.name.trim() : target.name,
       pos: Array.isArray(params.pos) ? (params.pos as Coord) : target.pos,
@@ -736,10 +1088,29 @@ async function executeMcpMethod(
             : target.opacity,
       group: groupId,
       hidden: typeof params.hidden === 'boolean' ? params.hidden : target.hidden,
+      sourcePartIds: nextSourceIds,
+    }
+    if (twoPoint(updated) && Array.isArray(params.endpoints) && params.endpoints.length === 2) {
+      const [e0, e1] = params.endpoints as [Coord, Coord]
+      updated = fitEnds(updated, new Vector3(...e0), new Vector3(...e1))
+    }
+    if (updated.type === 'skid_plate' && updated.sourcePartIds?.length) {
+      const fr = resolveSkidPlateFrame(updated, p.parts)
+      updated.pos = fr.origin
+      updated.rot = fr.rot
     }
     if (!validSceneObject(updated)) throw Error('Некорректные параметры объекта после обновления')
     const mapped = existing.map((o) => (o.id === target.id ? updated : o))
-    const synced = syncObjectMirrors(mapped, new Set([target.id]))
+    const mirrored = syncObjectMirrors(mapped, new Set([target.id]))
+    const synced = syncObjectLinks(
+      mirrored,
+      existing,
+      p.parts,
+      p.parts,
+      p.links,
+      new Set([target.id]),
+      new Set(),
+    )
     editor.commit({ objects: synced, groups })
     editor.notify('MCP: обновлён объект «' + updated.name + '»')
     return { id: updated.id, name: updated.name }
@@ -759,9 +1130,13 @@ async function executeMcpMethod(
       }
     }
     if (!ids.size && !objIds.size) throw Error('Не найдено деталей для удаления')
+    const remainingParts = p.parts.filter((x) => !ids.has(x.id))
     editor.commit({
-      parts: p.parts.filter((x) => !ids.has(x.id)),
-      objects: objs.filter((o) => !objIds.has(o.id)),
+      parts: remainingParts,
+      objects: sanitizeObjectSourceParts(
+        objs.filter((o) => !objIds.has(o.id)),
+        remainingParts,
+      ),
     })
     editor.select(new Set())
     editor.notify('MCP: удалено элементов: ' + (ids.size + objIds.size))
@@ -904,33 +1279,205 @@ async function executeMcpMethod(
     const tol = typeof params.tol === 'number' ? params.tol : 1.0
     const hasScope = Boolean(params.ids || params.names || params.group)
     const scope = hasScope ? resolvePartIds(p, params.ids, params.names, params.group) : undefined
+    const objScope = hasScope ? resolveObjectIds(p, params.ids, params.names, params.group) : undefined
     const res = autoPinParts(p.parts, p.pins, tol, scope)
     const totalBoundNodes = res.pins.reduce((s, g) => s + g.nodes.length, 0)
-    editor.commit({ parts: res.parts, pins: res.pins.length ? res.pins : undefined })
-    editor.notify(`MCP: авто-привязка узлов (${res.pins.length} групп)`)
+    const objTol = typeof params.objectTol === 'number' ? params.objectTol : 60
+    const objLinkRes = autoBindObjectLinks(
+      p.objects ?? [],
+      res.parts,
+      p.links,
+      objTol,
+      hasScope ? objScope : undefined,
+    )
+    editor.commit({
+      parts: res.parts,
+      pins: res.pins.length ? res.pins : undefined,
+      links: objLinkRes.links.length ? objLinkRes.links : undefined,
+    })
+    editor.notify(`MCP: авто-привязка (${res.pins.length} групп, ${objLinkRes.links.length} связей объектов)`)
     return {
       pinGroupsCount: res.pins.length,
       totalBoundNodes,
       newlyPinnedGroups: res.newlyPinnedGroups,
+      objectLinksCount: objLinkRes.links.length,
+      newlyLinkedObjects: objLinkRes.summary,
     }
   }
 
   if (method === 'unpin_nodes') {
     if (params.all === true) {
-      editor.commit({ pins: undefined })
-      editor.notify('MCP: все привязки узлов сняты')
-      return { pinGroupsCount: 0 }
+      editor.commit({ pins: undefined, links: undefined })
+      editor.notify('MCP: все привязки узлов и связей сняты')
+      return { pinGroupsCount: 0, objectLinksCount: 0 }
     }
     const ids = resolvePartIds(p, params.ids, params.names, params.group)
-    if (!ids.size) throw Error('Укажите детали для снятия привязки или all=true')
+    const objIds = resolveObjectIds(p, params.ids, params.names, params.group)
+    if (!ids.size && !objIds.size) throw Error('Укажите детали для снятия привязки или all=true')
     const singleNode =
       ids.size === 1 && typeof params.nodeIndex === 'number'
         ? { part: [...ids][0], index: params.nodeIndex }
         : undefined
-    const nextPins = unbindPins(p.pins, ids, singleNode)
-    editor.commit({ pins: nextPins.length ? nextPins : undefined })
+    const nextPins = ids.size ? unbindPins(p.pins, ids, singleNode) : (p.pins ?? [])
+    const combinedUnlink = new Set([...ids, ...objIds])
+    const nextLinks = singleNode ? (p.links ?? []) : unbindObjectLinks(p.links, combinedUnlink)
+    editor.commit({
+      pins: nextPins.length ? nextPins : undefined,
+      links: nextLinks.length ? nextLinks : undefined,
+    })
     editor.notify('MCP: привязка разделена')
-    return { pinGroupsCount: nextPins.length }
+    return { pinGroupsCount: nextPins.length, objectLinksCount: nextLinks.length }
+  }
+
+  if (method === 'link_objects') {
+    const objs = p.objects ?? []
+    const srcObj = findObject(
+      p,
+      typeof params.sourceId === 'string' ? params.sourceId : undefined,
+      typeof params.sourceName === 'string' ? params.sourceName : undefined,
+    )
+    if (!srcObj) throw Error('Исходный объект не найден')
+    if (srcObj.type === 'skid_plate') throw Error('Защитная пластина привязывается через sourcePartIds / sourcePartNames')
+
+    let targetKind: 'object' | 'part' | null =
+      params.targetKind === 'part' ? 'part' : params.targetKind === 'object' ? 'object' : null
+    const tObj =
+      targetKind !== 'part'
+        ? findObject(
+            p,
+            typeof params.targetId === 'string' ? params.targetId : undefined,
+            typeof params.targetName === 'string' ? params.targetName : undefined,
+          )
+        : undefined
+    const tPart =
+      !tObj
+        ? findPart(
+            p,
+            typeof params.targetId === 'string' ? params.targetId : undefined,
+            typeof params.targetName === 'string' ? params.targetName : undefined,
+          )
+        : undefined
+    if (tObj) targetKind = 'object'
+    else if (tPart) targetKind = 'part'
+    else throw Error('Целевой объект или линия рамы не найдены')
+    const targetId = tObj?.id ?? tPart!.id
+
+    let nextObjects = objs
+    let nextLinks = p.links ?? []
+    let fromLabel = ''
+    let toLabel = ''
+    const targetName = tObj?.name ?? tPart!.name
+
+    if (typeof params.sourceNode === 'string' && params.targetNode !== undefined) {
+      fromLabel = params.sourceNode
+      const toNodeVal: string | number =
+        targetKind === 'part' && params.targetNode !== 'mid'
+          ? Number(params.targetNode)
+          : (params.targetNode as string | number)
+      toLabel = targetKind === 'part' ? (toNodeVal === 'mid' ? 'Середина' : `Узел ${Number(toNodeVal) + 1}`) : String(toNodeVal)
+      const aNode: ObjectLinkNode = { kind: 'object', id: srcObj.id, node: fromLabel }
+      const bNode: ObjectLinkNode = { kind: targetKind, id: targetId, node: toNodeVal }
+      if (params.snap !== false) {
+        const pa = resolveLinkNodePos(aNode, nextObjects, p.parts)
+        const pb = resolveLinkNodePos(bNode, nextObjects, p.parts)
+        if (!pa || !pb) throw Error('Указанный узел не найден')
+        const delta = pb.sub(pa)
+        const moved = nextObjects.map((o) =>
+          o.id === srcObj.id
+            ? { ...o, pos: [o.pos[0] + delta.x, o.pos[1] + delta.y, o.pos[2] + delta.z] as Coord }
+            : o,
+        )
+        const mirrored = syncObjectMirrors(moved, new Set([srcObj.id]))
+        nextObjects = syncObjectLinks(
+          mirrored,
+          nextObjects,
+          p.parts,
+          p.parts,
+          nextLinks,
+          new Set([srcObj.id]),
+          new Set(),
+        )
+      }
+      nextLinks = addObjectLink(nextLinks, aNode, bNode)
+    } else {
+      const res = snapAndLinkObjects(srcObj, targetKind, targetId, objs, p.parts, nextLinks)
+      if (!res) throw Error('Не удалось подобрать совместимые узлы для привязки')
+      fromLabel = res.fromLabel
+      toLabel = res.toLabel
+      if (params.snap !== false) {
+        const moved = objs.map((o) =>
+          o.id === srcObj.id
+            ? {
+                ...o,
+                pos: [o.pos[0] + res.delta.x, o.pos[1] + res.delta.y, o.pos[2] + res.delta.z] as Coord,
+              }
+            : o,
+        )
+        const mirrored = syncObjectMirrors(moved, new Set([srcObj.id]))
+        nextObjects = syncObjectLinks(
+          mirrored,
+          objs,
+          p.parts,
+          p.parts,
+          res.links,
+          new Set([srcObj.id]),
+          new Set(),
+        )
+      }
+      nextLinks = res.links
+    }
+
+    if (params.bindMirrors !== false && srcObj.mirror) {
+      const toNodeVal: string | number =
+        targetKind === 'part' && toLabel === 'Середина'
+          ? 'mid'
+          : targetKind === 'part' && typeof params.targetNode === 'number'
+            ? params.targetNode
+            : toLabel
+      if (tObj?.mirror) {
+        nextLinks = addObjectLink(
+          nextLinks,
+          { kind: 'object', id: srcObj.mirror.peer, node: fromLabel },
+          { kind: 'object', id: tObj.mirror.peer, node: toNodeVal },
+        )
+      } else if (tPart?.mirror) {
+        nextLinks = addObjectLink(
+          nextLinks,
+          { kind: 'object', id: srcObj.mirror.peer, node: fromLabel },
+          { kind: 'part', id: tPart.mirror.peer, node: toNodeVal },
+        )
+      }
+    }
+
+    const cleanLinks = sanitizeObjectLinks(nextObjects, p.parts, nextLinks)
+    editor.commit({ objects: nextObjects, links: cleanLinks.length ? cleanLinks : undefined })
+    editor.notify(`MCP: связано «${srcObj.name}» (${fromLabel}) ↔ «${targetName}» (${toLabel})`)
+    return {
+      source: { id: srcObj.id, name: srcObj.name, node: fromLabel },
+      target: { kind: targetKind, id: targetId, name: targetName, node: toLabel },
+      objectLinksCount: cleanLinks.length,
+    }
+  }
+
+  if (method === 'unlink_objects') {
+    if (params.all === true) {
+      editor.commit({ links: undefined })
+      editor.notify('MCP: все связи объектов сняты')
+      return { objectLinksCount: 0 }
+    }
+    let nextLinks = p.links ?? []
+    if (typeof params.linkId === 'string') {
+      nextLinks = removeObjectLink(nextLinks, params.linkId)
+    } else {
+      const ids = resolvePartIds(p, params.ids, params.names, params.group)
+      const objIds = resolveObjectIds(p, params.ids, params.names, params.group)
+      const combined = new Set([...ids, ...objIds])
+      if (!combined.size) throw Error('Укажите linkId, ids/names или all=true')
+      nextLinks = unbindObjectLinks(nextLinks, combined)
+    }
+    editor.commit({ links: nextLinks.length ? nextLinks : undefined })
+    editor.notify('MCP: связи объектов обновлены')
+    return { objectLinksCount: nextLinks.length }
   }
 
   if (method === 'join_parts') {
@@ -1113,12 +1660,13 @@ async function executeMcpMethod(
     }
     const synced = syncAll(nextParts, p.parts, p.pins, ids)
     const objs = p.objects ?? []
-    const nextObjs = objIds.size
+    const mirroredObjs = objIds.size
       ? syncObjectMirrors(
           transformSceneObjects(objs, objIds, offset, new Vector3(), axisVec, degrees),
           objIds,
         )
       : objs
+    const nextObjs = syncObjectLinks(mirroredObjs, objs, synced, p.parts, p.links, objIds, ids)
     editor.commit({ parts: synced, objects: nextObjs })
     editor.notify(`MCP: трансформировано элементов: ${ids.size + objIds.size}`)
     return { updatedCount: ids.size + objIds.size }
@@ -1199,9 +1747,10 @@ async function executeMcpMethod(
     const visibleObjects = (p.objects ?? []).filter((o) => !o.hidden)
     const r1 = (n: number) => Math.round(n * 10) / 10
     const objectBounds = (o: SceneObject) => {
-      const [sx, sy, sz] = objectSize(o)
-      const q = objectQuaternion(o.rot)
-      const pos = new Vector3(...o.pos)
+      const fr = o.type === 'skid_plate' ? resolveSkidPlateFrame(o, p.parts) : null
+      const [sx, sy, sz] = fr ? fr.size : objectSize(o, p.parts)
+      const q = objectQuaternion(fr ? fr.rot : o.rot)
+      const pos = new Vector3(...(fr ? fr.origin : o.pos))
       const min = [Infinity, Infinity, Infinity]
       const max = [-Infinity, -Infinity, -Infinity]
       const v = new Vector3()
@@ -1287,17 +1836,25 @@ async function executeMcpMethod(
 
     const objectsInfo = visibleObjects.map((o) => {
       const b = objectBounds(o)
+      const fr = o.type === 'skid_plate' ? resolveSkidPlateFrame(o, p.parts) : null
+      const sourcePartNames = o.sourcePartIds?.length
+        ? o.sourcePartIds
+            .map((pid) => p.parts.find((pt) => pt.id === pid)?.name)
+            .filter((n): n is string => Boolean(n))
+        : undefined
       return {
         id: o.id,
         name: o.name,
         category: o.category,
         type: o.type,
-        pos: o.pos,
-        rot: o.rot,
+        pos: fr ? fr.origin.map(r1) : o.pos,
+        rot: fr ? fr.rot : o.rot,
+        orientation: objectWorldOrientation(o, p.parts),
         sizeMm: b.size.map(r1),
         bboxMm: { min: b.min.map(r1), max: b.max.map(r1) },
         params: o.params,
-        snapPoints: objectSnapPoints(o).map((sp) => ({
+        ...(o.sourcePartIds?.length ? { sourcePartIds: o.sourcePartIds, sourcePartNames } : {}),
+        snapPoints: objectSnapPoints(o, p.parts).map((sp) => ({
           label: sp.label,
           point: [r1(sp.point.x), r1(sp.point.y), r1(sp.point.z)],
         })),
@@ -1318,6 +1875,21 @@ async function executeMcpMethod(
       }
     })
 
+    const linksInfo = (p.links ?? []).map((l) => {
+      const labelOf = (n: ObjectLinkNode) => {
+        if (n.kind === 'object') {
+          return { kind: n.kind, id: n.id, name: (p.objects ?? []).find((x) => x.id === n.id)?.name ?? n.id, node: n.node }
+        }
+        return {
+          kind: n.kind,
+          id: n.id,
+          name: p.parts.find((x) => x.id === n.id)?.name ?? n.id,
+          node: n.node === 'mid' ? 'mid' : n.node,
+        }
+      }
+      return { id: l.id, a: labelOf(l.a), b: labelOf(l.b) }
+    })
+
     return {
       projectId: p.id,
       projectName: p.name,
@@ -1332,6 +1904,10 @@ async function executeMcpMethod(
         groupsCount: (p.pins ?? []).length,
         totalBoundNodes: (p.pins ?? []).reduce((s, g) => s + g.nodes.length, 0),
       },
+      objectLinks: {
+        count: linksInfo.length,
+        links: linksInfo,
+      },
       overallBboxMm: bboxOf(visible, visibleObjects),
       groupsBboxMm: groupsBbox,
       ...(objectsInfo.length ? { objects: objectsInfo } : {}),
@@ -1341,9 +1917,73 @@ async function executeMcpMethod(
         rulesCount: p.joints?.length ?? 0,
         ...cad,
       },
+      kinematics: editor.getKinematics(),
       midSpanCrossingsCount: midCrossings.length,
       midSpanCrossings: midCrossings,
       ...(pairs ? { measurements: pairs } : {}),
+    }
+  }
+
+  if (method === 'set_kinematics') {
+    const r1 = (n: number) => Math.round(n * 10) / 10
+    const enabled = typeof params.enabled === 'boolean' ? params.enabled : true
+    const patch: Partial<KinematicsConfig> & { openPanel?: boolean } = {
+      enabled,
+      openPanel: enabled,
+    }
+    if (typeof params.frontLeft === 'number') patch.frontLeft = params.frontLeft
+    if (typeof params.frontRight === 'number') patch.frontRight = params.frontRight
+    if (typeof params.rearLeft === 'number') patch.rearLeft = params.rearLeft
+    if (typeof params.rearRight === 'number') patch.rearRight = params.rearRight
+    if (typeof params.rearSwingarm === 'number') {
+      patch.rearLeft = params.rearSwingarm
+      patch.rearRight = params.rearSwingarm
+    }
+    if (typeof params.linkFront === 'boolean') patch.linkFront = params.linkFront
+    if (typeof params.linkRear === 'boolean') patch.linkRear = params.linkRear
+    if (!enabled) {
+      patch.frontLeft = 0
+      patch.frontRight = 0
+      patch.rearLeft = 0
+      patch.rearRight = 0
+    }
+    const nextCfg = editor.setKinematics(patch)
+    const origObjs = p.objects ?? []
+    const res = solveSuspensionKinematics(origObjs, p.parts, p.links, nextCfg)
+    const origById = new Map(origObjs.map((o) => [o.id, o]))
+    const movedObjects = res.objects
+      .filter((o) => {
+        const prev = origById.get(o.id)
+        if (!prev) return false
+        return (
+          Math.abs(o.pos[0] - prev.pos[0]) > 1e-3 ||
+          Math.abs(o.pos[1] - prev.pos[1]) > 1e-3 ||
+          Math.abs(o.pos[2] - prev.pos[2]) > 1e-3 ||
+          Math.abs(o.rot[0] - prev.rot[0]) > 1e-3 ||
+          Math.abs(o.rot[1] - prev.rot[1]) > 1e-3 ||
+          Math.abs(o.rot[2] - prev.rot[2]) > 1e-3
+        )
+      })
+      .map((o) => {
+        const prev = origById.get(o.id)!
+        return {
+          id: o.id,
+          name: o.name,
+          type: o.type,
+          pos: o.pos.map(r1),
+          rot: o.rot.map(r1),
+          deltaPosMm: [
+            r1(o.pos[0] - prev.pos[0]),
+            r1(o.pos[1] - prev.pos[1]),
+            r1(o.pos[2] - prev.pos[2]),
+          ],
+        }
+      })
+    return {
+      enabled: nextCfg.enabled,
+      config: nextCfg,
+      telemetry: res.telemetry,
+      movedObjects,
     }
   }
 
@@ -1372,7 +2012,213 @@ async function executeMcpMethod(
     }
   }
 
+  if (method === 'get_inspection') {
+    return editor.inspection()
+  }
+
+  if (method === 'set_section') {
+    editor.section(params as McpSectionParams)
+    editor.notify('MCP: обновлено сечение')
+    return editor.inspection()
+  }
+
+  if (method === 'set_timeline') {
+    editor.timeline(params as McpTimelineParams)
+    editor.notify(params.close ? 'MCP: инспекция закрыта' : 'MCP: обновлён таймлайн')
+    return editor.inspection()
+  }
+
+  if (method === 'get_drive') {
+    const hasFilter = typeof params.id === 'string' || typeof params.name === 'string'
+    const target = hasFilter
+      ? findObject(
+          p,
+          typeof params.id === 'string' ? params.id : undefined,
+          typeof params.name === 'string' ? params.name : undefined,
+        )
+      : undefined
+    if (hasFilter && !target) throw Error('Цепь или звезда не найдена')
+    const kin = editor.getKinematics()
+    const objs =
+      params.inspectionPose === true && kin.enabled
+        ? solveSuspensionKinematics(p.objects ?? [], p.parts, p.links, kin).objects
+        : (p.objects ?? [])
+    return driveInfo(objs, p.links ?? [], target?.id)
+  }
+
+  if (method === 'bind_drive') {
+    const res = bindDrive(p, params)
+    if (params.preview !== true) {
+      editor.commit({ objects: res.objects, links: res.links.length ? res.links : undefined })
+      editor.notify('MCP: обновлена привязка привода')
+    }
+    return { preview: Boolean(params.preview), ...driveInfo(res.objects, res.links, String(params.id)) }
+  }
+
+  if (method === 'bind_endpoint') {
+    const nextLinks = bindEndpoint(p, params)
+    editor.commit({ links: nextLinks.length ? nextLinks : undefined })
+    editor.notify(
+      params.objectId === null ? 'MCP: конец тяги/шланга отвязан' : 'MCP: конец тяги/шланга привязан',
+    )
+    return {
+      partId: String(params.partId),
+      end: String(params.end),
+      objectId: params.objectId ?? null,
+      node: params.objectId === null ? null : String(params.node),
+      objectLinksCount: nextLinks.length,
+    }
+  }
+
+  if (method === 'fillet_corner') {
+    const target = findPart(
+      p,
+      typeof params.id === 'string' ? params.id : undefined,
+      typeof params.name === 'string' ? params.name : undefined,
+    )
+    if (!target) throw Error('Деталь не найдена')
+    const mode: CornerMode =
+      params.mode === 'chamfer' || params.mode === 'cut' ? params.mode : 'fillet'
+    const res = editor.fillet(
+      target,
+      Number(params.nodeIndex),
+      typeof params.peerId === 'string' ? params.peerId : undefined,
+      typeof params.radius === 'number' ? params.radius : undefined,
+      {
+        mode,
+        distance: typeof params.distance === 'number' ? params.distance : undefined,
+        depth: typeof params.depth === 'number' ? params.depth : undefined,
+        cap: typeof params.cap === 'boolean' ? params.cap : undefined,
+        clear: typeof params.clear === 'boolean' ? params.clear : undefined,
+      },
+    )
+    if (res.applied) {
+      const verb =
+        mode === 'chamfer' ? 'срезан фаской угол' : mode === 'cut' ? 'обрезан выступ угла' : 'скруглён угол'
+      editor.notify(`MCP: ${verb} «${target.name}»`)
+    }
+    return res
+  }
+
+  if (method === 'edit_path') {
+    const target = findPart(
+      p,
+      typeof params.id === 'string' ? params.id : undefined,
+      typeof params.name === 'string' ? params.name : undefined,
+    )
+    if (!target) throw Error('Контур не найден')
+    const res = editPath(p, target, Number(params.nodeIndex), params.action)
+    editor.commit({
+      parts: res.parts,
+      links: res.links?.length ? res.links : undefined,
+      pins: res.pins?.length ? res.pins : undefined,
+    })
+    editor.notify('MCP: обновлён контур «' + target.name + '»')
+    return {
+      id: target.id,
+      name: target.name,
+      action: params.action,
+      ptsCount: res.parts.find((x) => x.id === target.id)!.pts.length,
+    }
+  }
+
+  if (method === 'set_visibility') {
+    const visible = Boolean(params.visible)
+    const hidden = !visible
+    const all = params.all === true
+    const partIds = all ? new Set(p.parts.map((x) => x.id)) : resolvePartIds(p, params.ids, params.names, params.group)
+    const objIds = all
+      ? new Set((p.objects ?? []).map((o) => o.id))
+      : resolveObjectIds(p, params.ids, params.names, params.group)
+    if (!all && !partIds.size && !objIds.size) {
+      throw Error('Укажите ids, names, group или all: true')
+    }
+    const parts = p.parts.map((x) => (partIds.has(x.id) ? { ...x, hidden: hidden || undefined } : x))
+    const objects = (p.objects ?? []).map((o) => (objIds.has(o.id) ? { ...o, hidden: hidden || undefined } : o))
+    editor.commit({ parts, ...(p.objects ? { objects } : {}) })
+    if (hidden) {
+      const hiddenSet = new Set([...partIds, ...objIds])
+      const curSel = editor.workspace({}).selection
+      const nextSel = curSel.filter((id) => !hiddenSet.has(id))
+      if (nextSel.length !== curSel.length) editor.select(new Set(nextSel))
+    }
+    editor.notify(visible ? 'MCP: элементы показаны' : 'MCP: элементы скрыты')
+    return { visible, updatedParts: partIds.size, updatedObjects: objIds.size }
+  }
+
+  if (method === 'edit_group') {
+    const gid = typeof params.group === 'string' ? resolveGroupLookup(p.groups, params.group.trim()) : undefined
+    if (!gid) throw Error('Группа не найдена')
+    if (params.action === 'rename') {
+      const newName = typeof params.name === 'string' ? params.name.trim() : ''
+      if (!newName) throw Error('Укажите новое название группы')
+      editor.commit({ groups: { ...p.groups, [gid]: newName } })
+      editor.notify(`MCP: группа переименована в «${newName}»`)
+      return { id: gid, name: newName, action: 'rename' }
+    }
+    if (params.action === 'dissolve') {
+      const previousName = p.groups[gid]
+      const groups = { ...p.groups }
+      delete groups[gid]
+      let releasedParts = 0
+      const parts = p.parts.map((x) => {
+        if (x.group !== gid) return x
+        releasedParts++
+        return { ...x, group: undefined }
+      })
+      let releasedObjects = 0
+      const objects = (p.objects ?? []).map((o) => {
+        if (o.group !== gid) return o
+        releasedObjects++
+        return { ...o, group: undefined }
+      })
+      editor.commit({ groups, parts, ...(p.objects ? { objects } : {}) })
+      editor.notify(`MCP: группа «${previousName}» расформирована`)
+      return { id: gid, previousName, action: 'dissolve', releasedParts, releasedObjects }
+    }
+    throw Error('Неизвестное действие для группы')
+  }
+
+  if (method === 'set_workspace') {
+    return editor.workspace(params as McpWorkspaceParams)
+  }
+
+  if (method === 'export') {
+    const format = String(params.format)
+    const wastePct = typeof params.wastePct === 'number' ? params.wastePct : 10
+    let filename: string
+    if (format === 'json') {
+      backup(p)
+      filename = p.name + '.kart.json'
+    } else if (format === 'step' || format === 'glb' || format === 'stl') {
+      await editor.exportModel(format)
+      filename = p.name + '.' + format
+    } else if (format === 'csv') {
+      const r = buildProjectReport(p, wastePct)
+      filename = p.name + '_otchet.csv'
+      download(new Blob([reportToCsv(r)], { type: 'text/csv;charset=utf-8' }), filename)
+    } else if (format === 'txt') {
+      const r = buildProjectReport(p, wastePct)
+      filename = p.name + '_otchet.txt'
+      download(new Blob([reportToText(p, r)], { type: 'text/plain;charset=utf-8' }), filename)
+    } else {
+      throw Error('Неподдерживаемый формат экспорта: ' + format)
+    }
+    editor.notify('MCP: экспорт ' + format.toUpperCase())
+    return { ok: true, format, filename }
+  }
+
   throw Error(`Неизвестная команда MCP: ${method}`)
+}
+
+function buildLiveCatalog() {
+  return {
+    objects: [...PRIMITIVE_CATALOG, ...OBJECT_CATALOG].map((e) => ({
+      type: e.type,
+      fields: e.fields.map((f) => [f.key, f.label, Boolean(f.integer)] as const),
+    })),
+    routes: [...ROUTE_KINDS],
+  }
 }
 
 function sanitizeResultForLog(result: unknown): { logged: unknown; imagePreview?: string } {
@@ -1432,6 +2278,7 @@ export function useAppMcpBridge(api: McpAppApi): {
           JSON.stringify({
             type: 'hello',
             info: { screen: active ? 'editor' : 'home', projectName: active?.name ?? null },
+            catalog: buildLiveCatalog(),
           }),
         )
       }

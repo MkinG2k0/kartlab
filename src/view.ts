@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { chainCircle, driveTarget, endPoints, fitEnds, twoPoint, endLabel } from './driveLinks'
+import { driveError } from './drive'
 import type { CutMesh } from './joints'
 import { fit, iso, lighting, member, release } from './mesh'
 import { mirrored, near, reversePath, toPath } from './pen'
@@ -28,6 +30,8 @@ import {
   vec,
   xyz,
   type Coord,
+  type ObjectLink,
+  type ObjectLinkNode,
   type Part,
   type PinGroup,
   type Profile,
@@ -35,16 +39,42 @@ import {
 } from './model'
 import {
   buildSceneObjectMesh,
+
   mirrorSceneObject,
   objectBasis,
+  objectSnapPoints,
   rollSceneObjects,
+
   syncObjectMirrors,
   transformSceneObjects,
 } from './sceneObjects'
+import {
+  addObjectLink,
+  connectedObjectIds,
+  findMagneticNodeSnap,
+  findMagneticObjectSnap,
+  linkedObjectNodes,
+  removeObjectNodeLinks,
+  syncObjectLinks,
+  syncLinkedEndpoints,
+  type MagneticSnapMatch,
+} from './objectLinks'
+import {
+  buildSectionContours,
+  computeModelBounds,
+  computeSectionPlane,
+  type SectionConfig,
+} from './inspection'
 
 export type Tool = 'select' | 'line' | 'curve' | 'measure' | 'pen' | 'place'
 export type GizmoSpace = 'world' | 'local' | 'ref'
 export type MoveTarget = 'part' | 'node'
+export type AssemblyVisualState = {
+  active: boolean
+  currentId?: string
+  doneIds: Set<string>
+  ghostFuture: boolean
+}
 export const planes = ['XY', 'XZ', 'YZ'] as const
 export type Plane = (typeof planes)[number]
 export const axes = ['X', 'Y', 'Z']
@@ -68,20 +98,38 @@ type State = Settings & {
   tool: Tool
   profile: Profile
   placing?: Omit<SceneObject, 'id' | 'pos'>
+  placingTwoPoint?: boolean
   symmetry: Symmetry
-  pickMode: '' | 'symmetry' | 'refEdge'
+  pickMode: '' | 'symmetry' | 'refEdge' | 'plateLines' | 'linkObject' | 'linkObjectKeepPos'
   gizmoSpace: GizmoSpace
   moveTarget: MoveTarget
   pins: PinGroup[]
+  links: ObjectLink[]
+  section?: SectionConfig
+  assembly?: AssemblyVisualState
+  onSectionOffset?: (offset: number) => void
+  inspectKinematics?: boolean
+  onWheelBump?: (wheelId: string, deltaZ: number, phase: 'start' | 'move' | 'end') => void
   select: (sel: Set<string>) => void
   add: (points: Coord[], knots?: Knot[], closed?: boolean) => void
-  addObject: (pos: Coord) => void
+  addObject: (
+    pos: Coord,
+    snapLink?: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string },
+  ) => void
+  addByEndpoints?: (
+    bot: Coord,
+    top: Coord,
+    botLink?: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string },
+    topLink?: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string },
+  ) => void
   continuing?: Part
   continueFromStart?: boolean
   count: (n: number) => void
   node: (i: number, focus?: boolean) => void
   active: number
-  edit: (parts: Part[], objects?: SceneObject[]) => void
+  activeCornerId?: string
+  onCornerEdit?: (partId: string, cornerId: string) => void
+  edit: (parts: Part[], objects?: SceneObject[], newLinks?: ObjectLink[]) => void
   message: (text: string) => void
   status: (text: string) => void
   rotation: (rotation?: Rotation) => void
@@ -90,6 +138,8 @@ type State = Settings & {
   onPlane: (plane: Plane) => void
   onSymmetryOrigin: (origin: Coord) => void
   onRefEdge: (name: string) => void
+  onTogglePlatePart?: (partId: string) => void
+  onLinkPick?: (kind: 'object' | 'part', id: string) => void
   onPickCancel: () => void
 }
 type Motion = {
@@ -118,6 +168,12 @@ function line(points: T.Vector3[], color: string, always = false) {
 }
 const round = (a: number, s: number) => Math.round(a / s) * s
 const clean = (n: number) => Math.round(n * 1e8) / 1e8
+function sameProfile(a: Profile, b: Profile) {
+  return (
+    a === b ||
+    (a.round === b.round && a.w === b.w && a.h === b.h && a.t === b.t && a.color === b.color)
+  )
+}
 
 function itemsCenter(parts: Part[], objects: SceneObject[]): T.Vector3 {
   if (!objects.length) return partCenter(parts)
@@ -153,6 +209,8 @@ export class View {
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
   private moveGuide = new T.Group()
+  private sectionVisual = new T.Group()
+  private sectionContours = new T.Group()
   private fixedLength = 0
   private ray = new T.Raycaster()
   private observer: ResizeObserver
@@ -169,6 +227,8 @@ export class View {
     shift: boolean
     pen?: Coord
     separate?: boolean
+    cornerId?: string
+    cornerPartId?: string
   }
   private draft: Coord[] = []
   private knots: Knot[] = []
@@ -176,7 +236,10 @@ export class View {
   private motion?: Motion
   private measure?: Coord[]
   private cached = new Map<string, { part: Part; sel: boolean; mesh: T.Mesh; cut?: CutMesh }>()
-  private cachedObjects = new Map<string, { obj: SceneObject; sel: boolean; group: T.Group }>()
+  private cachedObjects = new Map<
+    string,
+    { obj: SceneObject; sel: boolean; group: T.Group; refParts?: (Part | undefined)[] }
+  >()
   private gizmo: HTMLCanvasElement
   private guides: HTMLCanvasElement
   private marker: HTMLDivElement
@@ -189,6 +252,15 @@ export class View {
   private hoveredAxis?: { axis: number; sign: 1 | -1 }
   private gizmoHits: { axis: number; sign: 1 | -1; x: number; y: number; z: number }[] = []
   private gizmoDown?: { from: T.Vector2; last: T.Vector2; moved: boolean }
+  private pendingMagneticSnap?: MagneticSnapMatch
+  private sectionHandleHit?: { origin: T.Vector3; tip: T.Vector3; normal: T.Vector3 }
+  private sectionDrag?: { startPos: T.Vector2; startOffset: number; origin: T.Vector3; normal: T.Vector3 }
+  private wheelDrag?: { wheelId: string; startPos: T.Vector2; origin: T.Vector3 }
+  private twoPointDraft?: {
+    start: Coord
+    snapLink?: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string }
+  }
+  private lastShift = false
   private focusedSelected = false
   private raf = 0
   private touches = new Map<number, T.Vector2>()
@@ -202,6 +274,7 @@ export class View {
     this.guides = canvas.parentElement!.querySelector('canvas.guides')!
     this.marker = canvas.parentElement!.querySelector('.snap-marker')!
     this.renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
+    this.renderer.localClippingEnabled = true
     lighting(this.scene)
     this.lattice.renderOrder = -2
     this.scene.add(
@@ -216,6 +289,8 @@ export class View {
       this.moveGuide,
       this.rotationGuide,
       this.gizmo3d,
+      this.sectionVisual,
+      this.sectionContours,
     )
     this.camera.up.set(0, 0, 1)
     this.canvas.addEventListener('pointerdown', this.press)
@@ -286,11 +361,21 @@ export class View {
       this.focusedSelected = false
       if (this.motion) this.clear()
       this.rebuild(s.parts, s.objects)
-    } else if (prev.lines !== s.lines || prev.cuts !== s.cuts || prev.pins !== s.pins) {
+    } else if (
+      prev.lines !== s.lines ||
+      prev.cuts !== s.cuts ||
+      prev.pins !== s.pins ||
+      prev.links !== s.links ||
+      prev.assembly !== s.assembly ||
+      prev.activeCornerId !== s.activeCornerId
+    ) {
       const t = this.motion ? this.transformed() : { parts: s.parts, objects: s.objects }
       this.rebuild(t.parts, t.objects)
-    } else if (prev.gizmoSpace !== s.gizmoSpace || prev.moveTarget !== s.moveTarget) {
+    } else if (prev.gizmoSpace !== s.gizmoSpace || prev.moveTarget !== s.moveTarget || prev.inspectKinematics !== s.inspectKinematics) {
       this.updateGizmo3d()
+    }
+    if (prev.section !== s.section) {
+      this.applySection()
     }
     if (prev.plane !== s.plane || prev.height !== s.height || prev.step !== s.step || prev.grid !== s.grid)
       this.grid()
@@ -298,9 +383,10 @@ export class View {
       this.updateSymmetryVisual()
     if (this.motion?.rotate && prev.plane !== s.plane && this.motion.axis !== profileAxis)
       this.chooseAxis(normal(s.plane))
-    if ((prev.profile !== s.profile || prev.symmetry !== s.symmetry) && s.tool === 'pen') this.drawPen()
+    const profileChanged = !sameProfile(prev.profile, s.profile)
+    if ((profileChanged || prev.symmetry !== s.symmetry) && s.tool === 'pen') this.drawPen()
     else if (
-      (prev.profile !== s.profile || prev.symmetry !== s.symmetry || prev.placing !== s.placing) &&
+      (profileChanged || prev.symmetry !== s.symmetry || prev.placing !== s.placing) &&
       this.pointer
     )
       this.drawPreview(this.pointer)
@@ -598,6 +684,13 @@ export class View {
         if (movingPeers.has(p.id) && p.mirror) movingPeers.add(p.mirror.peer)
       }
     }
+    const asm = this.state.assembly
+    const assemblyRole = (id: string): 'done' | 'current' | 'future' | null => {
+      if (!asm?.active) return null
+      if (asm.currentId === id) return 'current'
+      if (asm.doneIds.has(id)) return 'done'
+      return 'future'
+    }
     const next: typeof this.cached = new Map()
     for (const p of parts) {
       if (
@@ -615,16 +708,32 @@ export class View {
           : { part: p, sel, cut, mesh: member(p, sel, cut) }
       if (entry === cached) this.cached.delete(p.id)
       next.set(p.id, entry)
+      const role = assemblyRole(p.id)
+      if (role === 'future' && !asm!.ghostFuture) continue
       const material = entry.mesh.material
       if (material instanceof T.MeshPhongMaterial)
         material.color.set(p.color).multiplyScalar(this.state.lines && !sel ? 0.24 : 1)
+      this.applyAssemblyAppearance(entry.mesh, role)
       this.objects.add(entry.mesh)
-      if (selected.has(p.id) && selected.size === 1) {
+      if (selected.has(p.id) && selected.size === 1 && role !== 'future') {
         p.pts.forEach((pt, i) => {
           if (pinAt(this.state.pins, p.id, i)) this.ring(vec(pt), this.handles, '#59efb4')
         })
         if (p.knots) {
           this.penMarkers({ ...p, knots: p.knots }, this.handles, this.state.active)
+          for (const c of p.corners ?? []) {
+            if (c.start < 0 || c.start + c.count > p.pts.length) continue
+            const isEditing = this.state.activeCornerId === c.id
+            if (c.mode === 'cut') {
+              this.ring(vec(c.origin), this.handles, isEditing ? '#63ecff' : '#ff9f43')
+            } else {
+              const origV = vec(c.origin)
+              const t1 = vec(p.pts[c.start])
+              const t2 = vec(p.pts[c.start + c.count - 1])
+              this.handles.add(line([t1, origV], '#ff9f43', true), line([origV, t2], '#ff9f43', true))
+              this.dot(origV, this.handles, isEditing ? '#63ecff' : '#ff9f43', -1)
+            }
+          }
           continue
         }
         const pts = p.pts.map(vec)
@@ -648,32 +757,204 @@ export class View {
     for (const { mesh } of this.cached.values()) release(mesh)
     this.cached = next
 
+    const partById = new Map(parts.map((pt) => [pt.id, pt]))
     const nextObjects: typeof this.cachedObjects = new Map()
     for (const o of objects) {
       if (o.hidden) continue
       const cached = this.cachedObjects.get(o.id),
         sel = selected.has(o.id)
+      const refParts = o.sourcePartIds?.length ? o.sourcePartIds.map((id) => partById.get(id)) : undefined
+      const sameRefs =
+        (!refParts && !cached?.refParts) ||
+        (refParts !== undefined &&
+          cached?.refParts !== undefined &&
+          refParts.length === cached.refParts.length &&
+          refParts.every((rp, idx) => rp === cached.refParts![idx]))
       const entry =
-        cached && cached.obj === o && cached.sel === sel
+        cached && cached.obj === o && cached.sel === sel && sameRefs
           ? cached
-          : { obj: o, sel, group: buildSceneObjectMesh(o, sel) }
+          : { obj: o, sel, refParts, group: buildSceneObjectMesh(o, sel, {}, parts) }
       if (entry === cached) this.cachedObjects.delete(o.id)
       nextObjects.set(o.id, entry)
+      const role = assemblyRole(o.id)
+      if (role === 'future' && !asm!.ghostFuture) continue
       entry.group.traverse((child) => {
         if (child instanceof T.Mesh && child.material instanceof T.MeshPhongMaterial) {
           const baseCol = (child.userData.baseColor as string | undefined) ?? o.color
           child.material.color.set(baseCol).multiplyScalar(this.state.lines && !sel ? 0.24 : 1)
         }
       })
+      this.applyAssemblyAppearance(entry.group, role)
       this.objects.add(entry.group)
-      if (sel && selected.size === 1) {
-        this.dot(vec(o.pos), this.handles, '#63ecff', -1)
+      if (sel && selected.size === 1 && role !== 'future') {
+        const linkedNodes = linkedObjectNodes(this.state.links, o.id)
+        if (twoPoint(o)) {
+          this.dot(
+            vec(o.pos),
+            this.handles,
+            this.state.moveTarget !== 'node' ? '#ffffff' : '#63ecff',
+            -1,
+          )
+          const [bot, top] = endPoints(o)
+          const eyeEntries: [T.Vector3, number, string][] = [
+            [bot, 0, endLabel(o,0)],
+            [top, 1, endLabel(o,1)],
+          ]
+          for (const [pt, idx, lbl] of eyeEntries) {
+            this.dot(
+              pt,
+              this.handles,
+              this.state.moveTarget === 'node' && this.state.active === idx ? '#ffffff' : '#ffca28',
+              idx,
+            )
+            if (o.type === 'chain') {
+              const circle = chainCircle(o,pt,idx)
+              this.handles.add(line(circle, linkedNodes.has(lbl) ? '#59efb4' : '#ffca28',true))
+            }
+            if (linkedNodes.has(lbl)) this.ring(pt, this.handles, '#59efb4')
+          }
+        } else {
+          for (const sp of objectSnapPoints(o, parts)) {
+            this.dot(sp.point, this.handles, sp.label === 'Центр' ? '#63ecff' : '#ffca28', -1)
+            if (linkedNodes.has(sp.label)) this.ring(sp.point, this.handles, '#59efb4')
+          }
+        }
       }
     }
     for (const { group } of this.cachedObjects.values()) release(group)
     this.cachedObjects = nextObjects
 
     this.updateGizmo3d()
+    this.applySection()
+  }
+  private applyAssemblyAppearance(root: T.Object3D, role: 'done' | 'current' | 'future' | null) {
+    root.traverse((child) => {
+      if (child instanceof T.Mesh) {
+        const mats = Array.isArray(child.material) ? child.material : [child.material]
+        for (const mat of mats) {
+          if (!mat) continue
+          if (mat.userData.origAssembly === undefined) {
+            mat.userData.origAssembly = {
+              transparent: mat.transparent,
+              opacity: mat.opacity,
+              depthWrite: mat.depthWrite,
+              emissive:
+                'emissive' in mat && (mat as T.MeshPhongMaterial).emissive instanceof T.Color
+                  ? (mat as T.MeshPhongMaterial).emissive.getHex()
+                  : undefined,
+            }
+          }
+          const orig = mat.userData.origAssembly as {
+            transparent: boolean
+            opacity: number
+            depthWrite: boolean
+            emissive?: number
+          }
+          if (role === 'future') {
+            if (!mat.transparent || mat.opacity !== 0.12 || mat.depthWrite) {
+              mat.transparent = true
+              mat.opacity = 0.12
+              mat.depthWrite = false
+              mat.needsUpdate = true
+            }
+            if (orig.emissive !== undefined && 'emissive' in mat) {
+              ;(mat as T.MeshPhongMaterial).emissive.setHex(0x000000)
+            }
+          } else {
+            const needUpdate =
+              mat.transparent !== orig.transparent ||
+              mat.opacity !== orig.opacity ||
+              mat.depthWrite !== orig.depthWrite
+            mat.transparent = orig.transparent
+            mat.opacity = orig.opacity
+            mat.depthWrite = orig.depthWrite
+            if (needUpdate) mat.needsUpdate = true
+            if (orig.emissive !== undefined && 'emissive' in mat) {
+              ;(mat as T.MeshPhongMaterial).emissive.setHex(
+                role === 'current' ? 0x1b3344 : orig.emissive,
+              )
+            }
+          }
+        }
+      } else if (child instanceof T.LineSegments || child instanceof T.Line) {
+        const mat = child.material
+        if (mat instanceof T.LineBasicMaterial) {
+          if (mat.userData.origOpacity === undefined) mat.userData.origOpacity = mat.opacity
+          const origOp = mat.userData.origOpacity as number
+          mat.opacity = role === 'future' ? Math.min(origOp, 0.06) : origOp
+        }
+      }
+    })
+  }
+  private applySection() {
+    release(this.sectionVisual)
+    release(this.sectionContours)
+    this.sectionHandleHit = undefined
+    const sec = this.state.section
+    const active = Boolean(sec?.enabled)
+    const sp = sec && active ? computeSectionPlane(sec) : null
+    const clipPlanes = sp ? [sp.plane] : null
+
+    const setMatClip = (mat: T.Material) => {
+      if (active) {
+        if (mat.userData.origSide === undefined) mat.userData.origSide = mat.side
+        mat.clippingPlanes = clipPlanes
+        mat.clipShadows = true
+        mat.side = T.DoubleSide
+      } else {
+        mat.clippingPlanes = null
+        if (mat.userData.origSide !== undefined) mat.side = mat.userData.origSide
+      }
+      mat.needsUpdate = true
+    }
+
+    this.objects.traverse((child) => {
+      if (child instanceof T.Mesh) {
+        if (Array.isArray(child.material)) child.material.forEach(setMatClip)
+        else if (child.material) setMatClip(child.material)
+      }
+    })
+
+    if (active && sec && sp) {
+      if (sec.showPlane) {
+        const bounds = computeModelBounds(this.state.parts, this.state.objects)
+        const cVec = vec(bounds.center)
+        const planeCenter = cVec.clone().addScaledVector(sp.normal, -sp.normal.dot(cVec) + sec.offset)
+        const halfSpan = Math.max(bounds.size[0], bounds.size[1], bounds.size[2]) * 0.62
+        const c0 = planeCenter.clone().addScaledVector(sp.u, -halfSpan).addScaledVector(sp.v, -halfSpan)
+        const c1 = planeCenter.clone().addScaledVector(sp.u, halfSpan).addScaledVector(sp.v, -halfSpan)
+        const c2 = planeCenter.clone().addScaledVector(sp.u, halfSpan).addScaledVector(sp.v, halfSpan)
+        const c3 = planeCenter.clone().addScaledVector(sp.u, -halfSpan).addScaledVector(sp.v, halfSpan)
+        const quadGeo = new T.BufferGeometry().setFromPoints([c0, c1, c2, c0, c2, c3])
+        const quadMat = new T.MeshBasicMaterial({
+          color: '#9fb4c7',
+          transparent: true,
+          opacity: 0.11,
+          side: T.DoubleSide,
+          depthWrite: false,
+        })
+        const quad = new T.Mesh(quadGeo, quadMat)
+        quad.renderOrder = 12
+        const border = new T.LineLoop(
+          new T.BufferGeometry().setFromPoints([c0, c1, c2, c3]),
+          new T.LineBasicMaterial({ color: '#c8d6e5', transparent: true, opacity: 0.55 }),
+        )
+        border.renderOrder = 13
+        const arrowLen = Math.max(130, halfSpan * 0.22)
+        const tip = planeCenter.clone().addScaledVector(sp.normal, arrowLen)
+        const arrowLine = line([planeCenter, tip], '#59efb4', true)
+        arrowLine.renderOrder = 16
+        this.sectionVisual.add(quad, border, arrowLine)
+        this.dot(planeCenter, this.sectionVisual, '#ffffff', -1)
+        this.dot(tip, this.sectionVisual, '#59efb4', -1)
+        this.sectionHandleHit = { origin: planeCenter, tip, normal: sp.normal }
+      }
+      if (sec.showContours) {
+        const contours = buildSectionContours(this.objects, sp.plane, sp.clipNormal)
+        if (contours) this.sectionContours.add(contours)
+      }
+    }
+
     this.render()
   }
   private partBasis(p: Part, nodeIndex?: number): [T.Vector3, T.Vector3, T.Vector3] {
@@ -724,11 +1005,20 @@ export class View {
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
     const selectedObjects = this.state.objects.filter((o) => this.state.selected.has(o.id))
     if (!selectedParts.length && !selectedObjects.length) return null
+    if (!selectedParts.length && selectedObjects.every((o) => Boolean(o.sourcePartIds?.length))) return null
     let origin: T.Vector3
     if (this.state.moveTarget === 'node' && selectedParts.length === 1 && !selectedObjects.length) {
       const p = selectedParts[0]
       const idx = Math.min(this.state.active, p.pts.length - 1)
       origin = vec(p.pts[idx])
+    } else if (
+      this.state.moveTarget === 'node' &&
+      !selectedParts.length &&
+      selectedObjects.length === 1 &&
+      twoPoint(selectedObjects[0])
+    ) {
+      const [bot, top] = endPoints(selectedObjects[0])
+      origin = this.state.active === 1 ? top.clone() : bot.clone()
     } else {
       origin = itemsCenter(selectedParts, selectedObjects)
     }
@@ -737,7 +1027,13 @@ export class View {
   }
   private updateGizmo3d() {
     release(this.gizmo3d)
-    if (this.state.tool !== 'select' || !this.state.selected.size || this.motion?.rotate || this.state.pickMode)
+    if (
+      this.state.tool !== 'select' ||
+      !this.state.selected.size ||
+      this.motion?.rotate ||
+      this.state.pickMode ||
+      this.state.inspectKinematics
+    )
       return
     const origin = this.gizmoOrigin()
     if (!origin) return
@@ -773,7 +1069,13 @@ export class View {
     })
   }
   private hitGizmo(pos: T.Vector2) {
-    if (this.state.tool !== 'select' || !this.state.selected.size || this.motion?.rotate || this.state.pickMode)
+    if (
+      this.state.tool !== 'select' ||
+      !this.state.selected.size ||
+      this.motion?.rotate ||
+      this.state.pickMode ||
+      this.state.inspectKinematics
+    )
       return -1
     const origin = this.gizmoOrigin()
     if (!origin) return -1
@@ -1231,15 +1533,95 @@ export class View {
     if (s.tool === 'select' || this.measure) return
     if (s.tool === 'place') {
       release(this.ghost)
+      release(this.snapGuide)
+      this.marker.hidden = true
+      this.pendingMagneticSnap = undefined
       if (!s.placing) return
+      if (twoPoint(s.placing) && s.placingTwoPoint) {
+        const eyeLabel = endLabel(this.state.placing!, this.twoPointDraft ? 1 : 0)
+        const previewBase: SceneObject = { ...s.placing, id: 'preview', pos: xyz(v) }
+        const pt = v.clone()
+        if (s.snap && !this.lastShift) {
+          const match = findMagneticNodeSnap(
+            previewBase,
+            eyeLabel,
+            v,
+            new Set(['preview']),
+            s.objects,
+            s.parts,
+            this.project,
+            undefined,
+            28,
+            220,
+          )
+          if (match) {
+            pt.add(match.delta)
+            this.pendingMagneticSnap = match
+            this.ring(match.worldPoint, this.snapGuide, '#59efb4')
+            this.showMarker(match.worldPoint, `Магнит: ${eyeLabel} ↔ ${match.toLabel}`)
+          }
+        }
+        if (!this.twoPointDraft) {
+          this.dot(pt, this.ghost, '#ffca28', -1)
+          s.status(
+            this.pendingMagneticSnap
+              ? `Магнит: ${eyeLabel} ↔ ${this.pendingMagneticSnap.toName} (${this.pendingMagneticSnap.toLabel}) · Щёлкните (1/2)`
+              : s.placing.type === 'chain' ? 'Укажите центр первой звезды (1/2) · Esc — отмена' : 'Укажите нижнее ухо амортизатора (1/2) · Esc — отмена',
+          )
+        } else {
+          const a = vec(this.twoPointDraft.start)
+          const dist = a.distanceTo(pt)
+          if (dist >= 20) {
+            const fitted = fitEnds(previewBase, a, pt, 0)
+            this.ghost.add(buildSceneObjectMesh(fitted, false, { ghost: true }))
+            if (s.symmetry.enabled) {
+              const twin = mirrorSceneObject(fitted, s.symmetry.axis, s.symmetry.origin)
+              if (twin) this.ghost.add(buildSceneObjectMesh(twin, false, { ghost: true }))
+            }
+          }
+          this.ghost.add(line([a, pt], '#ffca28', true))
+          this.dot(a, this.ghost, this.twoPointDraft.snapLink ? '#59efb4' : '#63ecff', -1)
+          this.dot(pt, this.ghost, '#ffca28', -1)
+          s.status(
+            (this.pendingMagneticSnap
+              ? `Магнит: ${eyeLabel} ↔ ${this.pendingMagneticSnap.toName} · `
+              : '') + (s.placing.type === 'chain' ? 'Укажите центр второй звезды' : 'Укажите верхнее ухо') + ` (2/2) · Длина ${fmt(dist, 1)} мм · Esc — отмена`,
+          )
+        }
+        this.render()
+        return
+      }
       const previewObj: SceneObject = { ...s.placing, id: 'preview', pos: xyz(v) }
+      if (s.snap && !this.lastShift && s.placing.type !== 'skid_plate') {
+        const match = findMagneticObjectSnap(
+          [previewObj],
+          new Set(['preview']),
+          s.objects,
+          s.parts,
+          this.project,
+        )
+        if (match) {
+          previewObj.pos = [
+            previewObj.pos[0] + match.delta.x,
+            previewObj.pos[1] + match.delta.y,
+            previewObj.pos[2] + match.delta.z,
+          ]
+          this.pendingMagneticSnap = match
+          this.ring(match.worldPoint, this.snapGuide, '#59efb4')
+          this.showMarker(match.worldPoint, `Магнит: ${match.fromLabel} ↔ ${match.toLabel}`)
+        }
+      }
       this.ghost.add(buildSceneObjectMesh(previewObj, false, { ghost: true }))
       if (s.symmetry.enabled) {
         const twin = mirrorSceneObject(previewObj, s.symmetry.axis, s.symmetry.origin)
         if (twin) this.ghost.add(buildSceneObjectMesh(twin, false, { ghost: true }))
       }
-      this.dot(v, this.ghost, '#ffca28', -1)
-      s.status('Поставить «' + s.placing.name + '» · Щёлкните в сцене · Esc — отмена')
+      this.dot(vec(previewObj.pos), this.ghost, '#ffca28', -1)
+      s.status(
+        this.pendingMagneticSnap
+          ? `Магнит: ${this.pendingMagneticSnap.fromLabel} ↔ ${this.pendingMagneticSnap.toName} (${this.pendingMagneticSnap.toLabel}) · Щёлкните`
+          : 'Поставить «' + s.placing.name + '» · Щёлкните в сцене · Esc — отмена',
+      )
       this.render()
       return
     }
@@ -1275,8 +1657,57 @@ export class View {
     )
     this.render()
   }
+  private commitPlacementPoint(
+    pt: Coord,
+    snapLink?: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string },
+  ) {
+    if (!this.twoPointDraft) {
+      this.twoPointDraft = { start: pt, snapLink }
+      this.drawPreview(vec(pt))
+      return
+    }
+    const start = this.twoPointDraft.start
+    if (vec(start).distanceTo(vec(pt)) < 20) {
+      this.state.message('Разнесите точки минимум на 20 мм')
+      return
+    }
+    const startLink = this.twoPointDraft.snapLink
+    this.clear()
+    this.state.addByEndpoints?.(start, pt, startLink, snapLink)
+  }
   place(a: Coord) {
     if (this.state.tool === 'place') {
+      if (this.state.placing && twoPoint(this.state.placing) && this.state.placingTwoPoint) {
+        let finalPt: Coord = a
+        let snapLink: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string } | undefined
+        if (this.state.snap && !this.lastShift) {
+          const eyeLabel = endLabel(this.state.placing!, this.twoPointDraft ? 1 : 0)
+          const previewBase: SceneObject = { ...this.state.placing, id: 'preview', pos: a }
+          const match = findMagneticNodeSnap(
+            previewBase,
+            eyeLabel,
+            vec(a),
+            new Set(['preview']),
+            this.state.objects,
+            this.state.parts,
+            this.project,
+            undefined,
+            28,
+            220,
+          )
+          if (match) {
+            finalPt = [a[0] + match.delta.x, a[1] + match.delta.y, a[2] + match.delta.z]
+            snapLink = {
+              fromNode: eyeLabel,
+              to: match.to,
+              toLabel: match.toLabel,
+              toName: match.toName,
+            }
+          }
+        }
+        this.commitPlacementPoint(finalPt, snapLink)
+        return
+      }
       this.clear()
       this.state.addObject(a)
       return
@@ -1342,6 +1773,40 @@ export class View {
       } else this.finish()
       return
     }
+    if (e.button === 0 && this.sectionHandleHit) {
+      const sa = this.screen(this.sectionHandleHit.origin)
+      const sb = this.screen(this.sectionHandleHit.tip)
+      const sab = sb.clone().sub(sa)
+      const lenSq = sab.lengthSq()
+      const f = lenSq > 1e-6 ? Math.max(0, Math.min(1, this.pos.clone().sub(sa).dot(sab) / lenSq)) : 0
+      if (sa.clone().addScaledVector(sab, f).distanceTo(this.pos) < 16) {
+        this.sectionDrag = {
+          startPos: this.pos.clone(),
+          startOffset: this.state.section?.offset ?? 0,
+          origin: this.sectionHandleHit.origin.clone(),
+          normal: this.sectionHandleHit.normal.clone(),
+        }
+        return
+      }
+    }
+    if (e.button === 0 && this.state.inspectKinematics) {
+      this.planeAt(this.pos)
+      const hitWheelObj = this.ray
+        .intersectObjects(this.objects.children, true)
+        .find((h) => h.object instanceof T.Mesh && typeof h.object.userData.id === 'string')
+      const hitWheel = hitWheelObj
+        ? this.state.objects.find((o) => o.id === hitWheelObj.object.userData.id && o.type === 'wheel')
+        : undefined
+      if (hitWheel) {
+        this.wheelDrag = {
+          wheelId: hitWheel.id,
+          startPos: this.pos.clone(),
+          origin: vec(hitWheel.pos),
+        }
+        this.state.onWheelBump?.(hitWheel.id, 0, 'start')
+        return
+      }
+    }
     if (this.state.pickMode === 'symmetry') {
       if (e.button === 0) {
         const v = this.snapped(e.shiftKey)
@@ -1377,18 +1842,109 @@ export class View {
       }
       return
     }
+    if (this.state.pickMode === 'plateLines') {
+      if (e.button === 0) {
+        this.planeAt(this.pos)
+        const hit = hitItem()
+        const guide = this.state.snap ? findGuide(this.state.parts, this.project, this.pos) : undefined
+        const id = guide?.id ?? hit?.object.userData.id
+        const picked = this.state.parts.find((p) => p.id === id && !p.route)
+        if (picked) {
+          this.state.onTogglePlatePart?.(picked.id)
+        } else {
+          this.state.message('Нажмите на линию или контур рамы')
+        }
+      } else if (e.button === 2) {
+        this.state.onPickCancel()
+      }
+      return
+    }
+    if (this.state.pickMode === 'linkObject' || this.state.pickMode === 'linkObjectKeepPos') {
+      if (e.button === 0) {
+        this.planeAt(this.pos)
+        const hit = hitItem()
+        const guide = this.state.snap ? findGuide(this.state.parts, this.project, this.pos) : undefined
+        const id = guide?.id ?? hit?.object.userData.id
+        const pickedObj = this.state.objects.find(
+          (o) => o.id === id && !this.state.selected.has(o.id) && o.type !== 'skid_plate',
+        )
+        if (pickedObj) {
+          this.state.onLinkPick?.('object', pickedObj.id)
+        } else {
+          const pickedPart = this.state.parts.find((p) => p.id === id && !p.route)
+          if (pickedPart) {
+            this.state.onLinkPick?.('part', pickedPart.id)
+          } else {
+            this.state.message('Выберите другой объект или линию рамы для привязки')
+          }
+        }
+      } else if (e.button === 2) {
+        this.state.onPickCancel()
+      }
+      return
+    }
     let point = -1
+    let cornerId: string | undefined
+    let cornerPartId: string | undefined
     const selected = this.state.parts.find((p) => this.state.selected.has(p.id))
     if (selected && this.state.selected.size === 1) {
+      const virtualHit = (selected.corners ?? [])
+        .filter((c) => c.mode !== 'cut' && c.start >= 0 && c.start + c.count <= selected.pts.length)
+        .map((c) => ({ c, d: this.screen(vec(c.origin)).distanceTo(this.pos) }))
+        .sort((a, b) => a.d - b.d)[0]
       const hit = controls(selected)
         .map((c) => ({ ...c, d: this.screen(c.point).distanceTo(this.pos) }))
         .sort((a, b) => a.d - b.d)[0]
-      if (hit?.d < 12) {
+      if (virtualHit && virtualHit.d < 12 && (!hit || virtualHit.d <= hit.d)) {
+        cornerId = virtualHit.c.id
+        cornerPartId = selected.id
+      } else if (hit?.d < 12) {
         point = hit.index
         this.state.node(hit.anchor, hit.index < selected.pts.length)
+        if (hit.index < selected.pts.length) {
+          const cutCorner = (selected.corners ?? []).find(
+            (c) => c.mode === 'cut' && c.start === hit.anchor,
+          )
+          if (cutCorner) {
+            cornerId = cutCorner.id
+            cornerPartId = selected.id
+          }
+        }
+      }
+    } else if (!selected && this.state.selected.size === 1) {
+      const selectedObj = this.state.objects.find((o) => this.state.selected.has(o.id))
+      if (selectedObj && twoPoint(selectedObj)) {
+        const [bot, top] = endPoints(selectedObj)
+        const dBot = this.screen(bot).distanceTo(this.pos)
+        const dTop = this.screen(top).distanceTo(this.pos)
+        const bestDist = Math.min(dBot, dTop)
+        if (bestDist < 14) {
+          const eyeIdx = dTop < dBot ? 1 : 0
+          point = eyeIdx
+          this.state.node(eyeIdx, true)
+        } else if (selectedObj.type === 'chain' && this.hitGizmo(this.pos) < 0 &&
+          this.screen(vec(selectedObj.pos)).distanceTo(this.pos) >= 12) {
+          let nearest = 8
+          for (const [idx, pt] of [bot, top].entries()) {
+            const ring = chainCircle(selectedObj, pt, idx).map(p => this.screen(p))
+            for (let j = 1; j < ring.length; j++) {
+              const start = ring[j - 1]
+              const v = ring[j].clone().sub(start)
+              const t = T.MathUtils.clamp(this.pos.clone().sub(start).dot(v) / (v.lengthSq() || 1), 0, 1)
+              const distance = start.clone().addScaledVector(v, t).distanceTo(this.pos)
+              if (distance < nearest) {
+                nearest = distance
+                point = idx
+              }
+            }
+          }
+          if (point >= 0) this.state.node(point, true)
+        } else if (this.screen(vec(selectedObj.pos)).distanceTo(this.pos) < 12) {
+          this.state.node(-1, false)
+        }
       }
     }
-    const gizmoAxis = point < 0 && e.button === 0 ? this.hitGizmo(this.pos) : -1
+    const gizmoAxis = point < 0 && !cornerId && e.button === 0 ? this.hitGizmo(this.pos) : -1
     this.planeAt(this.pos)
     const hit = hitItem()
     const guide =
@@ -1396,7 +1952,7 @@ export class View {
         ? findGuide(this.state.parts, this.project, this.pos)
         : undefined
     const mode =
-      e.altKey && this.state.tool !== 'pen' && point < 0 && gizmoAxis < 0
+      e.altKey && this.state.tool !== 'pen' && point < 0 && !cornerId && gizmoAxis < 0
         ? 2
         : e.button === 2 && e.shiftKey
           ? 1
@@ -1412,6 +1968,8 @@ export class View {
       gizmoAxis,
       mode,
       shift: e.shiftKey || e.ctrlKey,
+      cornerId,
+      cornerPartId,
     }
   }
   private orbit(delta: T.Vector2) {
@@ -1455,6 +2013,7 @@ export class View {
     this.grid()
   }
   private move = (e: PointerEvent) => {
+    this.lastShift = e.shiftKey
     this.locate(e)
     if (this.touches.size === 2 && this.touches.has(e.pointerId)) {
       const last = this.touches.get(e.pointerId)!,
@@ -1465,6 +2024,22 @@ export class View {
       return
     }
     if (this.touches.has(e.pointerId)) this.touches.set(e.pointerId, this.pos.clone())
+    if (this.sectionDrag) {
+      const sd = this.sectionDrag
+      const sDir = this.screen(sd.origin.clone().add(sd.normal)).sub(this.screen(sd.origin))
+      const pxDelta = this.pos.clone().sub(sd.startPos)
+      const units = sDir.lengthSq() > 1e-6 ? pxDelta.dot(sDir) / sDir.lengthSq() : -pxDelta.y / Math.max(this.camera.zoom, 0.005)
+      this.state.onSectionOffset?.(Math.round(sd.startOffset + units))
+      return
+    }
+    if (this.wheelDrag) {
+      const wd = this.wheelDrag
+      const sZ = this.screen(wd.origin.clone().add(vectors[2])).sub(this.screen(wd.origin))
+      const pxDelta = this.pos.clone().sub(wd.startPos)
+      const deltaZ = sZ.lengthSq() > 1e-6 ? pxDelta.dot(sZ) / sZ.lengthSq() : -pxDelta.y / Math.max(this.camera.zoom, 0.005)
+      this.state.onWheelBump?.(wd.wheelId, deltaZ, 'move')
+      return
+    }
     const d = this.down,
       s = this.state
     if (d) {
@@ -1488,14 +2063,18 @@ export class View {
         if (d.gizmoAxis >= 0) {
           const { axes: dirs, labels } = this.moveAxes()
           const selected = s.parts.find((p) => s.selected.has(p.id))
-          const nodePt =
+          let nodePt =
             s.moveTarget === 'node' && s.selected.size === 1 && selected
               ? Math.min(s.active, selected.pts.length - 1)
               : -1
+          if (nodePt < 0 && s.moveTarget === 'node' && s.selected.size === 1 && !selected) {
+            const shockObj = s.objects.find((o) => s.selected.has(o.id) && twoPoint(o))
+            if (shockObj) nodePt = s.active === 1 ? 1 : 0
+          }
           this.begin(false, nodePt, d.from, false, dirs[d.gizmoAxis], labels[d.gizmoAxis])
-        } else if (d.point >= 0 || (d.id && s.selected.has(d.id))) {
+        } else if (d.point >= 0 || (!d.cornerId && d.id && s.selected.has(d.id))) {
           this.begin(false, d.point, d.from)
-        } else if (!d.id) {
+        } else if (!d.id && !d.cornerId) {
           d.mode = 2
           this.orbit(delta)
           return
@@ -1525,12 +2104,26 @@ export class View {
     }
   }
   private abortPointer = () => {
+    this.sectionDrag = undefined
+    if (this.wheelDrag) {
+      this.state.onWheelBump?.(this.wheelDrag.wheelId, 0, 'end')
+      this.wheelDrag = undefined
+    }
     this.down = undefined
     this.touches.clear()
     this.clear()
   }
   private up = (e: PointerEvent) => {
     this.touches.delete(e.pointerId)
+    if (this.sectionDrag) {
+      this.sectionDrag = undefined
+      return
+    }
+    if (this.wheelDrag) {
+      this.state.onWheelBump?.(this.wheelDrag.wheelId, 0, 'end')
+      this.wheelDrag = undefined
+      return
+    }
     if (this.motion?.rotate && this.motion.dragOnly && this.motion.drag) {
       this.motion.drag = false
       return
@@ -1562,9 +2155,68 @@ export class View {
       this.pushPen(d.pen, knot)
     } else if (s.tool !== 'select') {
       const v = this.snapped(e.shiftKey)
-      if (v) this.place(xyz(v))
-      else s.message('Разверните вид к рабочей плоскости')
-    } else if (d.point < 0 && d.gizmoAxis < 0) {
+      if (v) {
+        if (s.tool === 'place' && s.placing && twoPoint(s.placing) && s.placingTwoPoint) {
+          const eyeLabel = endLabel(this.state.placing!, this.twoPointDraft ? 1 : 0)
+          const pt = v.clone()
+          let snapLink: { fromNode: string; to: ObjectLinkNode; toLabel: string; toName: string } | undefined
+          if (s.snap && !e.shiftKey) {
+            const previewBase: SceneObject = { ...s.placing, id: 'preview', pos: xyz(v) }
+            const match = findMagneticNodeSnap(
+              previewBase,
+              eyeLabel,
+              v,
+              new Set(['preview']),
+              s.objects,
+              s.parts,
+              this.project,
+              undefined,
+              28,
+              220,
+            )
+            if (match) {
+              pt.add(match.delta)
+              snapLink = {
+                fromNode: eyeLabel,
+                to: match.to,
+                toLabel: match.toLabel,
+                toName: match.toName,
+              }
+            }
+          }
+          this.commitPlacementPoint(xyz(pt), snapLink)
+          return
+        }
+        if (s.tool === 'place' && s.snap && !e.shiftKey && s.placing && s.placing.type !== 'skid_plate') {
+          const previewObj: SceneObject = { ...s.placing, id: 'preview', pos: xyz(v) }
+          const match = findMagneticObjectSnap(
+            [previewObj],
+            new Set(['preview']),
+            s.objects,
+            s.parts,
+            this.project,
+          )
+          if (match) {
+            const snappedPos: Coord = [
+              v.x + match.delta.x,
+              v.y + match.delta.y,
+              v.z + match.delta.z,
+            ]
+            this.clear()
+            s.addObject(snappedPos, {
+              fromNode: match.fromLabel,
+              to: match.to,
+              toLabel: match.toLabel,
+              toName: match.toName,
+            })
+            return
+          }
+        }
+        this.place(xyz(v))
+      } else s.message('Разверните вид к рабочей плоскости')
+    } else if (d.cornerId && d.cornerPartId && this.pos.distanceTo(d.from) <= 4) {
+      s.onCornerEdit?.(d.cornerPartId, d.cornerId)
+    } else if (d.point < 0 && !d.cornerId && d.gizmoAxis < 0) {
       const sel = d.shift ? new Set(s.selected) : new Set<string>()
       if (d.id) {
         if (sel.has(d.id)) sel.delete(d.id)
@@ -1602,6 +2254,10 @@ export class View {
     if (!rotate && point < 0 && this.state.moveTarget === 'node' && this.state.selected.size === 1) {
       const one = this.state.parts.find((p) => this.state.selected.has(p.id))
       if (one) point = Math.min(this.state.active, one.pts.length - 1)
+      else {
+        const shock = this.state.objects.find((o) => this.state.selected.has(o.id) && twoPoint(o))
+        if (shock) point = this.state.active === 1 ? 1 : 0
+      }
     }
     this.motion = {
       rotate,
@@ -1714,6 +2370,7 @@ export class View {
     this.marker.hidden = true
     release(this.snapGuide)
     release(this.moveGuide)
+    this.pendingMagneticSnap = undefined
     const m = this.motion!,
       s = this.state
     const selectedParts = s.parts.filter((p) => s.selected.has(p.id))
@@ -1733,15 +2390,26 @@ export class View {
         m.angle = m.baseAngle + (snap ? round(deg, 5) : deg)
       }
     } else {
+      const shockEyeObj =
+        !m.rotate && m.point >= 0 && !selectedParts.length && selectedObjects.length === 1 && twoPoint(selectedObjects[0])
+          ? selectedObjects[0]
+          : undefined
+      const shockEyeIdx = m.point === 1 ? 1 : 0
+      const shockEyes = shockEyeObj ? endPoints(shockEyeObj) : undefined
+      const shockBaseEye = shockEyes ? shockEyes[shockEyeIdx] : undefined
+      const shockOtherEye = shockEyes ? shockEyes[1 - shockEyeIdx] : undefined
       const dirVec = m.customAxis ?? (axis >= 0 ? vectors[axis] : undefined)
       if (dirVec) {
-        const dir = this.screen(pivot.clone().add(dirVec)).sub(this.screen(pivot))
+        const originForAxis = shockBaseEye ?? pivot
+        const dir = this.screen(originForAxis.clone().add(dirVec)).sub(this.screen(originForAxis))
         const units = dir.lengthSq() > 1e-8 ? diff.dot(dir) / dir.lengthSq() : -diff.y / this.camera.zoom
         m.delta.copy(dirVec).multiplyScalar(m.value ? numeric : snap ? round(units, s.step) : units)
         const baseOrigin =
-          m.point >= 0 && selectedParts.length === 1 && !selectedObjects.length
-            ? vec(selectedParts[0].pts[Math.min(m.point, selectedParts[0].pts.length - 1)])
-            : itemsCenter(selectedParts, selectedObjects)
+          shockBaseEye
+            ? shockBaseEye
+            : m.point >= 0 && selectedParts.length === 1 && !selectedObjects.length
+              ? vec(selectedParts[0].pts[Math.min(m.point, selectedParts[0].pts.length - 1)])
+              : itemsCenter(selectedParts, selectedObjects)
         const col = m.customAxis
           ? '#ffca28'
           : ['#ef7372', '#61cf94', '#73aaff'][axis]
@@ -1755,11 +2423,27 @@ export class View {
         const label = m.axisLabel ?? axes[axis]
         text = 'Сдвиг ' + label + '   ' + (m.value || fmt(m.delta.dot(dirVec))) + ' мм'
       } else {
-        const z = pivot.getComponent(n),
-          a = this.planeAt(m.start, z),
-          b = this.planeAt(this.pos, z)
-        if (a && b) m.delta.copy(b).sub(a)
-        if (snap) for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), s.step))
+        const chainAxis = shockEyeObj?.type === 'chain' ? objectBasis(shockEyeObj)[1] : undefined
+        if (chainAxis && shockBaseEye && Math.abs(chainAxis.dot(this.camera.getWorldDirection(new T.Vector3()))) > 0.2) {
+          // Drag in the sprocket plane, including when the active grid is on another face.
+          const plane = new T.Plane().setFromNormalAndCoplanarPoint(chainAxis, shockBaseEye)
+          const projectDrag = (pos: T.Vector2) => {
+            this.ray.setFromCamera(new T.Vector2(2 * pos.x / this.width - 1, 1 - 2 * pos.y / this.height), this.camera)
+            return this.ray.ray.intersectPlane(plane, new T.Vector3())
+          }
+          const a = projectDrag(m.start), b = projectDrag(this.pos)
+          if (a && b) m.delta.copy(b).sub(a)
+          if (snap) {
+            for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), s.step))
+            m.delta.projectOnPlane(chainAxis)
+          }
+        } else {
+          const z = (shockBaseEye ?? pivot).getComponent(n),
+            a = this.planeAt(m.start, z),
+            b = this.planeAt(this.pos, z)
+          if (a && b) m.delta.copy(b).sub(a)
+          if (snap) for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), s.step))
+        }
         if (m.point >= 0 && snap && selectedParts.length) {
           const current = s.parts.find((p) => s.selected.has(p.id))!
           const handle = controls(current).find((c) => c.index === m.point)!.point
@@ -1776,6 +2460,52 @@ export class View {
             .join(' / ') +
           ' мм'
       }
+      if (shockEyeObj && shockBaseEye && shockOtherEye) {
+        const eyeLabel = endLabel(shockEyeObj, shockEyeIdx)
+        if (snap && !free && !m.value) {
+          const match = findMagneticNodeSnap(
+            shockEyeObj,
+            eyeLabel,
+            shockBaseEye.clone().add(m.delta),
+            new Set([shockEyeObj.id, shockEyeObj.mirror?.peer ?? '']),
+            s.objects,
+            s.parts,
+            this.project,
+            dirVec,
+            28,
+            220,
+          )
+          if (match) {
+            m.delta.add(match.delta)
+            this.pendingMagneticSnap = match
+            this.ring(match.worldPoint, this.snapGuide, '#59efb4')
+            this.showMarker(match.worldPoint, 'Магнит: ' + eyeLabel + ' ↔ ' + match.toLabel)
+            text = `${eyeLabel} · Длина ${fmt(shockOtherEye.distanceTo(shockBaseEye.clone().add(m.delta)), 1)} мм · Магнит: ${match.toName}`
+          } else {
+            text = `${eyeLabel} · Длина ${fmt(shockOtherEye.distanceTo(shockBaseEye.clone().add(m.delta)), 1)} мм`
+          }
+        } else {
+          text = `${eyeLabel} · Длина ${fmt(shockOtherEye.distanceTo(shockBaseEye.clone().add(m.delta)), 1)} мм`
+        }
+      } else if (snap && !free && !m.value && selectedObjects.length > 0 && !selectedParts.length) {
+        const movingSet = connectedObjectIds(s.links, s.selected)
+        const tentativeMoving = transformSceneObjects(selectedObjects, s.selected, m.delta, pivot)
+        const match = findMagneticObjectSnap(
+          tentativeMoving,
+          movingSet,
+          s.objects,
+          s.parts,
+          this.project,
+          dirVec,
+        )
+        if (match) {
+          m.delta.add(match.delta)
+          this.pendingMagneticSnap = match
+          this.ring(match.worldPoint, this.snapGuide, '#59efb4')
+          this.showMarker(match.worldPoint, 'Магнит: ' + match.fromLabel + ' ↔ ' + match.toLabel)
+          text += ' · Магнит: ' + match.fromLabel + ' ↔ ' + match.toName
+        }
+      }
     }
     if (!m.rotate) s.status(text + '   ·   X Y Z E   ·   Enter / Esc')
     const { parts, objects } = this.transformed()
@@ -1788,7 +2518,9 @@ export class View {
         roll: one ? profileAngle(one) : undefined,
       })
     }
-    if (parts.every(validPart) && objects.every(validSceneObject)) this.rebuild(parts, objects)
+    if (parts.every(validPart) && objects.every(validSceneObject)) {
+      this.rebuild(syncLinkedEndpoints(parts, objects, s.links), objects)
+    }
   }
   private transformed() {
     const m = this.motion!,
@@ -1807,6 +2539,21 @@ export class View {
           )
     const selectedParts = s.parts.filter((p) => s.selected.has(p.id))
     const selectedObjects = s.objects.filter((o) => s.selected.has(o.id))
+    if (!m.rotate && m.point >= 0 && !selectedParts.length && selectedObjects.length === 1 && twoPoint(selectedObjects[0])) {
+      const eyeIdx = m.point === 1 ? 1 : 0
+      const [bot0, top0] = endPoints(selectedObjects[0])
+      const fitted = fitEnds(
+        selectedObjects[0],
+        eyeIdx === 0 ? bot0.clone().add(m.delta) : bot0,
+        eyeIdx === 1 ? top0.clone().add(m.delta) : top0,
+        (1 - eyeIdx) as 0 | 1,
+      )
+      const nextObjects = s.objects.map((o) => (o.id === fitted.id ? fitted : o))
+      return {
+        parts: s.parts,
+        objects: syncObjectMirrors(nextObjects, s.selected),
+      }
+    }
     const pivot = itemsCenter(selectedParts, selectedObjects)
     const nextObjects =
       m.rotate && m.axis === profileAxis
@@ -1819,9 +2566,19 @@ export class View {
             m.rotate ? vectors[m.axis] : undefined,
             m.angle,
           )
+    const syncedParts = syncAll(nextParts, s.parts, s.pins, s.selected)
+    const mirroredObjects = syncObjectMirrors(nextObjects, s.selected)
     return {
-      parts: syncAll(nextParts, s.parts, s.pins, s.selected),
-      objects: syncObjectMirrors(nextObjects, s.selected),
+      parts: syncedParts,
+      objects: syncObjectLinks(
+        mirroredObjects,
+        s.objects,
+        syncedParts,
+        s.parts,
+        s.links,
+        s.selected,
+        s.selected,
+      ),
     }
   }
   finish() {
@@ -1836,13 +2593,98 @@ export class View {
         return
       }
     }
+    const s = this.state
+    const snapMatch = !this.motion.rotate ? this.pendingMagneticSnap : undefined
+    const draggedShockEye =
+      !this.motion.rotate &&
+      this.motion.point >= 0 &&
+      !s.parts.some((pt) => s.selected.has(pt.id))
+        ? s.objects.find((o) => s.selected.has(o.id) && twoPoint(o))
+        : undefined
+    // A click on a handle must not round the shock length or detach both mirrored eyes.
+    if (draggedShockEye && !snapMatch && this.motion.delta.lengthSq() < 1e-12) {
+      this.clear()
+      return
+    }
+    const draggedEyeLabel = draggedShockEye ? endLabel(draggedShockEye, this.motion.point === 1 ? 1 : 0) : ''
     const { parts, objects } = this.transformed()
+    if (draggedShockEye?.type === 'chain' && snapMatch &&
+        driveTarget(s.links, draggedShockEye.id, endLabel(draggedShockEye, 1 - this.motion.point))?.id === snapMatch.to.id) {
+      this.clear()
+      s.message('Выберите другую звезду для второго центра')
+      return
+    }
+    if (draggedShockEye?.type === 'chain' && !snapMatch) {
+      const error = driveError('chain', objects.find(o=>o.id===draggedShockEye.id)!.params)
+      if (error) {
+        this.clear()
+        s.message(error)
+        return
+      }
+    }
+    let newLinks: ObjectLink[] | undefined
+    if (draggedShockEye || snapMatch) {
+      let baseLinks = s.links
+      if (draggedShockEye) {
+        baseLinks = removeObjectNodeLinks(baseLinks, draggedShockEye.id, draggedEyeLabel)
+        if (draggedShockEye.mirror) {
+          baseLinks = removeObjectNodeLinks(baseLinks, draggedShockEye.mirror.peer, draggedEyeLabel)
+        }
+        newLinks = baseLinks
+      }
+      if (snapMatch) {
+        newLinks = addObjectLink(
+          baseLinks,
+          { kind: 'object', id: snapMatch.fromObjId, node: snapMatch.fromLabel },
+          snapMatch.to,
+        )
+        const fromObj = objects.find((o) => o.id === snapMatch.fromObjId)
+        if (fromObj?.mirror) {
+          if (snapMatch.to.kind === 'object') {
+            const toObj = objects.find((o) => o.id === snapMatch.to.id)
+            if (toObj?.type === 'rear_swingarm' && /^Ухо аморта (лев|прав)\.$/.test(String(snapMatch.to.node))) {
+              newLinks = addObjectLink(
+                newLinks,
+                { kind: 'object', id: fromObj.mirror.peer, node: snapMatch.fromLabel },
+                { ...snapMatch.to, node: snapMatch.to.node === 'Ухо аморта лев.' ? 'Ухо аморта прав.' : 'Ухо аморта лев.' },
+              )
+            } else if (toObj?.mirror) {
+              newLinks = addObjectLink(
+                newLinks,
+                { kind: 'object', id: fromObj.mirror.peer, node: snapMatch.fromLabel },
+                { kind: 'object', id: toObj.mirror.peer, node: snapMatch.to.node },
+              )
+            }
+          } else {
+            const toPart = parts.find((pt) => pt.id === snapMatch.to.id)
+            if (toPart?.mirror) {
+              newLinks = addObjectLink(
+                newLinks,
+                { kind: 'object', id: fromObj.mirror.peer, node: snapMatch.fromLabel },
+                { kind: 'part', id: toPart.mirror.peer, node: snapMatch.to.node },
+              )
+            }
+          }
+        }
+      }
+    }
     this.clear()
-    if (parts.every(validPart) && objects.every(validSceneObject)) this.state.edit(parts, objects)
-    else this.state.message('Проверьте координаты и длину')
+    if (parts.every(validPart) && objects.every(validSceneObject)) {
+      this.state.edit(parts, objects, newLinks)
+      if (snapMatch) {
+        const fromObj = objects.find((o) => o.id === snapMatch.fromObjId)
+        this.state.message(
+          `Привязано: ${fromObj?.name ?? ''} (${snapMatch.fromLabel}) ↔ ${snapMatch.toName} (${snapMatch.toLabel})`,
+        )
+      }
+    } else {
+      this.state.message('Проверьте координаты и длину')
+    }
   }
   clear() {
     this.marker.hidden = true
+    this.pendingMagneticSnap = undefined
+    this.twoPointDraft = undefined
     release(this.penHover)
     release(this.ghost)
     release(this.drawGuide)

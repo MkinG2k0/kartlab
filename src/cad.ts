@@ -23,7 +23,12 @@ import {
 } from 'replicad'
 import { Vector3 } from 'three'
 import { type Part, type Coord, type SceneObject, sideAxes, vec, xyz, segments, partLength } from './model'
+import { cornerCutPlane } from './pen'
+import { chainPath, sprocketProfile, axleProfile, driveError } from './drive'
+import { lowerEye, steeringTip } from './suspension'
+import { armMountDepth, pivotBushingMateMetrics, pivotBushingMetrics, rearSwingarmLayout } from './assemblies'
 import { normalizeObjectParams } from './sceneObjects'
+import { buildLongitudinalRibIntervals, resolveSkidPlateFrame } from './skidPlate'
 import { type Ends, type Trim, type Plan, endDirection } from './joints'
 
 const empty: Ends = [{}, {}]
@@ -51,6 +56,31 @@ function halfBlock(origin: Vector3, n: Vector3, size: number) {
     ),
   )
   return basicFaceExtrusion(face, new Vector(xyz(n.clone().multiplyScalar(-size))))
+}
+function cutTipBlock(origin: Vector3, n: Vector3, lateral: number, depth: number) {
+  const u = n
+    .clone()
+    .cross(Math.abs(n.z) < 0.9 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0))
+    .normalize()
+  const v = n.clone().cross(u)
+  const r = lateral / 2
+  const face = makePolygon(
+    corners.map(([a, b]) => xyz(origin.clone().addScaledVector(u, r * a).addScaledVector(v, r * b))),
+  )
+  return basicFaceExtrusion(face, new Vector(xyz(n.clone().multiplyScalar(depth))))
+}
+function trimCornerTips(shape: Shape3D, p: Part, pad: number) {
+  if (!p.knots) return shape
+  for (let i = 0; i < p.pts.length; i++) {
+    const cut = cornerCutPlane(p, i)
+    if (!cut) continue
+    const planeOffset = pad < 0 && !cut.cap ? cut.offset : cut.offset + pad
+    const origin = cut.origin.clone().addScaledVector(cut.normal, planeOffset)
+    const lateral = Math.max(cut.sMax - cut.sMin, p.w, p.h) * 2 + Math.abs(pad) * 4 + 20
+    const depth = Math.max(20, cut.sMax - planeOffset + Math.max(p.w, p.h) + Math.abs(pad) * 2 + 20)
+    shape = shape.cut(cutTipBlock(origin, cut.normal, lateral, depth), { simplify: false })
+  }
+  return shape
 }
 function extension(p: Part, trim: Trim, dir: Vector3, pad: number) {
   if (!trim.plane) return 0
@@ -172,7 +202,7 @@ function envelope(p: Part, ends: Ends, pad: number): Shape3D {
       const center = vec(i ? p.pts.at(-1)! : p.pts[0]).addScaledVector(dirs[i], -extra[i])
       result = result.cut(halfBlock(center, dirs[i], Math.max(p.w, p.h) * 2))
     }
-  return result
+  return trimCornerTips(result, p, pad)
 }
 function area(p: Part) {
   return p.round ? Math.PI * p.t * (p.w - p.t) : 2 * p.t * (p.w + p.h - 2 * p.t)
@@ -202,7 +232,12 @@ export function builder(parts: Part[], plan: Plan) {
     const bore = envelope(p, ends, -p.t)
     let body: Shape3D = largest(outer(p, 0).cut(bore, { simplify: false }))
     const reference = area(p) * partLength(p)
-    if (ends.every((e) => !e.cap && !e.plane) && !(Math.abs(measureVolume(body) / reference - 1) < 0.001))
+    const hasCornerCut = Boolean(p.knots?.some((k) => k.cut))
+    if (
+      !hasCornerCut &&
+      ends.every((e) => !e.cap && !e.plane) &&
+      !(Math.abs(measureVolume(body) / reference - 1) < 0.001)
+    )
       throw Error('Проверьте радиус изгиба')
     const done = new Set<string>()
     for (const end of ends)
@@ -218,10 +253,155 @@ export function builder(parts: Part[], plan: Plan) {
   }
 }
 
-export function buildSceneObjectCad(obj: SceneObject): Shape3D {
+function toothedDisk({ outline, holes }: ReturnType<typeof sprocketProfile>, thickness: number) {
+  let path = draw(outline[0])
+  for (const pt of outline.slice(1)) path = path.lineTo(pt)
+  let profile = path.close()
+  for (const [x, z, r] of holes) profile = profile.cut(drawCircle(r).translate(x, z))
+  return profile.sketchOnPlane('XZ', -thickness / 2).extrude(thickness) as Shape3D
+}
+
+export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
   const p = normalizeObjectParams(obj.type, obj.params)
+  const cylBetween = (a: Coord, b: Coord, r: number) => {
+    const dx = b[0] - a[0]
+    const dy = b[1] - a[1]
+    const dz = b[2] - a[2]
+    const len = Math.max(1e-3, Math.hypot(dx, dy, dz))
+    return makeCylinder(r, len, a, [dx / len, dy / len, dz / len])
+  }
+  const appendPivotBushingSolids = (
+    solids: Shape3D[],
+    center: Coord,
+    bushingDiameter: number,
+    bushingLength: number,
+    mountStyle: number,
+    mountDepth: number,
+    earThickness = 5.5,
+    boltDiameter?: number,
+    sleeveWall = 0,
+    mateStyle = 0,
+    mateHeight = 64,
+    mateWidth = 50,
+    mateThickness = 8,
+    mateOffset = 0,
+    mateAngle = 0,
+  ) => {
+    const [cx, cy, cz] = center
+    const m = pivotBushingMetrics(bushingDiameter, bushingLength, mountDepth, earThickness, boltDiameter, sleeveWall)
+    if (m.sleeveWall > 0) {
+      const housingOuter = makeCylinder(m.housingR, m.outerSleeveLen, [cx, cy - m.outerSleeveLen / 2, cz], [0, 1, 0])
+      const housingBore = makeCylinder(m.bushR, m.outerSleeveLen + 2, [cx, cy - m.outerSleeveLen / 2 - 1, cz], [0, 1, 0])
+      solids.push(
+        housingOuter.cut(housingBore, { simplify: false }),
+        makeCylinder(m.bushR, bushingLength, [cx, cy - bushingLength / 2, cz], [0, 1, 0]),
+      )
+    } else {
+      solids.push(
+        makeCylinder(m.bushR, m.outerSleeveLen, [cx, cy - m.outerSleeveLen / 2, cz], [0, 1, 0]),
+        makeCylinder(m.bushR * 0.86, bushingLength, [cx, cy - bushingLength / 2, cz], [0, 1, 0]),
+      )
+    }
+    solids.push(makeCylinder(m.sleeveR, m.innerSpan, [cx, cy - m.innerSpan / 2, cz], [0, 1, 0]))
+    for (const side of [-1, 1]) {
+      const fy = cy + side * (bushingLength / 2 - m.flangeThick / 2)
+      solids.push(makeCylinder(m.flangeR, m.flangeThick, [cx, fy - m.flangeThick / 2, cz], [0, 1, 0]))
+    }
+    if (mountStyle >= 1) {
+      const earLenX = m.earDepth + m.earHalfH
+      const earMidX = cx - (m.earDepth - m.earHalfH) * 0.5
+      for (const side of [-1, 1]) {
+        solids.push(
+          makeBaseBox(earLenX, m.earThick, m.earHalfH * 2).translate(earMidX, cy + side * m.earOffY, cz - m.earHalfH),
+        )
+      }
+      if (mountStyle >= 2) {
+        solids.push(
+          makeBaseBox(m.plateThick, m.innerSpan + m.earThick * 2, m.earHalfH * 2).translate(
+            cx - (m.earDepth + m.plateThick / 2),
+            cy,
+            cz - m.earHalfH,
+          ),
+        )
+      }
+      const boltLen = m.innerSpan + m.earThick * 2 + 20
+      solids.push(makeCylinder(m.boltR, boltLen, [cx, cy - boltLen / 2, cz], [0, 1, 0]))
+    }
+    if (mateStyle >= 1) {
+      const mm = pivotBushingMateMetrics(m, mateStyle, {
+        height: mateHeight,
+        width: mateWidth,
+        thickness: mateThickness,
+        offset: mateOffset,
+      })
+      if (mateStyle === 1) {
+        if (mm.hasRibs) {
+          for (const side of [-1, 1]) {
+            solids.push(
+              makeBaseBox(mm.ribLenX, mm.ribThick, mm.ribHeightZ)
+                .translate(mm.ribMidX, side * mm.ribOffY, -mm.ribHeightZ / 2)
+                .rotate(-mateAngle, [0, 0, 0], [0, 1, 0])
+                .translate(cx, cy, cz),
+            )
+          }
+        }
+        solids.push(
+          makeBaseBox(mm.thick, mm.widthY, mm.height)
+            .translate(mm.padMidX, 0, -mm.height / 2)
+            .rotate(-mateAngle, [0, 0, 0], [0, 1, 0])
+            .translate(cx, cy, cz),
+        )
+      } else {
+        solids.push(
+          makeBaseBox(mm.lenX, mm.widthY, mm.thick)
+            .translate(mm.midX, 0, -mm.thick / 2)
+            .rotate(-mateAngle, [0, 0, 0], [0, 1, 0])
+            .translate(cx, cy, cz),
+        )
+      }
+    }
+  }
   let shape: Shape3D
   switch (obj.type) {
+    case 'sprocket': {
+      const solids = [toothedDisk(sprocketProfile(p), p.thickness)]
+      if (p.hubWidth > p.thickness) {
+        const height = (p.hubWidth-p.thickness)/2
+        for (const offset of [-p.hubWidth/2,p.thickness/2]) {
+          solids.push(drawCircle(p.hubDiameter/2).cut(drawCircle(p.boreDiameter/2))
+            .sketchOnPlane('XZ',offset).extrude(height) as Shape3D)
+        }
+      }
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
+    case 'chain': {
+      const error = driveError('chain',p)
+      if (error) throw Error(error)
+      const { length, count, sample } = chainPath(p)
+      const solids: Shape3D[] = []
+      const pinW = p.innerWidth+4*p.thickness+1.6
+      const r = p.plateHeight/2
+      const h = length/count/2
+      const plate = draw([-h,-r]).lineTo([h,-r]).threePointsArcTo([h,r],[h+r,0])
+        .lineTo([-h,r]).threePointsArcTo([-h,-r],[-h-r,0]).close()
+        .sketchOnPlane('XZ',-p.thickness/2).extrude(p.thickness) as Shape3D
+      const roller = drawCircle(p.rollerDiameter/2).cut(drawCircle(p.pinDiameter/2))
+        .sketchOnPlane('XZ',-p.innerWidth/2).extrude(p.innerWidth) as Shape3D
+      for (let i=0; i<count; i++) {
+        const a = sample(length*i/count)
+        const b = sample(length*((i+1)%count)/count)
+        const angle = -Math.atan2(b.z-a.z,b.x-a.x)*180/Math.PI
+        solids.push(roller.clone().translate(a.x,0,a.z),
+          makeCylinder(p.pinDiameter/2,pinW,[a.x,-pinW/2,a.z],[0,1,0]))
+        for(const sign of [-1,1]){
+          const y = sign*(p.innerWidth/2+(i%2+0.5)*p.thickness)
+          solids.push(plate.clone().rotate(angle,[0,0,0],[0,1,0]).translate((a.x+b.x)/2,y,(a.z+b.z)/2))
+        }
+      }
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
     case 'box': {
       shape = makeBaseBox(p.w, p.d, p.h).translate(0, 0, -p.h / 2)
       break
@@ -322,7 +502,39 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
         .cut(drawCircle(Math.max(2, (p.springDiameter - p.wireDiameter) / 2)))
         .sketchOnPlane('XY', -springLen / 2)
         .extrude(springLen) as Shape3D
-      shape = makeCompound([eye1, eye2, body, rod, springEnvelope]) as Shape3D
+      const shockParts: Shape3D[] = [eye1, eye2, body, rod, springEnvelope]
+      if (p.mounts >= 1) {
+        const addCadClevis = (zEye: number, dirSign: 1 | -1) => {
+          const earThick = 5
+          const earHalfH = Math.max(12, p.eyeDiameter * 0.58)
+          const depth = Math.max(earHalfH + 4, 24)
+          const innerGap = p.eyeWidth + 4
+          const earOffY = innerGap / 2 + earThick / 2
+          const zMid = zEye + dirSign * (depth * 0.5)
+          const earH = depth + earHalfH
+          for (const sy of [-1, 1]) {
+            shockParts.push(
+              makeBaseBox(earHalfH * 2, earThick, earH).translate(0, sy * earOffY, zMid - earH / 2),
+            )
+          }
+          shockParts.push(
+            makeBaseBox(earHalfH * 2, innerGap + earThick * 2, 5).translate(
+              0,
+              0,
+              zEye + dirSign * (depth + 2.5) - 2.5,
+            ),
+            makeCylinder(
+              Math.max(4, p.eyeDiameter * 0.24),
+              innerGap + earThick * 2 + 12,
+              [0, -(innerGap / 2 + earThick + 6), zEye],
+              [0, 1, 0],
+            ),
+          )
+        }
+        if (p.mounts === 1 || p.mounts === 3) addCadClevis(hz, 1)
+        if (p.mounts === 2 || p.mounts === 3) addCadClevis(-hz, -1)
+      }
+      shape = makeCompound(shockParts) as Shape3D
       break
     }
     case 'engine': {
@@ -446,13 +658,13 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
       for (const py of ys) {
         parts.push(
           makeBaseBox(16, 10, p.pedalHeight)
-            .rotate(p.angleDeg, [0, 0, 0], [0, 1, 0])
-            .translate(-p.baseDepth * 0.28, py, 32),
+            .rotate(-p.angleDeg, [0, 0, 0], [0, 1, 0])
+            .translate(p.baseDepth * 0.14, py, 32),
         )
       }
       if (p.masterCyl >= 1) {
         const brakeY = count === 2 ? -p.width * 0.22 : 0
-        parts.push(makeCylinder(16, 110, [-p.baseDepth / 2 - 110, brakeY, 52], [1, 0, 0]))
+        parts.push(makeCylinder(16, 110, [-p.baseDepth / 2 - 113, brakeY, 52], [1, 0, 0]))
       }
       shape = makeCompound(parts) as Shape3D
       break
@@ -527,27 +739,52 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
       const xAttach = p.pivotWidth * 0.41
       const xOuter = outerW * 0.36
       const solids: Shape3D[] = []
-
-      const cylBetween = (a: Coord, b: Coord, r: number) => {
-        const dx = b[0] - a[0]
-        const dy = b[1] - a[1]
-        const dz = b[2] - a[2]
-        const len = Math.max(1e-3, Math.hypot(dx, dy, dz))
-        return makeCylinder(r, len, a, [dx / len, dy / len, dz / len])
+      const addCadPivotMount = (cz: number, sleeveLen: number, sleeveR: number) => {
+        if (p.frameMounts < 1) return
+        const tabThick = 5
+        const halfH = Math.max(14, sleeveR * 1.12)
+        const depth = armMountDepth(p, mode === 1 || cz > 0)
+        const innerSpan = sleeveLen + 6
+        const earOffX = innerSpan / 2 + tabThick / 2
+        const earLenY = depth + halfH
+        const earMidY = -sign * (depth - halfH) * 0.5
+        for (const sx of [-1, 1]) {
+          solids.push(makeBaseBox(tabThick, earLenY, halfH * 2).translate(sx * earOffX, earMidY, cz - halfH))
+        }
+        if (p.frameMounts >= 2) {
+          solids.push(
+            makeBaseBox(innerSpan + tabThick * 2, 6, halfH * 2).translate(0, -sign * (depth + 3), cz - halfH),
+          )
+        }
+        solids.push(
+          makeCylinder(
+            Math.max(4, rTube * 0.42),
+            innerSpan + tabThick * 2 + 16,
+            [-(innerSpan / 2 + tabThick + 8), 0, cz],
+            [1, 0, 0],
+          ),
+        )
       }
 
       if (mode === 0 || mode === 2) {
         solids.push(makeCylinder(pivotR, p.pivotWidth, [-p.pivotWidth / 2, 0, 0], [1, 0, 0]))
+        addCadPivotMount(0, p.pivotWidth, pivotR)
         for (const sx of [-1, 1]) {
           solids.push(cylBetween([sx * xAttach, 0, 0], [sx * xOuter, sign * p.reach, 0], rTube))
         }
         solids.push(makeCylinder(outerR, outerW, [-outerW / 2, sign * p.reach, 0], [1, 0, 0]))
         if (p.shockOffset > 0) {
-          const syOff = Math.min(Math.max(p.shockOffset, rTube * 1.8), p.reach - outerR * 1.4)
+          const eye = lowerEye(p)
+          const syOff = Math.abs(eye.y)
           const t = syOff / p.reach
           const xSpan = xAttach * (1 - t) + xOuter * t
           solids.push(makeCylinder(rTube * 0.82, xSpan * 2, [-xSpan, sign * syOff, 0], [1, 0, 0]))
-          solids.push(makeBaseBox(30, 28, 26).translate(0, sign * syOff, rTube * 0.85))
+          solids.push(makeBaseBox(36, 28, 4).translate(0, eye.y, eye.z - 18))
+          const bolt = makeCylinder(5, 42, [-21, eye.y, eye.z], [1, 0, 0])
+          for (const sx of [-1, 1]) {
+            solids.push(makeBaseBox(4, 28, 26).translate(sx * 16, eye.y, eye.z - 18).cut(bolt))
+          }
+          solids.push(bolt)
         }
       }
 
@@ -557,6 +794,7 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
         const rUp = rTube * 0.9
         const upOuterW = outerW * 0.92
         solids.push(makeCylinder(pivotR * 0.92, p.pivotWidth, [-p.pivotWidth / 2, 0, zUp], [1, 0, 0]))
+        addCadPivotMount(zUp, p.pivotWidth, pivotR * 0.92)
         for (const sx of [-1, 1]) {
           const elbow: Coord = [sx * xAttach * 0.72, sign * (uReach * 0.56), zUp]
           const tip: Coord = [sx * upOuterW * 0.44, sign * uReach, zUp]
@@ -576,12 +814,12 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
         solids.push(cylBetween(spineLow, spineUp, spineR))
 
         const armOrigin: Coord = [0, spineLow[1] * 0.64 + spineUp[1] * 0.36, zUp * 0.36]
-        const armTip: Coord = [68, armOrigin[1] - sign * 16, armOrigin[2]]
+        const armTip: Coord = steeringTip(p).toArray()
         solids.push(cylBetween(armOrigin, armTip, 8.5))
 
         const hubOrigin: Coord = [0, spineLow[1] * 0.55 + spineUp[1] * 0.45, zUp * 0.45]
         const hubZ = hubOrigin[2]
-        const spindleLen = Math.max(44, Math.abs(lowY - upY) * 0.55 + 34)
+        const spindleLen = p.hubLength
         const hubFaceY = hubOrigin[1] + sign * spindleLen
         solids.push(makeCylinder(15, spindleLen, hubOrigin, [0, sign, 0]))
         solids.push(makeCylinder(64, 10, [0, hubFaceY - sign * 5, hubZ], [0, sign, 0]))
@@ -589,6 +827,340 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
 
       shape = makeCompound(solids) as Shape3D
       break
+    }
+    case 'rear_axle': {
+      const shaftR = p.shaftDiameter / 2
+      const solids: Shape3D[] = [
+        makeCylinder(shaftR, p.length, [0, -p.length / 2, 0], [0, 1, 0]),
+      ]
+      // Sprocket + carrier hub
+      const profile = axleProfile(p)
+      solids.push(
+        toothedDisk(profile, p.sprocketThickness).translate(0, p.sprocketPos, 0),
+        makeCylinder(
+          profile.carrierR,
+          p.sprocketThickness + 22,
+          [0, p.sprocketPos - (p.sprocketThickness + 22) / 2, 0],
+          [0, 1, 0],
+        ),
+      )
+      // Brake disc + hub hat + caliper
+      const bRad = p.discDiameter / 2
+      const bHubR = Math.min(bRad - 10, Math.max(shaftR + 8, bRad * 0.42))
+      solids.push(
+        makeCylinder(bRad, p.discThickness, [0, p.brakePos - p.discThickness / 2, 0], [0, 1, 0]),
+        makeCylinder(
+          bHubR,
+          p.discThickness + 14,
+          [0, p.brakePos - (p.discThickness + 14) / 2, 0],
+          [0, 1, 0],
+        ),
+      )
+      const calRad = (p.caliperAngle * Math.PI) / 180
+      const calDist = bRad - p.caliperSize * 0.12
+      const calY = Math.max(p.discThickness + 28, p.caliperSize * 0.68)
+      solids.push(
+        makeBaseBox(p.caliperSize, calY, p.caliperSize * 0.65)
+          .translate(0, 0, -(p.caliperSize * 0.65) / 2)
+          .rotate(-p.caliperAngle + 90, [0, 0, 0], [0, 1, 0])
+          .translate(Math.cos(calRad) * calDist, p.brakePos, Math.sin(calRad) * calDist),
+      )
+      if (p.bearingSpan > 0) {
+        const bOuterR = shaftR + 14
+        for (const sy of [-1, 1]) {
+          const by = sy * (p.bearingSpan / 2)
+          solids.push(
+            makeCylinder(bOuterR, 24, [0, by - 12, 0], [0, 1, 0]),
+            makeBaseBox(bOuterR * 2.5, 28, 12)
+              .translate(0, 0, -(bOuterR + 9))
+              .rotate(p.bearingAngle, [0, 0, 0], [0, 1, 0])
+              .translate(0, by, 0),
+          )
+        }
+      }
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
+    case 'pivot_bushing': {
+      const solids: Shape3D[] = []
+      appendPivotBushingSolids(
+        solids,
+        [0, 0, 0],
+        p.bushingDiameter,
+        p.bushingLength,
+        p.mountStyle,
+        p.mountDepth,
+        p.earThickness,
+        p.boltDiameter,
+        p.sleeveWall,
+        p.mateStyle,
+        p.mateHeight,
+        p.mateWidth,
+        p.mateThickness,
+        p.mateOffset,
+        p.mateAngle,
+      )
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
+    case 'kart_pedal': {
+      const side = p.mirror >= 1 ? -1 : 1
+      const rad = (p.angleDeg * Math.PI) / 180
+      const cosA = Math.cos(rad)
+      const sinA = Math.sin(rad)
+      const tiltPt = (lx: number, ly: number, lz: number): Coord => [
+        lx * cosA - lz * sinA,
+        ly,
+        lx * sinA + lz * cosA,
+      ]
+      const thick = p.thickness
+      const armW = p.armWidth
+      const boltR = p.boltDiameter / 2
+      const bossR = Math.max(armW * 0.54, boltR + 4.5)
+      const bendZ = Math.max(bossR + 28, p.height - p.padHeight * 0.32)
+      const padX = armW * 0.42
+      const padCenterY = side * (p.offsetY + p.padWidth * 0.5)
+      const boltOut = thick * 0.5 + 2
+      const boltLen = p.boltLength
+
+      const solids: Shape3D[] = [
+        // Horizontal pivot bolt
+        makeCylinder(
+          boltR,
+          boltLen,
+          [0, side > 0 ? -boltOut : -(boltLen - boltOut), 0],
+          [0, 1, 0],
+        ),
+        // Arm bar rotated by -angleDeg
+        makeBaseBox(armW, thick, bendZ + bossR)
+          .translate(0, 0, -bossR)
+          .rotate(-p.angleDeg, [0, 0, 0], [0, 1, 0]),
+        // Neck strut from top of arm to footpad
+        cylBetween(
+          tiltPt(0, 0, bendZ - 2),
+          tiltPt(padX, side * (p.offsetY + 6), p.height - p.padHeight * 0.12),
+          Math.max(4, Math.min(armW, thick * 1.4) * 0.5),
+        ),
+        // Footpad plate
+        makeBaseBox(thick, p.padWidth, p.padHeight)
+          .translate(padX, padCenterY, p.height - p.padHeight * 0.5)
+          .rotate(-p.angleDeg, [0, 0, 0], [0, 1, 0]),
+      ]
+      if (p.withSpring >= 1) {
+        const springR = boltR + 5.5
+        const springStartY = side * (thick * 0.5 + 3)
+        const springLen = Math.min(boltLen - boltOut - 14, 14)
+        if (springLen > 4) {
+          solids.push(
+            makeCylinder(
+              springR,
+              springLen,
+              [0, side > 0 ? springStartY : springStartY - springLen, 0],
+              [0, 1, 0],
+            ),
+          )
+        }
+      }
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
+    case 'rear_swingarm': {
+      const l = rearSwingarmLayout(p)
+      const {
+        halfPivot,
+        halfRear,
+        tubeR,
+        a0x,
+        frontCrossX,
+        axleX,
+        axlePosX,
+        bearR,
+        bearingDrop,
+        rearClose,
+        reinfCrossX,
+        hasReinfCross,
+        bendX,
+        hasTaperBumper,
+        rearTipHalf,
+        pitchDeg,
+        upX,
+        upZ,
+        beamAtX,
+        axPt,
+        axleZ,
+      } = l
+      const armR = Math.max(7, p.tubeSize * 0.48)
+      const fPt = beamAtX(frontCrossX)
+      const rcPt = beamAtX(reinfCrossX)
+      const bPt = beamAtX(bendX)
+      const solids: Shape3D[] = [
+        cylBetween([frontCrossX, -fPt.y, fPt.z], [frontCrossX, fPt.y, fPt.z], armR),
+      ]
+      if (hasReinfCross) {
+        solids.push(cylBetween([reinfCrossX, -rcPt.y, rcPt.z], [reinfCrossX, rcPt.y, rcPt.z], armR))
+      }
+      for (const sy of [-1, 1]) {
+        const py = sy * halfPivot
+        appendPivotBushingSolids(
+          solids,
+          [0, py, 0],
+          p.bushingDiameter,
+          p.bushingLength,
+          p.frameMounts,
+          p.mountDepth,
+        )
+        if (hasTaperBumper) {
+          solids.push(
+            cylBetween([a0x, py, 0], [bendX, sy * bPt.y, bPt.z], armR),
+            cylBetween([bendX, sy * bPt.y, bPt.z], [p.length, sy * rearTipHalf, p.dropZ], armR),
+          )
+        } else {
+          solids.push(cylBetween([a0x, py, 0], [p.length, sy * halfRear, p.dropZ], armR))
+        }
+        const by = sy * axPt.y
+        if (bearingDrop > 0) {
+          const rPlate = bearR + 7
+          const topHalfW = Math.max(rPlate + 8, p.tubeSize * 1.25)
+          const plateH = Math.max(rPlate, bearingDrop - tubeR + rPlate)
+          const saddle = makeBaseBox(topHalfW * 2 + 4, p.tubeSize + 4, 5)
+            .translate(0, 0, -tubeR - 5)
+            .rotate(-pitchDeg, [0, 0, 0], [0, 1, 0])
+            .translate(axleX, by, axPt.z)
+          const hanger = makeBaseBox(rPlate * 2, 8, plateH)
+            .translate(0, 0, -rPlate)
+            .rotate(-pitchDeg, [0, 0, 0], [0, 1, 0])
+            .translate(axlePosX, by, axleZ)
+          solids.push(
+            saddle,
+            hanger,
+            makeCylinder(bearR + 4, 15, [axlePosX, by - 7.5, axleZ], [0, 1, 0]),
+            makeCylinder(bearR * 0.8, 22, [axlePosX, by - 11, axleZ], [0, 1, 0]),
+            makeCylinder(bearR * 0.54, 28, [axlePosX, by - 14, axleZ], [0, 1, 0]),
+          )
+        } else {
+          solids.push(
+            makeCylinder(bearR * 0.85, 24, [axleX, by - 12, axPt.z], [0, 1, 0]),
+          )
+        }
+        if (p.trussStyle >= 1) {
+          const trussDrop = p.tubeSize * 2.1
+          const t0: Coord = [frontCrossX - upX * trussDrop, sy * fPt.y, fPt.z - upZ * trussDrop]
+          solids.push(
+            cylBetween(t0, [frontCrossX, sy * fPt.y, fPt.z], armR * 0.72),
+            cylBetween(t0, [axleX - upX * (tubeR * 0.5), sy * axPt.y, axPt.z - upZ * (tubeR * 0.5)], armR * 0.72),
+          )
+        }
+      }
+      if (rearClose === 1) {
+        solids.push(
+          cylBetween([p.length, -halfRear, p.dropZ], [p.length, halfRear, p.dropZ], armR),
+        )
+      } else if (rearClose === 2) {
+        const capHalf = hasTaperBumper ? rearTipHalf : halfRear
+        solids.push(
+          cylBetween([p.length, -capHalf, p.dropZ], [p.length, capHalf, p.dropZ], armR),
+        )
+      }
+      if (p.trussStyle >= 1) {
+        const gX = hasReinfCross ? reinfCrossX : Math.max(frontCrossX + p.tubeSize * 1.5, axleX * 0.45)
+        const gPt = beamAtX(gX)
+        solids.push(
+          cylBetween([frontCrossX, 0, fPt.z], [gX, gPt.y, gPt.z], armR * 0.65),
+          cylBetween([frontCrossX, 0, fPt.z], [gX, -gPt.y, gPt.z], armR * 0.65),
+        )
+      }
+      if (p.shockOffset > 0) {
+        const sPt = beamAtX(p.shockOffset)
+        const height = p.tubeSize * 1.25
+        const boltOff = tubeR + height * 0.45
+        for (const sy of [-1, 1]) {
+          const y = sy * sPt.y
+          const bolt = makeCylinder(
+            5,
+            44,
+            [p.shockOffset + upX * boltOff, y - 22, sPt.z + upZ * boltOff],
+            [0, 1, 0],
+          )
+          for (const side of [-1, 1]) {
+            const ear = makeBaseBox(p.tubeSize * 1.05, 5, height)
+              .translate(0, side * 16.5, tubeR)
+              .rotate(-pitchDeg, [0, 0, 0], [0, 1, 0])
+              .translate(p.shockOffset, y, sPt.z)
+            solids.push(ear.cut(bolt))
+          }
+          solids.push(bolt)
+        }
+      }
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
+    case 'skid_plate': {
+      const frame = resolveSkidPlateFrame(obj, parts, true)
+      const polyClean: [number, number][] = []
+      for (const pt of frame.polygon) {
+        const prev = polyClean.at(-1)
+        if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 0.5) {
+          polyClean.push([pt[0], pt[1]])
+        }
+      }
+      while (
+        polyClean.length > 2 &&
+        Math.hypot(polyClean[0][0] - polyClean.at(-1)![0], polyClean[0][1] - polyClean.at(-1)![1]) <= 0.5
+      ) {
+        polyClean.pop()
+      }
+      const simplified: [number, number][] = []
+      for (let i = 0; i < polyClean.length; i++) {
+        const a = polyClean[(i - 1 + polyClean.length) % polyClean.length]
+        const b = polyClean[i]
+        const c = polyClean[(i + 1) % polyClean.length]
+        const dx1 = b[0] - a[0]
+        const dy1 = b[1] - a[1]
+        const dx2 = c[0] - b[0]
+        const dy2 = c[1] - b[1]
+        const l1 = Math.hypot(dx1, dy1)
+        const l2 = Math.hypot(dx2, dy2)
+        if (l1 > 1e-4 && l2 > 1e-4) {
+          const cross = Math.abs(dx1 * dy2 - dy1 * dx2) / (l1 * l2)
+          const dot = (dx1 * dx2 + dy1 * dy2) / (l1 * l2)
+          if (cross < 1e-4 && dot > 0 && polyClean.length - simplified.length > 3) continue
+        }
+        simplified.push(b)
+      }
+      const loop = simplified.length >= 3 ? simplified : polyClean
+      let pen = draw(loop[0])
+      for (let i = 1; i < loop.length; i++) pen = pen.lineTo(loop[i])
+      let plateShape = pen.close().sketchOnPlane('XY', -p.thickness / 2).extrude(p.thickness) as Shape3D
+
+      if (p.ribStyle === 2 && p.ribHeight > 0.1) {
+        const ribSolids: Shape3D[] = [plateShape]
+        const ribW = Math.min(p.ribPitch * 0.28, 12)
+        const intervals = buildLongitudinalRibIntervals(frame.polygon, p.ribPitch, 16)
+        for (const { y, x0, x1 } of intervals) {
+          const len = x1 - x0
+          if (len <= 4) continue
+          const cx = (x0 + x1) * 0.5
+          for (const zDir of [1, -1] as const) {
+            ribSolids.push(
+              makeBaseBox(len, ribW, p.ribHeight).translate(
+                cx,
+                y,
+                zDir * (p.thickness * 0.5 + p.ribHeight * 0.5) - p.ribHeight * 0.5,
+              ),
+            )
+          }
+        }
+        plateShape = makeCompound(ribSolids) as Shape3D
+      }
+
+      const [frx, fry, frz] = frame.rot
+      if (Math.abs(frz) > 1e-9) plateShape = plateShape.rotate(frz, [0, 0, 0], [0, 0, 1])
+      if (Math.abs(fry) > 1e-9) plateShape = plateShape.rotate(fry, [0, 0, 0], [0, 1, 0])
+      if (Math.abs(frx) > 1e-9) plateShape = plateShape.rotate(frx, [0, 0, 0], [1, 0, 0])
+      if (Math.abs(frame.origin[0]) > 1e-9 || Math.abs(frame.origin[1]) > 1e-9 || Math.abs(frame.origin[2]) > 1e-9) {
+        plateShape = plateShape.translate(frame.origin[0], frame.origin[1], frame.origin[2])
+      }
+      return plateShape
     }
   }
   const [rx, ry, rz] = obj.rot

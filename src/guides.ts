@@ -60,7 +60,7 @@ export function findGuide(
   distance = 11 ** 2
   for (const obj of objects) {
     if (obj.hidden || obj.id === ignore) continue
-    for (const { point, label } of objectSnapPoints(obj)) {
+    for (const { point, label } of objectSnapPoints(obj, parts)) {
       const d = project(point).distanceToSquared(cursor)
       if (d < distance) {
         best = { point, id: obj.id, label }

@@ -2,7 +2,7 @@
   "name": "kartlab",
   "version": "1.0.0",
   "scripts": {
-    "test": "node tests/browser.mjs",
+    "test": "node tests/suspension.mjs && node tests/drive.mjs && node tests/mcp.mjs && node tests/browser.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",

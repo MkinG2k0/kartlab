@@ -8,6 +8,7 @@ import {
   sideAxes,
   spec,
   vec,
+  xyz,
   type Coord,
   type JointRule,
   type Part,
@@ -15,6 +16,7 @@ import {
   type RouteKind,
 } from './model'
 import { endDirection, planJoints } from './joints'
+import { cornerCutPlane, type CornerCutPlane } from './pen'
 import { getRoutePreset, routeBendLimit, routeMinBendRadius } from './routes'
 
 export type CutEndKind = 'square' | 'miter' | 'notch'
@@ -30,6 +32,16 @@ export type CutEnd = {
   roundHost?: boolean
   /** Name of the host/peer part if this cut is at a part-to-part joint. */
   note?: string
+  /** Outward unit normal of the cut plane (pointing away from this piece end). */
+  plane?: Coord
+  /** Joint gap in mm applied at this end. */
+  gap?: number
+}
+export type CutInstance = {
+  pts: Coord[]
+  up?: Coord
+  startPlane?: Coord
+  endPlane?: Coord
 }
 export type CutPiece = {
   index: number
@@ -44,7 +56,9 @@ export type CutPiece = {
   trimmedMm: number
   curved: boolean
   pts: Coord[]
+  up?: Coord
   extraPts?: Coord[][]
+  extraInstances?: CutInstance[]
   start: CutEnd
   end: CutEnd
 }
@@ -130,6 +144,8 @@ type SpanFrame = {
   vEnd: Vector3
   curved: boolean
   len: number
+  startNode: number
+  endNode: number
 }
 
 function buildFrames(part: Part): SpanFrame[] {
@@ -143,7 +159,9 @@ function buildFrames(part: Part): SpanFrame[] {
     frame.v.applyQuaternion(q).normalize()
     prev = axis.clone()
   }
-  return spans.map((pts) => {
+  return spans.map((pts, idx) => {
+    const startNode = idx
+    const endNode = (idx + 1) % part.pts.length
     if (pts.length === 2) {
       const a = vec(pts[0]),
         b = vec(pts[1])
@@ -159,6 +177,8 @@ function buildFrames(part: Part): SpanFrame[] {
         vEnd: frame.v.clone(),
         curved: false,
         len: a.distanceTo(b),
+        startNode,
+        endNode,
       }
     }
     const c = bezier(pts)
@@ -183,6 +203,8 @@ function buildFrames(part: Part): SpanFrame[] {
       vEnd: frame.v.clone(),
       curved: true,
       len: lengthOf(pts),
+      startNode,
+      endNode,
     }
   })
 }
@@ -199,6 +221,7 @@ function mergeCollinear(frames: SpanFrame[], closed = false): SpanFrame[] {
       last.tEnd = f.tEnd.clone()
       last.uEnd = f.uEnd.clone()
       last.vEnd = f.vEnd.clone()
+      last.endNode = f.endNode
     } else {
       out.push({ ...f, pts: [...f.pts] })
     }
@@ -212,6 +235,7 @@ function mergeCollinear(frames: SpanFrame[], closed = false): SpanFrame[] {
       first.tStart = last.tStart.clone()
       first.uStart = last.uStart.clone()
       first.vStart = last.vStart.clone()
+      first.startNode = last.startNode
       out.pop()
     }
   }
@@ -222,6 +246,16 @@ function mirrorCoord(c: Coord, axis: 0 | 1 | 2, origin: Coord): Coord {
   const out: Coord = [c[0], c[1], c[2]]
   out[axis] = 2 * origin[axis] - c[axis]
   return out
+}
+
+function mirrorDir(c: Coord, axis: 0 | 1 | 2): Coord {
+  const out: Coord = [c[0], c[1], c[2]]
+  out[axis] = -out[axis]
+  return out
+}
+
+function mirrorCutEnd(end: CutEnd, axis: 0 | 1 | 2): CutEnd {
+  return end.plane ? { ...end, plane: mirrorDir(end.plane, axis) } : { ...end }
 }
 
 function sameProfile(a: Part, b: Part) {
@@ -238,12 +272,17 @@ function pieceMatchKey(pc: CutPiece): string {
 function groupIdenticalPieces(pieces: CutPiece[]): CutPiece[] {
   const out: CutPiece[] = []
   const byKey = new Map<string, CutPiece>()
+  const toInstances = (pc: CutPiece): CutInstance[] => [
+    { pts: pc.pts, up: pc.up, startPlane: pc.start.plane, endPlane: pc.end.plane },
+    ...(pc.extraInstances ?? []),
+  ]
   for (const pc of pieces) {
     const key = pieceMatchKey(pc)
     const existing = byKey.get(key)
     if (existing) {
       existing.qty += pc.qty
       existing.extraPts = [...(existing.extraPts ?? []), pc.pts, ...(pc.extraPts ?? [])]
+      existing.extraInstances = [...(existing.extraInstances ?? []), ...toInstances(pc)]
     } else {
       const copy: CutPiece = { ...pc }
       byKey.set(key, copy)
@@ -349,12 +388,43 @@ function miterExtension(part: Part, n: Vector3, dirInto: Vector3, u: Vector3, v:
   return (Math.abs(u.dot(n)) * (part.w / 2) + Math.abs(v.dot(n)) * (part.h / 2) - gapHalf) / c
 }
 
-function makeMiterCut(part: Part, n: Vector3, dirInto: Vector3, u: Vector3, v: Vector3, gap = 0, note?: string): CutEnd {
+function outwardPlane(n: Vector3, dirInto: Vector3): Coord {
+  const out = n.clone().normalize()
+  if (out.dot(dirInto) > 0) out.negate()
+  return xyz(out)
+}
+
+function makeMiterCut(
+  part: Part,
+  n: Vector3,
+  dirInto: Vector3,
+  u: Vector3,
+  v: Vector3,
+  gap = 0,
+  note?: string,
+  tipCut?: CornerCutPlane | null,
+): CutEnd {
   const c = clamp(Math.abs(n.dot(dirInto)), 0.05, 1)
   const bevelDeg = (Math.acos(c) * 180) / Math.PI
-  const deltaLen = miterExtension(part, n, dirInto, u, v, gap / 2)
+  let deltaLen = miterExtension(part, n, dirInto, u, v, gap / 2)
+  if (tipCut) {
+    const mDir = n.clone().normalize()
+    const mDenom = mDir.dot(dirInto)
+    const cDenom = tipCut.normal.dot(dirInto)
+    if (Math.abs(mDenom) > 1e-4 && cDenom < -1e-4) {
+      const samples = crossSectionSamples(part, new Vector3(), u, v)
+      deltaLen = Math.max(
+        ...samples.map((r) => {
+          const tMiter = r.dot(mDir) / mDenom
+          const tCut = (r.dot(tipCut.normal) - tipCut.offset) / cDenom
+          return Math.min(tMiter, tCut)
+        }),
+      )
+    }
+  }
+  const plane = outwardPlane(n, dirInto)
   if (bevelDeg < 0.5) {
-    return { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: -gap / 2, note }
+    return { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: tipCut ? deltaLen : -gap / 2, note, plane, gap }
   }
   return {
     kind: 'miter',
@@ -362,6 +432,8 @@ function makeMiterCut(part: Part, n: Vector3, dirInto: Vector3, u: Vector3, v: V
     bevelDeg,
     deltaLen,
     note,
+    plane,
+    gap,
   }
 }
 
@@ -510,8 +582,18 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
       if (i > 0 || (part.closed && piecesFrames.length > 1)) {
         const prev = piecesFrames[i > 0 ? i - 1 : piecesFrames.length - 1]
         const n = prev.tEnd.clone().add(f.tStart)
+        const tipCut = part.knots ? cornerCutPlane(part, f.startNode) : null
         if (n.lengthSq() > 1e-8) {
-          startCut = makeMiterCut(part, n.normalize(), dirFromStart, f.uStart, f.vStart, 0, 'излом')
+          startCut = makeMiterCut(
+            part,
+            n.normalize(),
+            dirFromStart,
+            f.uStart,
+            f.vStart,
+            0,
+            tipCut ? 'излом (срез)' : 'излом',
+            tipCut,
+          )
         } else {
           startCut = { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: 0 }
         }
@@ -549,8 +631,18 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
       if (i < piecesFrames.length - 1 || (part.closed && piecesFrames.length > 1)) {
         const next = piecesFrames[i < piecesFrames.length - 1 ? i + 1 : 0]
         const n = f.tEnd.clone().add(next.tStart)
+        const tipCut = part.knots ? cornerCutPlane(part, f.endNode) : null
         if (n.lengthSq() > 1e-8) {
-          endCut = makeMiterCut(part, n.normalize(), dirFromEnd, f.uEnd, f.vEnd, 0, 'излом')
+          endCut = makeMiterCut(
+            part,
+            n.normalize(),
+            dirFromEnd,
+            f.uEnd,
+            f.vEnd,
+            0,
+            tipCut ? 'излом (срез)' : 'излом',
+            tipCut,
+          )
         } else {
           endCut = { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: 0 }
         }
@@ -600,8 +692,9 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
           trimmedMm,
           curved: false,
           pts: [mirrorCoord(farEnd, mirrorLink.axis, mirrorLink.origin), farEnd],
-          start: symEnd,
-          end: { ...symEnd },
+          up: xyz(f.vStart),
+          start: mirrorCutEnd(symEnd, mirrorLink.axis),
+          end: symEnd,
         })
         continue
       }
@@ -623,8 +716,9 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
           trimmedMm,
           curved: false,
           pts: [farStart, mirrorCoord(farStart, mirrorLink.axis, mirrorLink.origin)],
+          up: xyz(f.vStart),
           start: symStart,
-          end: { ...symStart },
+          end: mirrorCutEnd(symStart, mirrorLink.axis),
         })
         continue
       }
@@ -632,8 +726,19 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
       const cutLength = Math.max(1, f.len + startCut.deltaLen + endCut.deltaLen)
       const trimmedMm = Math.max(0, -startCut.deltaLen) + Math.max(0, -endCut.deltaLen)
       const qty = mirrorLink ? 2 : 1
-      const extraPts = mirrorLink
-        ? [f.pts.map((pt) => mirrorCoord(pt, mirrorLink.axis, mirrorLink.origin))]
+      const mirroredPts = mirrorLink
+        ? f.pts.map((pt) => mirrorCoord(pt, mirrorLink.axis, mirrorLink.origin))
+        : undefined
+      const extraPts = mirroredPts ? [mirroredPts] : undefined
+      const extraInstances: CutInstance[] | undefined = mirroredPts
+        ? [
+            {
+              pts: mirroredPts,
+              up: mirrorDir(xyz(f.vStart), mirrorLink!.axis),
+              startPlane: startCut.plane ? mirrorDir(startCut.plane, mirrorLink!.axis) : undefined,
+              endPlane: endCut.plane ? mirrorDir(endCut.plane, mirrorLink!.axis) : undefined,
+            },
+          ]
         : undefined
 
       pieces.push({
@@ -647,7 +752,9 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
         trimmedMm,
         curved: f.curved,
         pts: f.pts,
+        up: xyz(f.vStart),
         extraPts,
+        extraInstances,
         start: startCut,
         end: endCut,
       })

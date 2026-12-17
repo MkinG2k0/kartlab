@@ -45,7 +45,7 @@ self.onmessage = async ({
     for (const [index, o] of objJobs.entries()) {
       current = o.name
       try {
-        solids.push(buildSceneObjectCad(o))
+        solids.push(buildSceneObjectCad(o, parts))
       } catch (e) {
         const reason =
           e instanceof Error && /^[А-Я]/.test(e.message) ? e.message : 'Не удалось построить объект для STEP'

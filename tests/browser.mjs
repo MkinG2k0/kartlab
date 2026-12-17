@@ -18,7 +18,7 @@ try {
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e)))
   page.setDefaultTimeout(5000)
-  await page.goto(server.resolvedUrls.local[0])
+  await page.goto(server.resolvedUrls.local[0] + '?mcpPort=0')
   const click = (t) => page.getByText(t, { exact: true }).first().click()
   const key = (k) => page.keyboard.press(k)
   const field = (label, i = 0) => page.getByLabel(label, { exact: true }).nth(i)
@@ -30,6 +30,19 @@ try {
   const point = async (x, y) => {
     await page.mouse.move(x, y)
     await page.mouse.click(x, y)
+  }
+  const placeXYZ = async (x, y, z) => {
+    const ins = page.locator('.inspector .triple').last()
+    for (const [lbl, val] of [
+      ['X', x],
+      ['Y', y],
+      ['Z', z],
+    ]) {
+      const inp = ins.getByLabel(lbl, { exact: true })
+      await inp.fill(String(val))
+      await inp.press('Enter')
+    }
+    await click('Поставить точку')
   }
   async function file(key) {
     await click('Экспорт')
@@ -215,17 +228,24 @@ try {
   await click('Вставить узел после')
   assert.equal(Number((await field('Длина').inputValue()).replace(',', '.')), pathLength)
   await page.getByTitle('К проектам').click()
-  await click('Cross Buggy')
-  await click('Лонжерон 04')
-  await page.keyboard.down('Shift')
-  await click('Корма 08')
-  await click('Корма 09')
-  await page.keyboard.up('Shift')
+  await click('Создать карт')
+  await click('Создать')
+  await page.waitForSelector('.stage canvas')
+  await key('l')
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(200, 0, 0)
+  await key('l')
+  await placeXYZ(200, 0, 0)
+  await placeXYZ(200, 200, 0)
+  await key('l')
+  await placeXYZ(200, 200, 0)
+  await placeXYZ(400, 200, 0)
+  await key('Control+a')
   await click('Соединить в контур')
-  assert.equal(await page.locator('.tree h2 small').innerText(), '76')
-  assert.match(await field('Длина').inputValue(), /^691,91/)
+  assert.equal(await page.locator('.tree h2 small').innerText(), '1')
+  assert.equal(await field('Длина').inputValue(), '600')
   await key('Control+z')
-  assert.equal(await page.locator('.tree h2 small').innerText(), '78')
+  assert.equal(await page.locator('.tree h2 small').innerText(), '3')
   await page.getByTitle('К проектам').click()
   await click('Создать карт')
   await click('Создать')
@@ -329,10 +349,19 @@ try {
   await ready()
   assert.deepEqual(JSON.parse(await file('JSON')).parts, manual.parts)
   await page.getByTitle('К проектам').click()
-  await click('Arachnid 01')
+  await click('Создать карт')
+  await click('Создать')
+  await page.waitForSelector('.stage canvas')
+  await key('l')
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(400, 0, 0)
+  await key('l')
+  await placeXYZ(200, -200, 0)
+  await placeXYZ(200, 200, 0)
+  await key('Control+a')
   await click('Стыки')
-  await click('Пересечения без торцов · 2')
-  assert.match(await page.locator('.crossings').innerText(), /Усилитель 07 × Поперечина 23/)
+  await click('Пересечения без торцов · 1')
+  assert.match(await page.locator('.crossings').innerText(), /Линия 1 × Линия 2/)
   await key('Escape')
   await page.getByTitle('К проектам').click()
 
@@ -341,19 +370,6 @@ try {
   await field('Название').fill('Новые фичи')
   await click('Создать')
   await page.waitForSelector('.stage canvas')
-  const placeXYZ = async (x, y, z) => {
-    const ins = page.locator('.inspector .triple').last()
-    for (const [lbl, val] of [
-      ['X', x],
-      ['Y', y],
-      ['Z', z],
-    ]) {
-      const inp = ins.getByLabel(lbl, { exact: true })
-      await inp.fill(String(val))
-      await inp.press('Enter')
-    }
-    await click('Поставить точку')
-  }
   await key('l')
   await placeXYZ(0, 0, 500)
   await placeXYZ(200, 0, 500)
@@ -946,7 +962,7 @@ try {
   const sliderModal = page.locator('.modal')
   await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
   await sliderModal.locator('.catalog-card').getByText('Амортизатор', { exact: true }).click()
-  assert.equal(await sliderModal.locator('.param-range').count(), 8)
+  assert.equal(await sliderModal.locator('.param-range').count(), 9)
   await sliderModal.locator('.catalog-preview').waitFor()
   await sliderModal.getByLabel('Длина по осям ползунок', { exact: true }).fill('400')
   assert.equal(await sliderModal.getByLabel('Длина по осям', { exact: true }).inputValue(), '400')
@@ -958,7 +974,7 @@ try {
 
   await page.locator('.tree-list').getByText(/^Амортизатор/).first().click()
   const insp = page.locator('.inspector')
-  assert.equal(await insp.locator('.param-range').count(), 8)
+  assert.equal(await insp.locator('.param-range').count(), 9)
   const inspRange = insp.getByLabel('Длина по осям ползунок', { exact: true })
   await inspRange.fill('380')
   assert.equal(await insp.getByLabel('Длина по осям', { exact: true }).inputValue(), '380')
@@ -982,13 +998,833 @@ try {
   assert.equal(withRouteJson.parts[0].route, 'brake_hose')
   assert.equal(withRouteJson.parts[0].w, 12)
   await page.getByText('Отчёт', { exact: true }).click()
-  const rep = page.locator('.report-dialog')
+  const rep = page.locator('.report-page')
   await rep.waitFor()
+  assert.ok((await page.evaluate(() => location.hash)).endsWith('/report'))
   assert.ok((await rep.innerText()).includes('Магистрали и проводка'))
   assert.ok((await rep.innerText()).includes('В проекте нет видимых деталей.'))
   await key('Escape')
+  await page.waitForSelector('.stage canvas')
+  assert.ok(!(await page.evaluate(() => location.hash)).endsWith('/report'))
+
+  // Regression: interactive route ("Проложить по точкам") must keep live preview across React re-renders
+  await key('o')
+  await sliderModal.getByRole('tab', { name: /Магистрали/ }).click()
+  await sliderModal.locator('.catalog-card').getByText('Провод', { exact: true }).click()
+  await sliderModal.getByText('Проложить по точкам', { exact: true }).click()
+  await point(500, 450)
+  await page.mouse.move(700, 450, { steps: 3 })
+  await page.waitForTimeout(120)
+  assert.match(await page.locator('.hint').innerText(), /Узлов: 1 · \d+(?:,\d+)? мм/)
+  await page.mouse.down()
+  await page.mouse.move(760, 490, { steps: 4 })
+  await page.waitForTimeout(120)
+  assert.match(await page.locator('.hint').innerText(), /Узлов: 1 · \d+(?:,\d+)? мм/)
+  await page.mouse.up()
+  await key('Enter')
+  const afterInteractiveRoute = JSON.parse(await file('JSON'))
+  assert.equal(afterInteractiveRoute.parts.length, 2)
+  const wirePart = afterInteractiveRoute.parts.find((part) => part.route === 'wire')
+  assert.ok(wirePart)
+  assert.equal(wirePart.pts.length, 2)
+  assert.ok(wirePart.knots?.[1]?.in || wirePart.knots?.[1]?.out)
+
+  // Corner Fillet ("Скругление угла") across all tube types:
+  // 1. Round contour tube + cancel/apply + straight leg preservation + single-step undo/redo + STEP export
+  const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+  await key('Control+a')
+  await key('Delete')
+  await key('p')
+  await click('Круг')
+  await set('Диаметр', 30)
+  await set('Стенка', 2)
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(300, 0, 0)
+  await placeXYZ(300, 300, 0)
+  await key('Enter')
+  await page.getByTitle('Предыдущий узел').click()
+  await click('Скруглить угол')
+  await page.locator('.fillet-box').waitFor()
+  await set('Радиус R', 60)
+  await click('Отмена')
+  assert.equal(JSON.parse(await file('JSON')).parts[0].pts.length, 3)
+  await click('Скруглить угол')
+  await set('Радиус R', 60)
+  await click('Применить')
+  let filleted = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(filleted.pts.length, 4)
+  assert.deepEqual(filleted.pts[0], [0, 0, 0])
+  assert.deepEqual(filleted.pts[3], [300, 300, 0])
+  assert.ok(dist3(filleted.pts[1], [240, 0, 0]) < 1e-4)
+  assert.ok(dist3(filleted.pts[2], [300, 60, 0]) < 1e-4)
+  assert.equal(filleted.knots[0].out, undefined)
+  assert.equal(filleted.knots[1].in, undefined)
+  assert.ok(filleted.knots[1].out && filleted.knots[1].split)
+  assert.ok(filleted.knots[2].in && filleted.knots[2].split)
+  assert.equal(filleted.knots[2].out, undefined)
+  assert.equal(filleted.knots[3].in, undefined)
+  await key('Control+z')
+  assert.equal(JSON.parse(await file('JSON')).parts[0].pts.length, 3)
+  await key('Control+y')
+  assert.equal(JSON.parse(await file('JSON')).parts[0].pts.length, 4)
+  const roundFilletStep = await file('STEP')
+  const roundFilletBody = await importSTEP(new Blob([roundFilletStep]))
+  assert.equal(roundFilletBody.solids.length, 1)
+  const expectedRoundFilletVol = Math.PI * (15 ** 2 - 13 ** 2) * (240 + 240 + (Math.PI * 60) / 2)
+  assert.ok(Math.abs(measureVolume(roundFilletBody) / expectedRoundFilletVol - 1) < 0.002)
+
+  // 2. Square/rectangular contour tube (30x40x2) + STEP export
+  await key('Control+a')
+  await key('Delete')
+  await key('p')
+  await click('Квадрат')
+  await set('Длина стороны', 30)
+  await set('Высота', 40)
+  await set('Стенка', 2)
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(300, 0, 0)
+  await placeXYZ(300, 300, 0)
+  await key('Enter')
+  await page.getByTitle('Предыдущий узел').click()
+  await click('Скруглить угол')
+  await set('Радиус R', 60)
+  await click('Применить')
+  filleted = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(filleted.pts.length, 4)
+  assert.ok(dist3(filleted.pts[1], [240, 0, 0]) < 1e-4)
+  assert.ok(dist3(filleted.pts[2], [300, 60, 0]) < 1e-4)
+  const rectFilletStep = await file('STEP')
+  const rectFilletBody = await importSTEP(new Blob([rectFilletStep]))
+  assert.equal(rectFilletBody.solids.length, 1)
+  const expectedRectFilletVol = (30 * 40 - 26 * 36) * (240 + 240 + (Math.PI * 60) / 2)
+  assert.ok(Math.abs(measureVolume(rectFilletBody) / expectedRectFilletVol - 1) < 0.002)
+
+  // 3. Closed contour wrap-around fillet at node 0 + STEP export
+  await key('Control+a')
+  await key('Delete')
+  await key('p')
+  await click('Квадрат')
+  await set('Длина стороны', 30)
+  await set('Высота', 30)
+  await set('Стенка', 2)
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(300, 0, 0)
+  await placeXYZ(300, 300, 0)
+  await placeXYZ(0, 300, 0)
+  await click('Замкнуть контур')
+  await page.getByTitle('Предыдущий узел').click()
+  await page.getByTitle('Предыдущий узел').click()
+  await page.getByTitle('Предыдущий узел').click()
+  await click('Скруглить угол')
+  await set('Радиус R', 50)
+  await click('Применить')
+  const closedFillet = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(closedFillet.closed, true)
+  assert.equal(closedFillet.pts.length, 5)
+  const closedFilletStep = await file('STEP')
+  const closedFilletBody = await importSTEP(new Blob([closedFilletStep]))
+  assert.equal(closedFilletBody.solids.length, 1)
+
+  // 4. Route / Wire ("Провод") corner fillet
+  await key('Control+a')
+  await key('Delete')
+  await key('o')
+  await sliderModal.getByRole('tab', { name: /Магистрали/ }).click()
+  await sliderModal.locator('.catalog-card').getByText('Провод', { exact: true }).click()
+  await sliderModal.getByText('Проложить по точкам', { exact: true }).click()
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(200, 0, 0)
+  await placeXYZ(200, 200, 0)
+  await key('Enter')
+  await page.getByTitle('Предыдущий узел').click()
+  await click('Скруглить угол')
+  await set('Радиус R', 40)
+  await click('Применить')
+  const wireFillet = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(wireFillet.route, 'wire')
+  assert.equal(wireFillet.pts.length, 4)
+  assert.ok(dist3(wireFillet.pts[1], [160, 0, 0]) < 1e-4)
+  assert.ok(dist3(wireFillet.pts[2], [200, 40, 0]) < 1e-4)
+
+  // 5. Two separate straight tubes meeting at a corner
+  await key('Control+a')
+  await key('Delete')
+  await key('l')
+  await click('Круг')
+  await set('Диаметр', 30)
+  await set('Стенка', 2)
+  await placeXYZ(0, 0, 0)
+  await placeXYZ(250, 0, 0)
+  await key('l')
+  await placeXYZ(250, 0, 0)
+  await placeXYZ(250, 250, 0)
+  await key('Control+a')
+  await click('Скруглить угол')
+  await set('Радиус R', 50)
+  await click('Применить')
+  const mergedFilletProj = JSON.parse(await file('JSON'))
+  assert.equal(mergedFilletProj.parts.length, 1)
+  const mergedFillet = mergedFilletProj.parts[0]
+  assert.equal(mergedFillet.pts.length, 4)
+  assert.ok(dist3(mergedFillet.pts[0], [0, 0, 0]) < 1e-4)
+  assert.ok(dist3(mergedFillet.pts[1], [200, 0, 0]) < 1e-4)
+  assert.ok(dist3(mergedFillet.pts[2], [250, 50, 0]) < 1e-4)
+  assert.ok(dist3(mergedFillet.pts[3], [250, 250, 0]) < 1e-4)
+  assert.equal(mergedFillet.knots[0].out, undefined)
+  assert.equal(mergedFillet.knots[1].in, undefined)
+  assert.equal(mergedFillet.knots[2].out, undefined)
+  assert.equal(mergedFillet.knots[3].in, undefined)
+
+  // 5b. Acute V-corner cutoff ("Обрезка выступа" + "Фаска") matching user scenario
+  await key('Control+a')
+  await key('Delete')
+  await click('XY')
+  await key('p')
+  await click('Квадрат')
+  await set('Длина стороны', 30)
+  await set('Высота', 30)
+  await set('Стенка', 2)
+  await placeXYZ(0, 190, 0)
+  await placeXYZ(310, 0, 0)
+  await placeXYZ(0, -60, 0)
+  await key('Enter')
+  await page.getByTitle('Предыдущий узел').click()
+
+  // Tip cut mode ("Срез"): hollow cut through node, then capped cut deeper past node, then clear
+  await click('Обрезать угол')
+  await page.locator('.fillet-box').waitFor()
+  await set('Глубина среза', 42)
+  await click('Применить')
+  let cutContour = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(cutContour.pts.length, 3)
+  assert.equal(cutContour.knots[1].cut.depth, 42)
+  assert.equal(cutContour.knots[1].cut.cap, undefined)
+  const hollowStep = await file('STEP')
+  const hollowBody = await importSTEP(new Blob([hollowStep]))
+  assert.equal(hollowBody.solids.length, 1)
+  const [, hollowHi] = hollowBody.solids[0].boundingBox.bounds
+  assert.ok(hollowHi[0] < 315, `Expected clipped X tip well below unclipped ~351, got ${hollowHi[0]}`)
+  const hollowGlb = await file('GLB')
+  assert.equal(hollowGlb.toString('ascii', 0, 4), 'glTF')
+  const hollowStl = await file('STL')
+  assert.equal(hollowStl.length, 84 + 50 * hollowStl.readUInt32LE(80))
+
+  // Edit cut: capped deeper past node
+  await click('Изменить обрезку угла')
+  await click('С заглушкой')
+  await set('Глубина среза', 55)
+  await click('Применить')
+  cutContour = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(cutContour.knots[1].cut.depth, 55)
+  assert.equal(cutContour.knots[1].cut.cap, true)
+  const cappedStep = await file('STEP')
+  const cappedBody = await importSTEP(new Blob([cappedStep]))
+  assert.equal(cappedBody.solids.length, 1)
+  const [, cappedHi] = cappedBody.solids[0].boundingBox.bounds
+  assert.ok(cappedHi[0] < hollowHi[0] - 5, `Expected deeper cut max X < ${hollowHi[0] - 5}, got ${cappedHi[0]}`)
+
+  // Clear cut and verify chamfer mode ("Фаска")
+  await click('Убрать обрезку угла')
+  cutContour = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(cutContour.knots[1].cut, undefined)
+  await click('Обрезать угол')
+  await page.locator('.fillet-mode-switch').getByText('Фаска', { exact: true }).click()
+  await set('Отступ D', 50)
+  await click('Применить')
+  const chamfered = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(chamfered.pts.length, 4)
+  assert.equal(chamfered.knots[1].out, undefined)
+  assert.equal(chamfered.knots[2].in, undefined)
+  assert.equal(chamfered.corners.length, 1)
+  assert.deepEqual(chamfered.corners[0].origin, [310, 0, 0])
+  assert.equal(chamfered.corners[0].mode, 'chamfer')
+  assert.equal(chamfered.corners[0].value, 50)
+  const chamferStep = await file('STEP')
+  const chamferBody = await importSTEP(new Blob([chamferStep]))
+  assert.equal(chamferBody.solids.length, 1)
+
+  // Re-edit existing chamfer -> update D -> switch to fillet -> switch to cut -> restore sharp corner
+  await click('Изменить: Фаска D50 мм')
+  await page.locator('.fillet-box').waitFor()
+  await set('Отступ D', 70)
+  await click('Применить')
+  const chamfered2 = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(chamfered2.corners[0].value, 70)
+  assert.ok(dist3(chamfered2.pts[1], chamfered.pts[1]) > 5)
+
+  await click('Изменить: Фаска D70 мм')
+  await page.locator('.fillet-mode-switch').getByText('Скругл.', { exact: true }).click()
+  await set('Радиус R', 30)
+  await click('Применить')
+  const switchedFillet = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(switchedFillet.corners[0].mode, 'fillet')
+  assert.equal(switchedFillet.corners[0].value, 30)
+  assert.deepEqual(switchedFillet.corners[0].origin, [310, 0, 0])
+  assert.ok(switchedFillet.knots[1].out)
+
+  await click('Изменить: Скругление R30 мм')
+  await click('Восстановить острый угол')
+  const restoredSharp = JSON.parse(await file('JSON')).parts[0]
+  assert.equal(restoredSharp.pts.length, 3)
+  assert.deepEqual(restoredSharp.pts[1], [310, 0, 0])
+  assert.equal(restoredSharp.corners, undefined)
+
+  // 6. Line-driven ribbed protective plate ("Защитная пластина")
+  await key('Control+a')
+  await key('Delete')
+  await click('XY')
+  await key('p')
+  await click('Квадрат')
+  await set('Длина стороны', 30)
+  await set('Высота', 30)
+  await set('Стенка', 2)
+  await placeXYZ(-300, -120, 0)
+  await placeXYZ(300, -220, 0)
+  await placeXYZ(300, 220, 0)
+  await placeXYZ(-300, 120, 0)
+  await click('Замкнуть контур')
+  await key('o')
+  await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
+  await sliderModal.locator('.catalog-card').getByText('Защитная пластина', { exact: true }).click()
+  await sliderModal.getByText('Построить по линиям', { exact: true }).click()
+
+  let plateProj = JSON.parse(await file('JSON'))
+  assert.equal(plateProj.parts.length, 1)
+  assert.equal(plateProj.objects.length, 1)
+  assert.equal(plateProj.objects[0].type, 'skid_plate')
+  assert.deepEqual(plateProj.objects[0].sourcePartIds, [plateProj.parts[0].id])
+
+  const plateGlb = await file('GLB')
+  assert.equal(plateGlb.toString('ascii', 0, 4), 'glTF')
+  const plateStl = await file('STL')
+  assert.equal(plateStl.length, 84 + 50 * plateStl.readUInt32LE(80))
+  const plateDiamondStep = await file('STEP')
+  const plateDiamondBody = await importSTEP(new Blob([plateDiamondStep]))
+  assert.equal(plateDiamondBody.solids.length, 2)
+  assert.ok(measureVolume(plateDiamondBody) > 5e5)
+
+  await click('Рёбра')
+  const plateRibStep = await file('STEP')
+  const plateRibBody = await importSTEP(new Blob([plateRibStep]))
+  assert.ok(plateRibBody.solids.length > plateDiamondBody.solids.length)
+  assert.ok(measureVolume(plateRibBody) > measureVolume(plateDiamondBody))
+
+  // Moving a contour node updates the linked skid_plate automatically.
+  await page.locator('.tree-list').getByText(/^Контур/).first().click()
+  await click('Узел')
+  await page.getByTitle('Следующий узел').click()
+  await page.getByTitle('Следующий узел').click()
+  await key('g')
+  await key('y')
+  await page.keyboard.type('100')
+  await key('Enter')
+  await page.locator('.tree-list').getByText(/^Защитная пластина/).first().click()
+  const updatedSizeText = await page.locator('.inspector .obj-size-line b').innerText()
+  const updatedSizeY = parseFloat(updatedSizeText.split('×')[1].replace(',', '.'))
+  assert.ok(updatedSizeY > 500, `Expected widened Y>500 in skid_plate size, got: ${updatedSizeText}`)
+
+  const savedPlateJson = await file('JSON')
+  await page.getByTitle('К проектам').click()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'skid-plate.kart.json', mimeType: 'application/json', buffer: savedPlateJson })
+  await page.waitForSelector('.stage canvas')
+  assert.deepEqual(JSON.parse(await file('JSON')).objects, JSON.parse(savedPlateJson).objects)
+
+  // 7. Rear live axle assembly ("Задний вал") with movable/resizable sprocket & brake disc + caliper
+  await key('Control+a')
+  await key('Delete')
+  await key('o')
+  await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
+  await sliderModal.locator('.catalog-card').getByText('Задний вал', { exact: true }).click()
+  await sliderModal.getByText('Добавить в центр', { exact: true }).click()
+  await set('Положение звезды Y', 220)
+  await set('Диаметр звезды', 210)
+  await set('Положение тормоза Y', -210)
+  await set('Диаметр торм. диска', 200)
+  await set('Размер суппорта', 76)
+  await set('Угол суппорта', 120)
+  await set('Угол подшипников', 180)
+  const axleProj = JSON.parse(await file('JSON'))
+  assert.equal(axleProj.objects.length, 1)
+  assert.equal(axleProj.objects[0].type, 'rear_axle')
+  assert.equal(axleProj.objects[0].params.sprocketPos, 220)
+  assert.equal(axleProj.objects[0].params.sprocketDiameter, 210)
+  assert.equal(axleProj.objects[0].params.brakePos, -210)
+  assert.equal(axleProj.objects[0].params.discDiameter, 200)
+  assert.equal(axleProj.objects[0].params.caliperSize, 76)
+  assert.equal(axleProj.objects[0].params.caliperAngle, 120)
+  assert.equal(axleProj.objects[0].params.bearingAngle, 180)
+  const axleGlb = await file('GLB')
+  assert.equal(axleGlb.toString('ascii', 0, 4), 'glTF')
+  const axleStl = await file('STL')
+  assert.equal(axleStl.length, 84 + 50 * axleStl.readUInt32LE(80))
+  const axleStep = await file('STEP')
+  const axleBody = await importSTEP(new Blob([axleStep]))
+  assert.ok(axleBody.solids.length >= 5)
+  assert.ok(measureVolume(axleBody) > 5e5)
+
+  // 8. Object-node linking, coupled movement, and off-road rear swingarm ("Задний маятник")
+  const setPos = async (x, y, z) => {
+    const posSec = page.locator('.inspector section').filter({ hasText: 'Позиция' }).first()
+    for (const [lbl, val] of [
+      ['X', x],
+      ['Y', y],
+      ['Z', z],
+    ]) {
+      const inp = posSec.getByLabel(lbl, { exact: true })
+      await inp.fill(String(val))
+      await inp.press('Enter')
+    }
+  }
+  const addAtPos = async (label, x, y, z) => {
+    await key('o')
+    await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
+    await sliderModal.locator('.catalog-card').getByText(label, { exact: true }).click()
+    await sliderModal.getByText('Добавить в центр', { exact: true }).click()
+    await setPos(x, y, z)
+  }
+
+  // 8a. A-arm + wheel + shock auto-linking and coupled move / param update / unlink
+  await key('Control+a')
+  await key('Delete')
+  await addAtPos('Рычаги подвески', 0, 0, 0)
+  await addAtPos('Колесо', 0, 243, 50)
+  await addAtPos('Амортизатор', 0, 105, 180)
+  await page.locator('.tree-list .tree-item', { hasText: 'Рычаги' }).first().click()
+  await page.getByRole('button', { name: 'Авто-связать рядом', exact: true }).click()
+  let linkProj = JSON.parse(await file('JSON'))
+  assert.ok(Array.isArray(linkProj.links) && linkProj.links.length >= 2, 'Expected A-arm linked to wheel and shock')
+  await key('g')
+  await key('x')
+  await page.keyboard.type('100')
+  await key('Enter')
+  linkProj = JSON.parse(await file('JSON'))
+  const getObj = (proj, type) => proj.objects.find((o) => o.type === type)
+  assert.ok(Math.abs(getObj(linkProj, 'a_arm').pos[0] - 100) < 1)
+  assert.ok(Math.abs(getObj(linkProj, 'wheel').pos[0] - 100) < 1)
+  assert.ok(Math.abs(getObj(linkProj, 'shock').pos[0] - 100) < 1)
+  await set('Вылет нижний', 230)
+  linkProj = JSON.parse(await file('JSON'))
+  const wheelYBeforeHub = getObj(linkProj, 'wheel').pos[1]
+  assert.ok(wheelYBeforeHub > 260, 'Expected wheel Y to follow A-arm reach change')
+  await set('Длина ступицы', 108)
+  linkProj = JSON.parse(await file('JSON'))
+  assert.equal(getObj(linkProj, 'a_arm').params.hubLength, 108)
+  assert.ok(
+    Math.abs(getObj(linkProj, 'wheel').pos[1] - (wheelYBeforeHub + 60)) < 1,
+    'Expected linked wheel Y to move outward by +60 mm when hubLength increases from 48 to 108',
+  )
+  await page.locator('.tree-list .tree-item', { hasText: 'Колесо' }).first().click()
+  await page.getByRole('button', { name: 'Отвязать все', exact: true }).click()
+  await key('g')
+  await key('x')
+  await page.keyboard.type('50')
+  await key('Enter')
+  linkProj = JSON.parse(await file('JSON'))
+  assert.ok(Math.abs(getObj(linkProj, 'wheel').pos[0] - 150) < 1)
+  assert.ok(Math.abs(getObj(linkProj, 'a_arm').pos[0] - 100) < 1)
+
+  // 8b. Off-road rear swingarm ("Задний маятник") linked to frame crossbar & rear axle + exports
+  await key('Control+a')
+  await key('Delete')
+  await key('l')
+  await placeXYZ(0, -250, 200)
+  await placeXYZ(0, 250, 200)
+  await key('Escape')
+  await addAtPos('Задний маятник', 0, 0, 200)
+  await addAtPos('Задний вал', 380, 0, 154)
+  await page.locator('.tree-list .tree-item', { hasText: 'Задний маятник' }).first().click()
+  await page.getByRole('button', { name: 'Авто-связать рядом', exact: true }).click()
+  let swProj = JSON.parse(await file('JSON'))
+  const swObj = getObj(swProj, 'rear_swingarm')
+  const swAxle = getObj(swProj, 'rear_axle')
+  assert.ok(swObj && swAxle)
+  assert.equal(swObj.params.frameMounts, 2)
+  assert.equal(swObj.params.mountDepth, 32)
+  assert.equal(swObj.params.axleOffset, 380)
+  assert.equal(swObj.params.bearingDrop, 46)
+  assert.equal(swObj.params.rearClose, 1)
+  assert.equal(swObj.params.shockOffset, 170)
+  assert.ok(
+    swProj.links?.some((l) => (l.a.id === swObj.id && l.b.kind === 'part') || (l.b.id === swObj.id && l.a.kind === 'part')),
+    'Expected rear_swingarm linked to frame crossbar part',
+  )
+  assert.ok(
+    swProj.links?.some(
+      (l) => (l.a.id === swObj.id && l.b.id === swAxle.id) || (l.b.id === swObj.id && l.a.id === swAxle.id),
+    ),
+    'Expected rear_swingarm linked to rear_axle',
+  )
+  await page.locator('.tree-list .tree-row').first().locator('.tree-item').click()
+  await key('g')
+  await key('x')
+  await page.keyboard.type('80')
+  await key('Enter')
+  swProj = JSON.parse(await file('JSON'))
+  assert.ok(Math.abs(getObj(swProj, 'rear_swingarm').pos[0] - 80) < 1)
+  assert.ok(Math.abs(getObj(swProj, 'rear_axle').pos[0] - 460) < 1)
+  const swGlb = await file('GLB')
+  assert.equal(swGlb.toString('ascii', 0, 4), 'glTF')
+  const swStl = await file('STL')
+  assert.equal(swStl.length, 84 + 50 * swStl.readUInt32LE(80))
+  const swStep = await file('STEP')
+  const swBody = await importSTEP(new Blob([swStep]))
+  assert.ok(swBody.solids.length >= 6)
+  assert.ok(measureVolume(swBody) > 5e5)
+  const savedSwJson = await file('JSON')
+  await page.getByTitle('К проектам').click()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'rear-swingarm.kart.json', mimeType: 'application/json', buffer: savedSwJson })
+  await page.waitForSelector('.stage canvas')
+  const reloadedSwProj = JSON.parse(await file('JSON'))
+  assert.deepEqual(reloadedSwProj.links, JSON.parse(savedSwJson).links)
+  assert.equal(reloadedSwProj.objects.some((o) => o.type === 'rear_swingarm'), true)
+  // Check rear_swingarm kinematics in Inspection mode (with shock attached to left arm ear + engine/plate on deck)
+  await addAtPos('Амортизатор', 250, -220, 360)
+  await key('o')
+  await sliderModal.getByRole('tab', { name: /Примитивы/ }).click()
+  await sliderModal.locator('.catalog-card').getByText('Пластина', { exact: true }).click()
+  await sliderModal.getByText('Добавить в центр', { exact: true }).click()
+  await setPos(240, 0, 218)
+  await addAtPos('Двигатель', 240, -50, 381)
+  await page.locator('.tree-list .tree-item', { hasText: 'Задний маятник' }).first().click()
+  await page.getByRole('button', { name: 'Авто-связать рядом', exact: true }).click()
+  const swDeckProj = JSON.parse(await file('JSON'))
+  const swPlate = getObj(swDeckProj, 'plate')
+  const swEngine = getObj(swDeckProj, 'engine')
+  assert.ok(swPlate && swEngine)
+  assert.ok(
+    swDeckProj.links?.some(
+      (l) =>
+        (l.a.id === swObj.id && l.a.node === 'Площадка (верх)' && l.b.id === swPlate.id) ||
+        (l.b.id === swObj.id && l.b.node === 'Площадка (верх)' && l.a.id === swPlate.id),
+    ),
+    'Expected rear_swingarm deck linked to mounted plate',
+  )
+  await page.locator('.tree-list .tree-item', { hasText: 'Двигатель' }).first().click()
+  await page.getByRole('button', { name: 'Авто-связать рядом', exact: true }).click()
+  await page.getByRole('button', { name: 'Инспекция', exact: true }).click()
+  await page.locator('.inspect-panel').waitFor()
+  await page.locator('.inspect-tabs').getByRole('tab', { name: 'Кинематика' }).click()
+  await page.locator('.inspect-presets').getByRole('button', { name: 'Сжатие' }).click()
+  const swTelText = await page.locator('.inspect-telemetry').innerText()
+  assert.ok(swTelText.includes('Задний маятник'), 'Expected rear_swingarm in kinematics telemetry')
+  assert.ok(swTelText.includes('°'), 'Expected non-zero arm angle in rear_swingarm telemetry')
+  assert.ok(swTelText.includes('Пластина') && swTelText.includes('Двигатель'), 'Expected mounted plate & engine in swingarm kinematics telemetry')
+  await page.getByLabel('Закрыть инспекцию', { exact: true }).click()
+  assert.equal(await page.locator('.inspect-panel').count(), 0)
+
+  // 8b-2. Standalone pivot bushing ("Сайлентблок / шарнир") linked to frame tube + GLB/STL/STEP export
+  await key('Control+a')
+  await key('Delete')
+  await key('l')
+  await placeXYZ(-36, -150, 200)
+  await placeXYZ(-36, 150, 200)
+  await key('Escape')
+  await addAtPos('Сайлентблок / шарнир', 0, 0, 200)
+  await page.locator('.tree-list .tree-item', { hasText: 'Шарнир' }).first().click()
+  await page.getByRole('button', { name: 'Авто-связать рядом', exact: true }).click()
+  const bushProj = JSON.parse(await file('JSON'))
+  const bushObj = getObj(bushProj, 'pivot_bushing')
+  assert.ok(bushObj, 'Expected pivot_bushing object in project')
+  assert.equal(bushObj.params.sleeveWall, 4)
+  assert.equal(bushObj.params.mateStyle, 1)
+  assert.equal(bushObj.params.mateHeight, 64)
+  assert.equal(bushObj.params.mateWidth, 50)
+  assert.equal(bushObj.params.mateThickness, 8)
+  assert.equal(bushObj.params.mateOffset, 0)
+  assert.equal(bushObj.params.mateAngle, 0)
+  assert.ok(
+    bushProj.links?.some(
+      (l) => (l.a.id === bushObj.id && l.b.kind === 'part') || (l.b.id === bushObj.id && l.a.kind === 'part'),
+    ),
+    'Expected pivot_bushing linked to frame tube part',
+  )
+  await set('Угол крепления', 45)
+  await set('Вылет крепления', 20)
+  await set('Высота крепления', 80)
+  await set('Стенка цилиндра', 5)
+  const bushProjUpdated = JSON.parse(await file('JSON'))
+  const bushObjUpdated = getObj(bushProjUpdated, 'pivot_bushing')
+  assert.equal(bushObjUpdated.params.mateAngle, 45)
+  assert.equal(bushObjUpdated.params.mateOffset, 20)
+  assert.equal(bushObjUpdated.params.mateHeight, 80)
+  assert.equal(bushObjUpdated.params.sleeveWall, 5)
+  const bushGlb = await file('GLB')
+  assert.equal(bushGlb.toString('ascii', 0, 4), 'glTF')
+  const bushStl = await file('STL')
+  assert.equal(bushStl.length, 84 + 50 * bushStl.readUInt32LE(80))
+  const bushStep = await file('STEP')
+  const bushBody = await importSTEP(new Blob([bushStep]))
+  assert.ok(bushBody.solids.length >= 10)
+  assert.ok(measureVolume(bushBody) > 5e4)
+
+  // 8c. Two-point line-style shock placement, two-ended links & per-eye editing
+  await key('Control+a')
+  await key('Delete')
+  await addAtPos('Рычаги подвески', 0, 0, 0)
+  await addAtPos('Кронштейн / проушина', 0, 0, 320)
+  await key('o')
+  await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
+  await sliderModal.locator('.catalog-card').getByText('Амортизатор', { exact: true }).click()
+  await sliderModal.getByText('Поставить по ушкам', { exact: true }).click()
+  await placeXYZ(0, 105, 27)
+  await placeXYZ(0, 0, 362)
+
+  const shockEyes = (obj) => {
+    const [rx, ry] = obj.rot.map((d) => (d * Math.PI) / 180)
+    // Match Three.js Euler XYZ order on local Z axis [0, 0, 1]
+    const zx = Math.sin(ry)
+    const zy = -Math.sin(rx) * Math.cos(ry)
+    const zz = Math.cos(rx) * Math.cos(ry)
+    const half = obj.params.length * 0.5
+    return [
+      [obj.pos[0] - zx * half, obj.pos[1] - zy * half, obj.pos[2] - zz * half],
+      [obj.pos[0] + zx * half, obj.pos[1] + zy * half, obj.pos[2] + zz * half],
+    ]
+  }
+
+  let shProj = JSON.parse(await file('JSON'))
+  let shObj = getObj(shProj, 'shock')
+  assert.ok(shObj, 'Expected shock created via 2-point eye placement')
+  // Lower cross-tube radius + bolt height. Upper tab hole includes the base plate offset.
+  const lowerZ = 11 * 0.82 + 18
+  const upperZ = 320 + 60 - 25 * 0.78 + 5 * 0.4
+  const dz = upperZ - lowerZ
+  assert.ok(Math.abs(shObj.params.length - Math.hypot(105, dz)) < 0.1, 'Expected shock auto-length between eyes')
+  assert.ok(Math.abs(shockEyes(shObj)[0][2] - lowerZ) < 0.1)
+  assert.ok(Math.abs(shockEyes(shObj)[1][2] - upperZ) < 0.1)
+  assert.ok(shObj.rot.some((a) => Math.abs(a) > 1), 'Expected shock tilted automatically without manual rotation')
+  assert.ok(
+    shProj.links?.some((l) => (l.a.id === shObj.id && l.a.node === 'Нижн. ухо') || (l.b.id === shObj.id && l.b.node === 'Нижн. ухо')),
+    'Expected bottom shock eye auto-linked',
+  )
+  assert.ok(
+    shProj.links?.some((l) => (l.a.id === shObj.id && l.a.node === 'Верх. ухо') || (l.b.id === shObj.id && l.b.node === 'Верх. ухо')),
+    'Expected top shock eye auto-linked',
+  )
+
+  await page.locator('.tree-list .tree-item', { hasText: 'Рычаги' }).first().click()
+  await key('g')
+  await key('x')
+  await page.keyboard.type('60')
+  await key('Enter')
+  shProj = JSON.parse(await file('JSON'))
+  shObj = getObj(shProj, 'shock')
+  const [botMoved, topStayed] = shockEyes(shObj)
+  assert.ok(Math.abs(botMoved[0] - 60) < 1, 'Expected bottom eye to follow A-arm along X')
+  assert.ok(Math.abs(topStayed[0]) < 1, 'Expected top eye to remain pinned on bracket')
+  assert.ok(Math.abs(shObj.params.length - Math.hypot(105, dz, 60)) < 0.1, 'Expected two-ended shock to stretch automatically')
+
+  await page.locator('.tree-list .tree-item', { hasText: 'Амортизатор' }).first().click()
+  const topEyeGrp = page.locator('.inspector div[aria-label="Верх. ухо"]')
+  const topZInp = topEyeGrp.getByLabel('Z', { exact: true })
+  const topZBefore = Number((await topZInp.inputValue()).replace(',', '.'))
+  await topZInp.fill(String(topZBefore + 50))
+  await topZInp.press('Enter')
+  shProj = JSON.parse(await file('JSON'))
+  shObj = getObj(shProj, 'shock')
+  const [botAfterEdit, topAfterEdit] = shockEyes(shObj)
+  assert.ok(Math.abs(topAfterEdit[2] - (topZBefore + 50)) < 1, 'Expected top eye Z updated')
+  assert.ok(Math.abs(botAfterEdit[2] - botMoved[2]) < 1, 'Expected bottom eye stayed fixed while editing top eye')
+
+  // Integrated frame mounts on shock (mounts=3) and a_arm (frameMounts=2, mountDepth=34) -> valid STEP
+  await set('Кронштейны ушек (0–3)', 3)
+  await page.locator('.tree-list .tree-item', { hasText: 'Рычаги' }).first().click()
+  shProj = JSON.parse(await file('JSON'))
+  assert.equal(getObj(shProj, 'shock').params.mounts, 3)
+  assert.equal(getObj(shProj, 'a_arm').params.frameMounts, 1)
+  assert.equal(getObj(shProj, 'a_arm').params.mountDepth, 26)
+  await set('Крепления к раме (0/1/2)', 2)
+  await set('Вылет креплений к раме', 34)
+  shProj = JSON.parse(await file('JSON'))
+  assert.equal(getObj(shProj, 'a_arm').params.frameMounts, 2)
+  assert.equal(getObj(shProj, 'a_arm').params.mountDepth, 34)
+  const mountStep = await file('STEP')
+  const mountBody = await importSTEP(new Blob([mountStep]))
+  assert.ok(measureVolume(mountBody) > 5e5)
 
   await page.getByTitle('К проектам').click()
+  await click('Шаблоны')
+  await page.waitForSelector('.cards .card')
+  assert.equal(await page.locator('.cards .card').count(), 3)
+  await click('Проекты')
+  for (const tplName of ['Arachnid 01', 'Sprint Kart', 'Cross Buggy']) {
+    await click(tplName)
+    await page.waitForSelector('.stage canvas')
+    const tplJson = JSON.parse(await file('JSON'))
+    assert.ok(tplJson.objects.length > 15, `${tplName} should include objects & primitives`)
+    assert.ok(tplJson.parts.some((part) => Boolean(part.route)), `${tplName} should include routes`)
+    assert.ok(tplJson.pins.length >= 10, `${tplName} should include pinned nodes`)
+    assert.ok(tplJson.joints.length >= 1, `${tplName} should include auto-joints`)
+    assert.ok(Array.isArray(tplJson.links) && tplJson.links.length >= 2, `${tplName} should include auto-bound object links`)
+    assert.ok(tplJson.parts.some((part) => Boolean(part.mirror)), `${tplName} should include mirrored parts`)
+    assert.ok(tplJson.objects.some((obj) => Boolean(obj.mirror)), `${tplName} should include mirrored objects`)
+    if (tplName === 'Arachnid 01' || tplName === 'Cross Buggy') {
+      assert.ok(
+        tplJson.objects.some((obj) => obj.type === 'skid_plate' && obj.sourcePartIds?.length >= 1),
+        `${tplName} should include line-driven skid_plate`,
+      )
+    }
+    if (tplName === 'Arachnid 01' || tplName === 'Sprint Kart') {
+      assert.ok(
+        tplJson.objects.some((obj) => obj.type === 'rear_axle'),
+        `${tplName} should include rear_axle`,
+      )
+    }
+    await page.getByTitle('К проектам').click()
+  }
+
+  // Standalone Report Page regression check + CAD Inspection mode check on Arachnid 01
+  await click('Arachnid 01')
+  await page.waitForSelector('.stage canvas')
+
+  // 9. CAD Inspection mode: Section Analysis & Suspension Kinematics (non-destructive)
+  const beforeInspectJson = JSON.parse(await file('JSON'))
+  await page.getByRole('button', { name: 'Инспекция', exact: true }).click()
+  await page.locator('.inspect-panel').waitFor()
+  await page.locator('.inspect-timeline').waitFor()
+  const sectionCheck = page.locator('.inspect-panel').getByLabel('Разрез активен', { exact: true })
+  assert.equal(await sectionCheck.isChecked(), false, 'Section cut must NOT auto-enable on opening Inspection')
+  const inspectRects = await page.evaluate(() => {
+    const panel = document.querySelector('.inspect-panel')?.getBoundingClientRect()
+    const tl = document.querySelector('.inspect-timeline')?.getBoundingClientRect()
+    return {
+      panelBottom: panel ? Math.round(panel.bottom) : 0,
+      tlTop: tl ? Math.round(tl.top) : 0,
+    }
+  })
+  assert.ok(
+    inspectRects.panelBottom <= inspectRects.tlTop + 2,
+    `Expected .inspect-panel (${inspectRects.panelBottom}) above .inspect-timeline (${inspectRects.tlTop})`,
+  )
+  await page.locator('.inspect-tabs').getByRole('tab', { name: 'Кинематика' }).click()
+  await page.locator('.inspect-tabs').getByRole('tab', { name: 'Сечение' }).click()
+  assert.equal(await sectionCheck.isChecked(), false, 'Switching back to Section tab must keep section cut disabled')
+  await page.getByLabel('Таймлайн плоскости сечения', { exact: true }).fill('350')
+  assert.equal(await sectionCheck.isChecked(), true, 'Scrubbing section timeline should enable section cut')
+  await page.getByRole('button', { name: 'Зафиксировать момент', exact: true }).click()
+  assert.equal(await page.locator('.inspect-timeline .tl-marker.pin').count(), 1, 'Expected 1 pinned bookmark on section timeline')
+  await page.locator('.inspect-panel').getByRole('button', { name: 'Y (XZ)', exact: true }).click()
+  await page.locator('.inspect-panel').getByRole('button', { name: 'Z (XY)', exact: true }).click()
+  await page.getByLabel('Расстояние ползунок', { exact: true }).fill('220')
+  await page.locator('.inspect-panel').getByRole('button', { name: 'Обратная', exact: true }).click()
+  await page.locator('.inspect-panel').getByText('Контур среза', { exact: true }).click()
+  await page.locator('.inspect-panel').getByText('Контур среза', { exact: true }).click()
+  await page.locator('.inspect-panel').getByText('Показать плоскость', { exact: true }).click()
+  await page.locator('.inspect-panel').getByText('Показать плоскость', { exact: true }).click()
+  await page.locator('.inspect-tabs').getByRole('tab', { name: 'Кинематика' }).click()
+  await page.getByLabel('Таймлайн кинематики', { exact: true }).waitFor()
+  await page.getByLabel('Таймлайн кинематики', { exact: true }).fill('250')
+  const telScrub = await page.locator('.inspect-telemetry').innerText()
+  assert.ok(telScrub.includes('Перед лев.'), 'Expected telemetry after scrubbing kinematics timeline')
+  await page.getByRole('button', { name: 'Шаг вперёд', exact: true }).click()
+  await page.getByRole('button', { name: 'Шаг назад', exact: true }).click()
+  await page.locator('.inspect-presets').getByRole('button', { name: 'Сжатие' }).click()
+  const telComp = await page.locator('.inspect-telemetry').innerText()
+  assert.ok(telComp.includes('Перед лев.') && telComp.includes('Перед прав.'), 'Expected front A-arms in telemetry')
+  assert.ok(telComp.includes('Аморт:'), 'Expected shock reaction stroke in telemetry')
+  await page.locator('.inspect-presets').getByRole('button', { name: 'Диагоналка' }).click()
+  const telDiag = await page.locator('.inspect-telemetry').innerText()
+  assert.notEqual(telDiag, telComp, 'Expected telemetry to update on Diagonal articulation')
+  const duringInspectJson = JSON.parse(await file('JSON'))
+  assert.deepEqual(duringInspectJson.objects, beforeInspectJson.objects, 'Inspection must not mutate saved objects')
+  await page.getByLabel('Закрыть инспекцию', { exact: true }).click()
+  assert.equal(await page.locator('.inspect-panel').count(), 0)
+  assert.equal(await page.locator('.inspect-timeline').count(), 0)
+
+  // 10. Step-by-step Assembly mode: button left of Inspection, grouped list, progress persistence
+  const headerOrder = await page.evaluate(() => {
+    const asmBtn = document.querySelector('.ed-head button[aria-label="Сборка шаг за шагом"]')?.getBoundingClientRect()
+    const inspBtn = document.querySelector('.ed-head button[aria-label="Инспекция"]')?.getBoundingClientRect()
+    return {
+      asmRight: asmBtn ? Math.round(asmBtn.right) : 0,
+      inspLeft: inspBtn ? Math.round(inspBtn.left) : 0,
+    }
+  })
+  assert.ok(
+    headerOrder.asmRight > 0 && headerOrder.inspLeft > 0 && headerOrder.asmRight <= headerOrder.inspLeft,
+    `Expected Сборка (${headerOrder.asmRight}) to the left of Инспекция (${headerOrder.inspLeft})`,
+  )
+  await page.getByRole('button', { name: 'Сборка шаг за шагом', exact: true }).click()
+  await page.locator('.assembly-panel').waitFor()
+  assert.ok((await page.locator('.tree .asm-branch').count()) >= 4, 'Expected grouped branches in assembly tree')
+  assert.equal(await page.locator('.tree .asm-row.asm-current').count(), 1, 'Expected one current step in tree')
+  await page.locator('.assembly-panel').getByRole('button', { name: 'Собрано → Далее', exact: true }).click()
+  assert.match(await page.locator('.assembly-panel .asm-summary-head').innerText(), /Собрано 1 из/)
+  // Toggle an entire group from the parts list
+  await page.locator('.tree .asm-group-row .asm-check-btn').first().click()
+  assert.ok(await page.locator('.tree .asm-branch').first().evaluate((el) => el.classList.contains('asm-group-done')))
+  const savedBadge = await page.locator('.ed-head .asm-btn-badge').innerText()
+  assert.ok(savedBadge.includes('/'), `Expected progress badge on Сборка button, got ${savedBadge}`)
+  // Toggle ghost option and reload to verify persistence
+  const ghostCheckbox = page.locator('.assembly-panel').getByLabel('Контур будущих деталей', { exact: true })
+  assert.equal(await ghostCheckbox.isChecked(), true)
+  await ghostCheckbox.uncheck()
+  assert.equal(await ghostCheckbox.isChecked(), false)
+  await page.reload()
+  await page.waitForSelector('.stage canvas')
+  assert.equal(await page.locator('.ed-head .asm-btn-badge').innerText(), savedBadge, 'Assembly progress must persist across reload')
+  await page.getByRole('button', { name: 'Сборка шаг за шагом', exact: true }).click()
+  await page.locator('.assembly-panel').waitFor()
+  assert.equal(
+    await page.locator('.assembly-panel').getByLabel('Контур будущих деталей', { exact: true }).isChecked(),
+    false,
+    'Ghost future preference must persist across reload',
+  )
+  // Opening Inspection closes Assembly panel cleanly
+  await page.getByRole('button', { name: 'Инспекция', exact: true }).click()
+  await page.locator('.inspect-panel').waitFor()
+  assert.equal(await page.locator('.assembly-panel').count(), 0)
+  await page.getByLabel('Закрыть инспекцию', { exact: true }).click()
+  // Reopen Assembly, reset progress, and close
+  await page.getByRole('button', { name: 'Сборка шаг за шагом', exact: true }).click()
+  await page.locator('.assembly-panel').getByRole('button', { name: 'Сбросить прогресс', exact: true }).click()
+  await page.locator('.assembly-panel').getByRole('button', { name: 'Подтвердить сброс', exact: true }).click()
+  assert.equal(await page.locator('.ed-head .asm-btn-badge').count(), 0)
+  await page.getByLabel('Закрыть режим сборки', { exact: true }).click()
+  assert.equal(await page.locator('.assembly-panel').count(), 0)
+  const afterAssemblyJson = JSON.parse(await file('JSON'))
+  assert.deepEqual(afterAssemblyJson.parts, beforeInspectJson.parts, 'Assembly mode must not mutate saved parts')
+
+  await page.getByText('Отчёт', { exact: true }).click()
+  await page.locator('.report-page').waitFor()
+  assert.ok((await page.evaluate(() => location.hash)).endsWith('/report'))
+  await page.reload()
+  await page.locator('.report-page').waitFor()
+  await page.locator('.report-parts .report-part').first().waitFor()
+
+  const reportLayout = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.report-cards .report-card')].map((el) => el.getBoundingClientRect())
+    const parts = document.querySelector('.report-parts')?.getBoundingClientRect()
+    const hint = document.querySelector('.report-hint')?.getBoundingClientRect()
+    return {
+      cardTops: cards.map((r) => Math.round(r.top)),
+      partsBottom: parts ? Math.round(parts.bottom) : 0,
+      hintTop: hint ? Math.round(hint.top) : 0,
+    }
+  })
+  assert.equal(reportLayout.cardTops.length, 4)
+  assert.ok(new Set(reportLayout.cardTops).size === 1, `Expected all 4 KPI cards on one row, got tops: ${reportLayout.cardTops}`)
+  assert.ok(
+    reportLayout.partsBottom <= reportLayout.hintTop + 1,
+    `Expected .report-parts (${reportLayout.partsBottom}) above .report-hint (${reportLayout.hintTop}) without overlap`,
+  )
+
+  await page.getByRole('button', { name: /Режим туду/ }).click()
+  assert.ok(await page.locator('.report-todo-progress').isVisible())
+  await page.locator('.report-part-name').first().click()
+  await page.locator('.preview-stage canvas').waitFor()
+  await key('Escape')
+  await page.locator('.preview-stage').waitFor({ state: 'detached' })
+  assert.ok(await page.locator('.report-page').isVisible())
+  await page.locator('.report-back').click()
+  await page.waitForSelector('.stage canvas')
+  assert.ok(!(await page.evaluate(() => location.hash)).endsWith('/report'))
+  await page.getByTitle('К проектам').click()
+
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForSelector('.cards')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)

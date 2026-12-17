@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import {
   Anchor,
+  Link2,
   Armchair,
   Battery,
   Box,
@@ -23,6 +24,7 @@ import {
   Plus,
   RectangleHorizontal,
   Settings,
+  Shield,
   SlidersHorizontal,
   Spline,
   Torus,
@@ -69,6 +71,8 @@ const ITEM_ICONS: Record<SceneObjectType, typeof Box> = {
   plate: RectangleHorizontal,
   wheel: Disc,
   shock: SlidersHorizontal,
+  chain: Link2,
+  sprocket: Cog,
   engine: Cog,
   gearbox: Settings,
   fuel_tank: Fuel,
@@ -81,6 +85,11 @@ const ITEM_ICONS: Record<SceneObjectType, typeof Box> = {
   light: Lightbulb,
   bracket: Anchor,
   a_arm: GitFork,
+  skid_plate: Shield,
+  rear_axle: Cog,
+  rear_swingarm: GitFork,
+  pivot_bushing: CircleDot,
+  kart_pedal: SlidersHorizontal,
 }
 
 const ROUTE_ICONS: Record<RouteKind, typeof Cable> = {
@@ -175,9 +184,12 @@ type Props = {
   initialTab?: AddModalTab
   existingObjects: SceneObject[]
   existingParts: Part[]
+  selectedPartIds?: string[]
   onTabChange?: (tab: AddModalTab) => void
   onAddNow: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
   onStartPlace: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
+  onStartPlaceTwoPoint?: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
+  onStartPickPlateLines?: (draft: Omit<SceneObject, 'id' | 'pos'>) => void
   onStartRoute: (draft: RouteDraft) => void
   onAddRouteNow: (draft: RouteDraft) => void
   close: () => void
@@ -187,9 +199,12 @@ export function AddObjectModal({
   initialTab = 'primitive',
   existingObjects,
   existingParts,
+  selectedPartIds,
   onTabChange,
   onAddNow,
   onStartPlace,
+  onStartPlaceTwoPoint,
+  onStartPickPlateLines,
   onStartRoute,
   onAddRouteNow,
   close,
@@ -202,6 +217,12 @@ export function AddObjectModal({
   const [color, setColor] = useState(entry.defaultColor)
   const [opacity, setOpacity] = useState(1)
   const [name, setName] = useState('')
+  const prelinkedParts = (selectedPartIds ?? []).filter((id) =>
+    existingParts.some((pt) => pt.id === id && !pt.route),
+  )
+  const [sourcePartIds, setSourcePartIds] = useState<string[]>(() =>
+    initialList[0].type === 'skid_plate' ? prelinkedParts : [],
+  )
 
   const [selectedRoute, setSelectedRoute] = useState<RouteKind>('brake_hose')
   const routePreset = getRoutePreset(selectedRoute)
@@ -216,6 +237,7 @@ export function AddObjectModal({
     setColor(next.defaultColor)
     setOpacity(1)
     setName('')
+    setSourcePartIds(type === 'skid_plate' ? prelinkedParts : [])
   }
 
   function chooseRoute(kind: RouteKind) {
@@ -260,6 +282,7 @@ export function AddObjectModal({
       params: { ...params },
       color,
       ...(opacity < 0.999 ? { opacity } : {}),
+      ...(selectedType === 'skid_plate' && sourcePartIds.length ? { sourcePartIds: [...sourcePartIds] } : {}),
     }
   }
 
@@ -465,8 +488,59 @@ export function AddObjectModal({
                   />
                 </label>
 
+                {selectedType === 'skid_plate' && (
+                  <div className="plate-lines-box">
+                    <div className="plate-lines-head">
+                      <span className="sub-label">
+                        Линии контура (заполнение полости) · {sourcePartIds.length}
+                      </span>
+                      {sourcePartIds.length > 0 && (
+                        <button
+                          type="button"
+                          className="plate-lines-clear"
+                          onClick={() => setSourcePartIds([])}
+                        >
+                          Сбросить
+                        </button>
+                      )}
+                    </div>
+                    {existingParts.some((pt) => !pt.route) ? (
+                      <div className="plate-lines-list">
+                        {existingParts
+                          .filter((pt) => !pt.route)
+                          .sort((a, b) => Number(Boolean(b.closed)) - Number(Boolean(a.closed)))
+                          .map((pt) => {
+                            const on = sourcePartIds.includes(pt.id)
+                            return (
+                              <label key={pt.id} className={'plate-line-item' + (on ? ' on' : '')}>
+                                <input
+                                  type="checkbox"
+                                  checked={on}
+                                  onChange={() =>
+                                    setSourcePartIds((prev) =>
+                                      prev.includes(pt.id) ? prev.filter((x) => x !== pt.id) : [...prev, pt.id],
+                                    )
+                                  }
+                                />
+                                <span>{pt.name}</span>
+                                {pt.closed && <small className="plate-line-tag">замкн.</small>}
+                              </label>
+                            )
+                          })}
+                      </div>
+                    ) : (
+                      <small className="param-hint">
+                        В проекте пока нет линий рамы — лист будет создан по ширине/длине.
+                      </small>
+                    )}
+                  </div>
+                )}
+
                 <div className="section-fields">
                   {entry.fields.map((f) => {
+                    if (selectedType === 'skid_plate' && sourcePartIds.length > 0 && (f.key === 'w' || f.key === 'd')) {
+                      return null
+                    }
                     const b = sliderBounds(selectedType, f, params)
                     return (
                       <ParamField
@@ -523,24 +597,60 @@ export function AddObjectModal({
                 {error && <p className="warning catalog-error">{error}</p>}
 
                 <div className="catalog-actions">
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={!!error}
-                    onClick={() => onStartPlace(makeDraft())}
-                  >
-                    <Crosshair />
-                    Указать в сцене
-                  </button>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    disabled={!!error}
-                    onClick={() => onAddNow(makeDraft())}
-                  >
-                    <Plus />
-                    Добавить в центр
-                  </button>
+                  {selectedType === 'skid_plate' && onStartPickPlateLines ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={!!error}
+                        onClick={() => onStartPickPlateLines(makeDraft())}
+                      >
+                        <Crosshair />
+                        Указать линии в сцене
+                      </button>
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={!!error}
+                        onClick={() => onAddNow(makeDraft())}
+                      >
+                        <Plus />
+                        {sourcePartIds.length > 0 ? 'Построить по линиям' : 'Добавить в центр'}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {(selectedType === 'shock' || selectedType === 'chain') && onStartPlaceTwoPoint && (
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={!!error}
+                          onClick={() => onStartPlaceTwoPoint(makeDraft())}
+                        >
+                          <Crosshair />
+                          {selectedType === 'chain' ? 'По двум звёздам' : 'Поставить по ушкам'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={!!error}
+                        onClick={() => onStartPlace(makeDraft())}
+                      >
+                        <Crosshair />
+                        Указать в сцене
+                      </button>
+                      <button
+                        type="button"
+                        className={(selectedType === 'shock' || selectedType === 'chain') && onStartPlaceTwoPoint ? 'btn' : 'btn primary'}
+                        disabled={!!error}
+                        onClick={() => onAddNow(makeDraft())}
+                      >
+                        <Plus />
+                        Добавить в центр
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -550,6 +660,8 @@ export function AddObjectModal({
                 color={color}
                 opacity={opacity}
                 invalid={!!error}
+                sourcePartIds={selectedType === 'skid_plate' ? sourcePartIds : undefined}
+                existingParts={existingParts}
               />
             </>
           )}

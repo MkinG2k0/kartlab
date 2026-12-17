@@ -1,10 +1,12 @@
 import * as T from 'three'
+import { previewPose, snapGroup } from './suspension'
 import {
   ASSEMBLY_TYPES,
   PRIMITIVE_TYPES,
   uid,
   type AssemblyType,
   type Coord,
+  type Part,
   type PrimitiveType,
   type SceneObject,
   type SceneObjectType,
@@ -16,11 +18,13 @@ import {
   buildAssemblyParts,
   validateAssemblyParams,
   type ObjectCatalogEntry,
+  type ObjectOrientation,
   type ParamDef,
   type PartMeshSpec,
 } from './assemblies'
+import { buildSkidPlateSpecs, resolveSkidPlateFrame } from './skidPlate'
 
-export type { ObjectCatalogEntry, ParamDef }
+export type { ObjectCatalogEntry, ObjectOrientation, ParamDef }
 
 export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
   {
@@ -30,6 +34,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Куб, брус, габаритный блок',
     defaultName: 'Параллелепипед',
     defaultColor: '#78b9fa',
+    orientation: {
+      front: [1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Центрирован в (0,0,0), ширина X, глубина Y, высота Z',
+    },
     defaults: { w: 100, d: 100, h: 100 },
     fields: [
       { key: 'w', label: 'Ширина X', unit: 'мм', min: 1, max: 10000, sliderMin: 10, sliderMax: 1000, step: 5 },
@@ -44,6 +53,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Сплошной вал или полая втулка',
     defaultName: 'Цилиндр',
     defaultColor: '#44d0a6',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Ось цилиндра вдоль Z (для горизонтальной оси по Y поверните X+90°)',
+    },
     defaults: { diameter: 80, height: 120, innerDiameter: 0, segments: 40 },
     fields: [
       { key: 'diameter', label: 'Диаметр', unit: 'мм', min: 1, max: 10000, sliderMin: 10, sliderMax: 500, step: 2 },
@@ -69,6 +83,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Кольцо, бублик, профиль шины',
     defaultName: 'Пончик',
     defaultColor: '#ffbe18',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Кольцо в плоскости XY, ось отверстия вдоль Z (для плоскости XZ поверните X+90°)',
+    },
     defaults: { outerDiameter: 180, tubeDiameter: 40, radialSegments: 24, tubularSegments: 48 },
     fields: [
       { key: 'outerDiameter', label: 'Внешний диаметр', unit: 'мм', min: 4, max: 10000, sliderMin: 20, sliderMax: 800, step: 5 },
@@ -84,6 +103,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Шар, оголовок, объёмный маркер',
     defaultName: 'Сфера',
     defaultColor: '#a68afc',
+    orientation: {
+      front: [1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Симметричная сфера с центром в (0,0,0)',
+    },
     defaults: { diameter: 100, segments: 32 },
     fields: [
       { key: 'diameter', label: 'Диаметр', unit: 'мм', min: 1, max: 10000, sliderMin: 10, sliderMax: 600, step: 5 },
@@ -97,6 +121,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Острый или усечённый конус',
     defaultName: 'Конус',
     defaultColor: '#f2543e',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Ось вдоль Z: нижний диаметр в −Z, верхний в +Z (для оси +X поверните Y+90°)',
+    },
     defaults: { bottomDiameter: 100, topDiameter: 0, height: 120, segments: 40 },
     fields: [
       { key: 'bottomDiameter', label: 'Нижний диаметр', unit: 'мм', min: 0, max: 10000, sliderMin: 0, sliderMax: 600, step: 5 },
@@ -112,6 +141,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Цилиндр со сферическими торцами',
     defaultName: 'Капсула',
     defaultColor: '#c7d0de',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Ось капсулы вдоль Z с центром в (0,0,0)',
+    },
     defaults: { diameter: 60, length: 160, segments: 24 },
     fields: [
       { key: 'diameter', label: 'Диаметр', unit: 'мм', min: 1, max: 10000, sliderMin: 10, sliderMax: 400, step: 2 },
@@ -126,6 +160,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Гайка, шестигранник, многогранник',
     defaultName: 'Призма',
     defaultColor: '#ffbe18',
+    orientation: {
+      front: [0, 0, 1],
+      up: [0, 0, 1],
+      summary: 'Ось призмы и отверстия вдоль Z (для оси по Y поверните X+90°)',
+    },
     defaults: { sides: 6, diameter: 80, height: 40, innerDiameter: 0 },
     fields: [
       { key: 'sides', label: 'Граней', min: 3, max: 16, integer: true, step: 1 },
@@ -151,6 +190,11 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
     shortDesc: 'Косынка, кронштейн, монтажная плита',
     defaultName: 'Пластина',
     defaultColor: '#78b9fa',
+    orientation: {
+      front: [1, 0, 0],
+      up: [0, 0, 1],
+      summary: 'Пластина в плоскости XY, толщина по Z (для вертикального щита поверните Y+90°)',
+    },
     defaults: { w: 160, d: 100, thickness: 6, cornerRadius: 8, holeDiameter: 0 },
     fields: [
       { key: 'w', label: 'Ширина X', unit: 'мм', min: 1, max: 10000, sliderMin: 20, sliderMax: 1000, step: 5 },
@@ -328,6 +372,54 @@ export function sliderBounds(
       max = Math.min(max, Math.floor(params.reach + params.armSpacing * 1.2))
     } else if (k === 'pivotWidth') min = Math.max(min, Math.ceil(params.tubeDiameter * 3))
     else if (k === 'tubeDiameter') max = Math.min(max, Math.floor(params.pivotWidth / 3))
+  } else if (type === 'skid_plate') {
+    const minSide = Math.min(params.w ?? 600, params.d ?? 400)
+    if (k === 'cornerRadius') max = Math.min(max, Math.max(0, Math.floor(minSide / 2 - 1)))
+    else if (k === 'w' || k === 'd') min = Math.max(min, Math.ceil((params.cornerRadius ?? 0) * 2 + 2))
+  } else if (type === 'rear_axle') {
+    if (k === 'sprocketPos') {
+      const lim = Math.max(0, Math.floor(params.length / 2 - 35))
+      min = Math.max(min, -lim)
+      max = Math.min(max, lim)
+    } else if (k === 'brakePos') {
+      const lim = Math.max(0, Math.floor(params.length / 2 - 40))
+      min = Math.max(min, -lim)
+      max = Math.min(max, lim)
+    } else if (k === 'bearingSpan') {
+      max = Math.min(max, Math.max(0, Math.floor(params.length - 80)))
+    } else if (k === 'sprocketDiameter') {
+      min = Math.max(min, Math.ceil(params.shaftDiameter + 35))
+    } else if (k === 'discDiameter') {
+      min = Math.max(min, Math.ceil(params.shaftDiameter + 45))
+    } else if (k === 'shaftDiameter') {
+      max = Math.min(max, Math.floor(Math.min(params.sprocketDiameter - 35, params.discDiameter - 45)))
+    } else if (k === 'length') {
+      min = Math.max(
+        min,
+        Math.ceil(
+          Math.max(
+            Math.abs(params.sprocketPos) * 2 + 70,
+            Math.abs(params.brakePos) * 2 + 80,
+            params.bearingSpan > 0 ? params.bearingSpan + 80 : 0,
+          ),
+        ),
+      )
+    }
+  } else if (type === 'rear_swingarm') {
+    if (k === 'shockOffset') max = Math.min(max, Math.max(0, Math.floor(params.length - 40)))
+    else if (k === 'axleOffset') max = Math.min(max, Math.floor(params.length))
+    else if (k === 'bushingLength') {
+      min = Math.max(min, Math.ceil(params.tubeSize + 8))
+      max = Math.min(max, Math.floor(params.pivotSpan * 0.45))
+    } else if (k === 'tubeSize') {
+      max = Math.min(max, Math.floor(params.bushingLength - 8))
+    } else if (k === 'length') {
+      if (params.shockOffset > 0) min = Math.max(min, Math.ceil(params.shockOffset + 40))
+      if (params.axleOffset > 0) min = Math.max(min, Math.ceil(params.axleOffset))
+    } else if (k === 'pivotSpan') min = Math.max(min, Math.ceil(params.bushingLength / 0.45))
+  } else if (type === 'pivot_bushing') {
+    if (k === 'boltDiameter') max = Math.min(max, Math.floor(params.bushingDiameter * 0.55))
+    else if (k === 'bushingDiameter') min = Math.max(min, Math.ceil(params.boltDiameter / 0.55))
   }
 
   const cur = params[k]
@@ -365,10 +457,14 @@ export function createSceneObject(
     group: overrides.group,
     hidden: overrides.hidden,
     mirror: overrides.mirror,
+    ...(overrides.sourcePartIds?.length ? { sourcePartIds: [...overrides.sourcePartIds] } : {}),
   }
 }
 
-export function objectSize(obj: SceneObject): Coord {
+export function objectSize(obj: SceneObject, parts?: Part[]): Coord {
+  if (obj.type === 'skid_plate') {
+    return resolveSkidPlateFrame(obj, parts).size
+  }
   const p = normalizeObjectParams(obj.type, obj.params)
   if (!PRIMITIVE_TYPES.includes(obj.type as PrimitiveType)) {
     return assemblySize(obj.type as AssemblyType, p)
@@ -420,14 +516,53 @@ export function objectBasis(obj: SceneObject): [T.Vector3, T.Vector3, T.Vector3]
   ]
 }
 
-export function objectSnapPoints(obj: SceneObject): { point: T.Vector3; label: string }[] {
+export function objectWorldOrientation(
+  obj: SceneObject,
+  parts?: Part[],
+): {
+  worldFront: Coord
+  worldUp: Coord
+  localSummary: string
+} {
+  const entry = getCatalogEntry(obj.type)
+  const rot = obj.type === 'skid_plate' ? resolveSkidPlateFrame(obj, parts).rot : obj.rot
+  const q = objectQuaternion(rot)
+  const r3 = (n: number) => {
+    const v = Math.round(n * 1000) / 1000
+    return Math.abs(v) < 1e-6 ? 0 : v
+  }
+  const f = new T.Vector3(...entry.orientation.front).applyQuaternion(q).normalize()
+  const u = new T.Vector3(...entry.orientation.up).applyQuaternion(q).normalize()
+  return {
+    worldFront: [r3(f.x), r3(f.y), r3(f.z)],
+    worldUp: [r3(u.x), r3(u.y), r3(u.z)],
+    localSummary: entry.orientation.summary,
+  }
+}
+
+export function objectSnapPoints(obj: SceneObject, parts?: Part[]): { point: T.Vector3; label: string }[] {
+  const p = normalizeObjectParams(obj.type, obj.params)
+  if (obj.type === 'skid_plate') {
+    const frame = resolveSkidPlateFrame(obj, parts)
+    const center = new T.Vector3(...frame.origin)
+    const q = objectQuaternion(frame.rot)
+    const zAxis = new T.Vector3(0, 0, 1).applyQuaternion(q).normalize()
+    const hz = p.thickness * 0.5
+    return [
+      { point: center, label: 'Центр' },
+      { point: center.clone().addScaledVector(zAxis, hz), label: 'Верх' },
+      { point: center.clone().addScaledVector(zAxis, -hz), label: 'Низ' },
+    ]
+  }
   const center = new T.Vector3(...obj.pos)
   const pts: { point: T.Vector3; label: string }[] = [{ point: center, label: 'Центр' }]
-  const p = normalizeObjectParams(obj.type, obj.params)
   const q = objectQuaternion(obj.rot)
   if (ASSEMBLY_TYPES.includes(obj.type as AssemblyType)) {
     for (const sp of assemblySnapPoints(obj.type as AssemblyType, p)) {
-      pts.push({ point: center.clone().add(sp.offset.clone().applyQuaternion(q)), label: sp.label })
+      const group = snapGroup(sp.label)
+      const motion = group && previewPose.get(obj)?.[group]
+      if (motion) sp.offset.applyMatrix4(motion)
+      pts.push({ point: center.clone().add(sp.offset.applyQuaternion(q)), label: sp.label })
     }
     return pts
   }
@@ -580,16 +715,25 @@ export function buildSceneObjectMesh(
   obj: SceneObject,
   sel = false,
   opts: { fine?: boolean; ghost?: boolean; standardMat?: boolean } = {},
+  parts?: Part[],
 ): T.Group {
   const group = new T.Group()
-  group.position.set(obj.pos[0], obj.pos[1], obj.pos[2])
-  group.quaternion.copy(objectQuaternion(obj.rot))
   group.userData = { id: obj.id, isObject: true }
 
   const p = normalizeObjectParams(obj.type, obj.params)
-  const specs: PartMeshSpec[] = PRIMITIVE_TYPES.includes(obj.type as PrimitiveType)
-    ? [{ ...buildPrimitiveGeometry(obj.type as PrimitiveType, p, opts.fine), color: 'accent' }]
-    : buildAssemblyParts(obj.type as AssemblyType, p, opts.fine)
+  let specs: PartMeshSpec[]
+  if (obj.type === 'skid_plate') {
+    const res = buildSkidPlateSpecs(obj, parts, opts.fine)
+    group.position.set(res.frame.origin[0], res.frame.origin[1], res.frame.origin[2])
+    group.quaternion.copy(objectQuaternion(res.frame.rot))
+    specs = res.specs
+  } else {
+    group.position.set(obj.pos[0], obj.pos[1], obj.pos[2])
+    group.quaternion.copy(objectQuaternion(obj.rot))
+    specs = PRIMITIVE_TYPES.includes(obj.type as PrimitiveType)
+      ? [{ ...buildPrimitiveGeometry(obj.type as PrimitiveType, p, opts.fine), color: 'accent' }]
+      : buildAssemblyParts(obj.type as AssemblyType, p, opts.fine)
+  }
 
   const opacity = opts.ghost ? 0.42 : (obj.opacity ?? 1)
   const transparent = opacity < 0.999
@@ -620,7 +764,9 @@ export function buildSceneObjectMesh(
     if (spec.rotation) {
       mesh.rotation.set(spec.rotation[0] * DEG, spec.rotation[1] * DEG, spec.rotation[2] * DEG, 'XYZ')
     }
-    if (!opts.standardMat && (spec.showEdges || sel)) {
+    const motion = spec.motion && previewPose.get(obj)?.[spec.motion]
+    if (motion) mesh.applyMatrix4(motion)
+    if (!opts.standardMat && !spec.noSelectEdges && (spec.showEdges || sel)) {
       const edge = new T.LineSegments(
         new T.EdgesGeometry(spec.geometry, spec.edgeAngle ?? 42),
         new T.LineBasicMaterial({
@@ -647,6 +793,7 @@ export function mirrorObjectGeometry(obj: SceneObject, axis: 0 | 1 | 2, origin: 
   const rot = quaternionToRot(new T.Quaternion().setFromRotationMatrix(mirroredMat))
 
   const params = { ...obj.params }
+  if (obj.type === 'wheel' && axis === 1 && params.offset) params.offset *= -1
   if (obj.type === 'a_arm' && axis === 1) {
     params.side = params.side === 1 ? 0 : 1
   }
@@ -724,7 +871,7 @@ export function transformSceneObjects(
 ): SceneObject[] {
   const q = axis ? new T.Quaternion().setFromAxisAngle(axis, degrees * DEG) : null
   return objects.map((o) => {
-    if (!ids.has(o.id)) return o
+    if (!ids.has(o.id) || o.sourcePartIds?.length) return o
     if (q) {
       const nextPos = new T.Vector3(...o.pos).sub(pivot).applyQuaternion(q).add(pivot)
       const nextQ = q.clone().multiply(objectQuaternion(o.rot))
@@ -744,8 +891,85 @@ export function transformSceneObjects(
 export function rollSceneObjects(objects: SceneObject[], ids: Set<string>, degrees: number): SceneObject[] {
   const localDelta = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), degrees * DEG)
   return objects.map((o) => {
-    if (!ids.has(o.id)) return o
+    if (!ids.has(o.id) || o.sourcePartIds?.length) return o
     const nextQ = objectQuaternion(o.rot).multiply(localDelta)
     return { ...o, rot: quaternionToRot(nextQ) }
   })
+}
+
+const cleanPos = (n: number) => {
+  const r = Math.round(n * 1e4) / 1e4
+  return Math.abs(r) < 1e-6 ? 0 : r
+}
+
+export function shockEndpoints(obj: SceneObject): [T.Vector3, T.Vector3] {
+  const p = normalizeObjectParams('shock', obj.params)
+  const center = new T.Vector3(...obj.pos)
+  const zAxis = new T.Vector3(0, 0, 1).applyQuaternion(objectQuaternion(obj.rot)).normalize()
+  const half = p.length * 0.5
+  return [
+    center.clone().addScaledVector(zAxis, -half),
+    center.clone().addScaledVector(zAxis, half),
+  ]
+}
+
+export function fitShockToEndpoints(
+  obj: SceneObject,
+  bot: T.Vector3,
+  top: T.Vector3,
+  fixedEnd?: 0 | 1,
+  boltAxis?: T.Vector3,
+): SceneObject {
+  const raw = top.clone().sub(bot)
+  const rawLen = raw.length()
+  if (rawLen < 1e-4) return obj
+  const p = normalizeObjectParams('shock', obj.params)
+  const dir = raw.clone().normalize()
+  let len = Math.max(100, Math.min(1200, boltAxis ? rawLen : Math.round(rawLen * 10) / 10))
+  let coils = p.coils
+  if (p.wireDiameter * coils >= len * 0.85) {
+    coils = Math.max(3, Math.floor((len * 0.82) / Math.max(2, p.wireDiameter)))
+    if (p.wireDiameter * coils >= len * 0.85) {
+      len = Math.min(1200, Math.ceil((p.wireDiameter * coils) / 0.82))
+    }
+  }
+  let effBot: T.Vector3
+  let effTop: T.Vector3
+  if (fixedEnd === 0) {
+    effBot = bot.clone()
+    effTop = bot.clone().addScaledVector(dir, len)
+  } else if (fixedEnd === 1) {
+    effTop = top.clone()
+    effBot = top.clone().addScaledVector(dir, -len)
+  } else {
+    const mid0 = bot.clone().add(top).multiplyScalar(0.5)
+    effBot = mid0.clone().addScaledVector(dir, -len * 0.5)
+    effTop = mid0.clone().addScaledVector(dir, len * 0.5)
+  }
+  const mid = effBot.add(effTop).multiplyScalar(0.5)
+
+  const [oldX, oldY] = objectBasis(obj)
+  let newX: T.Vector3
+  let newY: T.Vector3
+  const yProj = (boltAxis ?? oldY).clone().projectOnPlane(dir)
+  if (yProj.lengthSq() > 1e-4) {
+    newY = yProj.normalize()
+    newX = newY.clone().cross(dir).normalize()
+    newY = dir.clone().cross(newX).normalize()
+  } else {
+    let xProj = oldX.clone().addScaledVector(dir, -oldX.dot(dir))
+    if (xProj.lengthSq() <= 1e-4) {
+      const fallback = Math.abs(dir.x) < 0.9 ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 1, 0)
+      xProj = fallback.clone().addScaledVector(dir, -fallback.dot(dir))
+    }
+    newX = xProj.normalize()
+    newY = dir.clone().cross(newX).normalize()
+  }
+  const rot = quaternionToRot(new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(newX, newY, dir)))
+  return {
+    ...obj,
+    pos: [cleanPos(mid.x), cleanPos(mid.y), cleanPos(mid.z)],
+    rot,
+    params: { ...p, length: len, coils },
+  }
 }

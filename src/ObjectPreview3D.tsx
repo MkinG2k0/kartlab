@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as T from 'three'
-import { fmt, type RouteKind, type SceneObject, type SceneObjectType } from './model'
+import { fmt, type Part, type RouteKind, type SceneObject, type SceneObjectType } from './model'
 import { buildSceneObjectMesh, getCatalogEntry, objectSize } from './sceneObjects'
 import { member } from './mesh'
 import { makeSampleRoutePart } from './routes'
@@ -11,6 +11,8 @@ type Props = {
   color: string
   opacity: number
   invalid?: boolean
+  sourcePartIds?: string[]
+  existingParts?: Part[]
   routePreview?: {
     kind: RouteKind
     diameter: number
@@ -41,7 +43,16 @@ function chooseGridStep(maxDim: number): number {
   return 10
 }
 
-export function ObjectPreview3D({ type, params, color, opacity, invalid, routePreview }: Props) {
+export function ObjectPreview3D({
+  type,
+  params,
+  color,
+  opacity,
+  invalid,
+  sourcePartIds,
+  existingParts,
+  routePreview,
+}: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [noGL, setNoGL] = useState(false)
   const [dims, setDims] = useState<[number, number, number]>(() => {
@@ -56,8 +67,9 @@ export function ObjectPreview3D({ type, params, color, opacity, invalid, routePr
       rot: [0, 0, 0],
       params,
       color,
+      ...(sourcePartIds?.length ? { sourcePartIds } : {}),
     }
-    return objectSize(obj)
+    return objectSize(obj, existingParts)
   })
   const [gridStep, setGridStep] = useState(() => chooseGridStep(Math.max(...dims)))
 
@@ -239,7 +251,12 @@ export function ObjectPreview3D({ type, params, color, opacity, invalid, routePr
     }
   }, [])
 
+  const routeKind = routePreview?.kind
+  const routeDiameter = routePreview?.diameter
+  const routeColor = routePreview?.color
+
   useEffect(() => {
+    const hasRoute = routeKind !== undefined && routeDiameter !== undefined && routeColor !== undefined
     const entry = getCatalogEntry(type)
     const previewObj: SceneObject = {
       id: 'preview',
@@ -251,26 +268,27 @@ export function ObjectPreview3D({ type, params, color, opacity, invalid, routePr
       params,
       color,
       ...(opacity < 0.999 ? { opacity } : {}),
+      ...(sourcePartIds?.length ? { sourcePartIds } : {}),
     }
 
-    if (invalid && !routePreview) {
-      const est = objectSize(previewObj)
+    if (invalid && !hasRoute) {
+      const est = objectSize(previewObj, existingParts)
       setDims(est)
       return
     }
 
     const st = sceneRef.current
     if (!st) {
-      setDims(routePreview ? [340, 100, 50] : objectSize(previewObj))
+      setDims(hasRoute ? [340, 100, 50] : objectSize(previewObj, existingParts))
       return
     }
 
     disposeGroup(st.content)
     disposeGroup(st.helpers)
 
-    const mesh = routePreview
-      ? member(makeSampleRoutePart(routePreview.kind, routePreview.diameter, routePreview.color))
-      : buildSceneObjectMesh(previewObj, false, { fine: false })
+    const mesh = hasRoute
+      ? member(makeSampleRoutePart(routeKind, routeDiameter, routeColor))
+      : buildSceneObjectMesh(previewObj, false, { fine: false }, existingParts)
     st.content.add(mesh)
 
     const box = new T.Box3().setFromObject(mesh)
@@ -311,7 +329,7 @@ export function ObjectPreview3D({ type, params, color, opacity, invalid, routePr
     axesHelper.position.set(box.min.x - step * 0.35, box.min.y - step * 0.35, box.min.z)
     st.helpers.add(axesHelper)
 
-    const activeKey = routePreview ? 'route:' + routePreview.kind : 'obj:' + type
+    const activeKey = hasRoute ? 'route:' + routeKind : 'obj:' + type
     st.target.copy(center)
     st.radius = Math.max(20, sphere.radius)
     const idealDist = st.fitDist(st.radius)
@@ -322,7 +340,7 @@ export function ObjectPreview3D({ type, params, color, opacity, invalid, routePr
       st.dist = idealDist
     }
     st.render()
-  }, [type, params, color, opacity, invalid, routePreview])
+  }, [type, params, color, opacity, invalid, sourcePartIds, existingParts, routeKind, routeDiameter, routeColor])
 
   return (
     <div className="catalog-preview">

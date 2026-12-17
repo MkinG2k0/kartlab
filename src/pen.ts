@@ -1,4 +1,20 @@
-import { anchors, segments, vec, xyz, type Coord, type Knot, type Part, type Path } from './model'
+import { Quaternion, Vector3 } from 'three'
+import {
+  anchors,
+  bezier,
+  lengthOf,
+  segments,
+  sideAxes,
+  uid,
+  vec,
+  xyz,
+  type Coord,
+  type CornerFeature,
+  type Knot,
+  type Part,
+  type Path,
+} from './model'
+import { routeBendLimit } from './routes'
 
 export function mirrored(delta: Coord): Knot {
   return { in: xyz(vec(delta).negate()), out: delta }
@@ -60,6 +76,7 @@ export function reversePath(path: Path): Path {
       ...(k.out ? { in: k.out } : {}),
       ...(k.in ? { out: k.in } : {}),
       ...(k.split ? { split: true } : {}),
+      ...(k.cut ? { cut: { ...k.cut } } : {}),
     })),
   }
 }
@@ -171,7 +188,7 @@ export function simplifyCollinearPath(path: Path): Path {
       const k = knots[i],
         kp = knots[prev],
         kn = knots[next]
-      if (k.in || k.out || kp.out || kn.in) continue
+      if (k.in || k.out || k.cut || kp.out || kn.in) continue
       const d1 = vec(pts[i]).sub(vec(pts[prev]))
       const d2 = vec(pts[next]).sub(vec(pts[i]))
       if (d1.length() < 1e-6 || d2.length() < 1e-6) continue
@@ -184,4 +201,630 @@ export function simplifyCollinearPath(path: Path): Path {
     }
   }
   return { pts, knots, closed: path.closed }
+}
+
+export type CornerMode = 'fillet' | 'chamfer' | 'cut'
+
+export type CornerFilletInfo = {
+  cornerDeg: number
+  minRadius: number
+  maxRadius: number
+  defaultRadius: number
+  resetSmooth: boolean
+}
+
+export type CornerChamferInfo = {
+  cornerDeg: number
+  minSetback: number
+  maxSetback: number
+  defaultSetback: number
+  resetSmooth: boolean
+}
+
+export type CornerTipCutInfo = {
+  cornerDeg: number
+  minDepth: number
+  maxDepth: number
+  defaultDepth: number
+  tipOffset: number
+  currentDepth?: number
+  currentCap?: boolean
+  resetSmooth: boolean
+}
+
+export type CornerCutPlane = {
+  origin: Vector3
+  normal: Vector3
+  offset: number
+  depth: number
+  sMax: number
+  sMin: number
+  cap: boolean
+  prevIdx: number
+  nextIdx: number
+}
+
+export function sameTubeProfile(a: Part, b: Part): boolean {
+  return (
+    a.round === b.round &&
+    a.t === b.t &&
+    a.w === b.w &&
+    (a.round || a.h === b.h) &&
+    a.route === b.route
+  )
+}
+
+function frameAtNode(part: Part, index: number): { u: Vector3; v: Vector3 } {
+  const spans = segments(part)
+  let prev = vec(spans[0][1]).sub(vec(spans[0][0])).normalize()
+  const frame = sideAxes(part, prev)
+  const transport = (axis: Vector3) => {
+    if (axis.lengthSq() < 1e-12) return
+    const q = new Quaternion().setFromUnitVectors(prev, axis)
+    frame.u.applyQuaternion(q).normalize()
+    frame.v.applyQuaternion(q).normalize()
+    prev = axis.clone()
+  }
+  for (let s = 0; s < index; s++) {
+    const pts = spans[s]
+    if (pts.length === 2) {
+      transport(vec(pts[1]).sub(vec(pts[0])).normalize())
+    } else {
+      const c = bezier(pts)
+      transport(vec(pts[1]).sub(vec(pts[0])).normalize())
+      const steps = 16
+      for (let i = 1; i < steps; i++) transport(c.getTangent(i / steps).normalize())
+      transport(vec(pts[3]).sub(vec(pts[2])).normalize())
+    }
+  }
+  return { u: frame.u.clone(), v: frame.v.clone() }
+}
+
+function splitCubic(span: Coord[], t: number): [Coord[], Coord[]] {
+  const [p0, p1, p2, p3] = span.map(vec)
+  const p01 = p0.clone().lerp(p1, t)
+  const p12 = p1.clone().lerp(p2, t)
+  const p23 = p2.clone().lerp(p3, t)
+  const p012 = p01.clone().lerp(p12, t)
+  const p123 = p12.clone().lerp(p23, t)
+  const p0123 = p012.clone().lerp(p123, t)
+  return [
+    [xyz(p0), xyz(p01), xyz(p012), xyz(p0123)],
+    [xyz(p0123), xyz(p123), xyz(p23), xyz(p3)],
+  ]
+}
+
+function paramAtArcLength(span: Coord[], dist: number, fromEnd: boolean): number {
+  const c = bezier(span)
+  const steps = 64
+  const pts = c.getPoints(steps)
+  const cum = [0]
+  for (let i = 0; i < steps; i++) cum.push(cum[i] + pts[i].distanceTo(pts[i + 1]))
+  const total = cum[steps]
+  const target = fromEnd ? total - dist : dist
+  if (target <= 0) return 0.02
+  if (target >= total) return 0.98
+  for (let i = 0; i < steps; i++) {
+    if (cum[i + 1] >= target) {
+      const segLen = cum[i + 1] - cum[i]
+      const f = segLen > 1e-9 ? (target - cum[i]) / segLen : 0
+      return Math.max(0.02, Math.min(0.98, (i + f) / steps))
+    }
+  }
+  return 0.5
+}
+
+function cornerGeometry(part: Part, index: number) {
+  const n = part.pts.length
+  const spans = segments(part)
+  const prevIdx = (index - 1 + n) % n
+  const spanIn = spans[prevIdx]
+  const spanOut = spans[index]
+  const B = vec(part.pts[index])
+  const rawIn = spanIn.length === 2 ? vec(spanIn[0]).sub(B) : vec(spanIn[2]).sub(B)
+  const d1 = (rawIn.lengthSq() > 1e-12 ? rawIn : vec(spanIn[0]).sub(B)).normalize()
+  const rawOut = spanOut.length === 2 ? vec(spanOut[1]).sub(B) : vec(spanOut[1]).sub(B)
+  const d2 = (rawOut.lengthSq() > 1e-12 ? rawOut : vec(spanOut.at(-1)!).sub(B)).normalize()
+  const alpha = Math.acos(Math.max(-1, Math.min(1, d1.dot(d2))))
+  const theta = Math.PI - alpha
+  return { n, spans, prevIdx, spanIn, spanOut, B, d1, d2, alpha, theta }
+}
+
+function cornerSetup(part: Part, index: number, keepCut = false) {
+  if (!part.knots || part.pts.length < 3) return null
+  if (!part.closed && (index <= 0 || index >= part.pts.length - 1)) return null
+  if (index < 0 || index >= part.pts.length) return null
+
+  let basePart = part
+  let resetSmooth = false
+  let geom = cornerGeometry(basePart, index)
+  const minRad = (1 * Math.PI) / 180
+  if (geom.theta < minRad && (part.knots[index].in || part.knots[index].out)) {
+    basePart = {
+      ...part,
+      knots: part.knots.map((k, i) => (i === index ? (keepCut && k.cut ? { cut: { ...k.cut } } : {}) : k)),
+    }
+    resetSmooth = true
+    geom = cornerGeometry(basePart, index)
+  }
+  if (geom.alpha < minRad || geom.theta < minRad) return null
+
+  const { spanIn, spanOut, B, d1, d2 } = geom
+  let rCross: number
+  if (basePart.round) {
+    rCross = basePart.w / 2
+  } else {
+    const refTang = index > 0 ? d1.clone().negate() : d2.clone()
+    const radialSrc = index > 0 ? d2 : d1
+    const perp = radialSrc.clone().addScaledVector(refTang, -radialSrc.dot(refTang))
+    if (perp.lengthSq() > 1e-8) {
+      const rad = perp.normalize()
+      const { u, v } = frameAtNode(basePart, index)
+      rCross = Math.abs(rad.dot(u)) * (basePart.w / 2) + Math.abs(rad.dot(v)) * (basePart.h / 2)
+    } else {
+      rCross = Math.hypot(basePart.w, basePart.h) / 2
+    }
+  }
+  const lIn = spanIn.length === 2 ? vec(spanIn[0]).distanceTo(B) : lengthOf(spanIn)
+  const lOut = spanOut.length === 2 ? vec(spanOut.at(-1)!).distanceTo(B) : lengthOf(spanOut)
+  const maxDIn = spanIn.length === 2 ? Math.max(0, lIn - Math.max(1, lIn * 0.04)) : lIn * 0.85
+  const maxDOut = spanOut.length === 2 ? Math.max(0, lOut - Math.max(1, lOut * 0.04)) : lOut * 0.85
+
+  return { basePart, resetSmooth, geom, rCross, lIn, lOut, maxDIn, maxDOut }
+}
+
+function splitCornerLegs(basePart: Part, index: number, d: number) {
+  const { n, prevIdx, spanIn, spanOut, B, d1, d2 } = cornerGeometry(basePart, index)
+  const nextIdx = (index + 1) % n
+  const pts = basePart.pts.slice()
+  const knots = basePart.knots!.map((k) => ({ ...k }))
+
+  let T1: Vector3
+  let dirIn: Vector3
+  let inHandle: Coord | undefined
+  if (spanIn.length === 2) {
+    T1 = B.clone().addScaledVector(d1, d)
+    dirIn = d1.clone().negate()
+  } else {
+    const uSplit = paramAtArcLength(spanIn, d, true)
+    const [left] = splitCubic(spanIn, uSplit)
+    T1 = vec(left[3])
+    knots[prevIdx] = { ...knots[prevIdx], out: xyz(vec(left[1]).sub(vec(left[0]))), split: true }
+    inHandle = xyz(vec(left[2]).sub(T1))
+    dirIn = T1.clone().sub(vec(left[2])).normalize()
+  }
+
+  let T2: Vector3
+  let dirOut: Vector3
+  let outHandle: Coord | undefined
+  if (spanOut.length === 2) {
+    T2 = B.clone().addScaledVector(d2, d)
+    dirOut = d2.clone()
+  } else {
+    const uSplit = paramAtArcLength(spanOut, d, false)
+    const [, right] = splitCubic(spanOut, uSplit)
+    T2 = vec(right[0])
+    outHandle = xyz(vec(right[1]).sub(T2))
+    knots[nextIdx] = { ...knots[nextIdx], in: xyz(vec(right[2]).sub(vec(right[3]))), split: true }
+    dirOut = vec(right[1]).sub(T2).normalize()
+  }
+
+  return { pts, knots, spanIn, spanOut, d1, d2, T1, T2, dirIn, dirOut, inHandle, outHandle }
+}
+
+export function cornerFilletInfo(part: Part, index: number): CornerFilletInfo | null {
+  const setup = cornerSetup(part, index)
+  if (!setup) return null
+  const { basePart, resetSmooth, geom, rCross, maxDIn, maxDOut } = setup
+  const { alpha, theta } = geom
+  const tanHalf = Math.tan(theta / 2)
+  const minRadius = Math.max(1, Math.ceil(rCross + 1))
+  const maxRadius = Math.floor((Math.min(maxDIn, maxDOut) / tanHalf) * 2) / 2
+  const ideal = basePart.route
+    ? routeBendLimit(basePart.route, basePart.w)
+    : Math.round(Math.max(basePart.w, basePart.h) * 2.5)
+  const defaultRadius = Math.max(minRadius, Math.min(maxRadius, ideal))
+
+  return {
+    cornerDeg: (alpha * 180) / Math.PI,
+    minRadius,
+    maxRadius,
+    defaultRadius,
+    resetSmooth,
+  }
+}
+
+export function cornerChamferInfo(part: Part, index: number): CornerChamferInfo | null {
+  const setup = cornerSetup(part, index)
+  if (!setup) return null
+  const { basePart, resetSmooth, geom, rCross, maxDIn, maxDOut } = setup
+  const { alpha, theta } = geom
+  const sinHalfAlpha = Math.max(1e-4, Math.sin(alpha / 2))
+  const minBridge = Math.max(2, basePart.t)
+  const minByMiter = (2 * rCross * Math.tan(theta / 4) + minBridge) / (2 * sinHalfAlpha)
+  const minByLength = 2 / (2 * sinHalfAlpha)
+  const minSetback = Math.max(2, Math.ceil(Math.max(minByMiter, minByLength)))
+  const maxSetback = Math.floor(Math.min(maxDIn, maxDOut) * 2) / 2
+  const ideal = Math.round(Math.max(basePart.w, basePart.h) * 1.5)
+  const defaultSetback = Math.max(minSetback, Math.min(maxSetback, ideal))
+
+  return {
+    cornerDeg: (alpha * 180) / Math.PI,
+    minSetback,
+    maxSetback,
+    defaultSetback,
+    resetSmooth,
+  }
+}
+
+function cornerMiterBounds(part: Part, index: number, keepCut = false) {
+  const setup = cornerSetup(part, index, keepCut)
+  if (!setup) return null
+  const { basePart, resetSmooth, geom, rCross, lIn, lOut } = setup
+  const { prevIdx, B, d1, d2, alpha } = geom
+  const outward = d1.clone().add(d2).negate().normalize()
+  const outFrame = frameAtNode(basePart, index)
+  const tIn = d1.clone().negate()
+  if (index > 0) {
+    const q = new Quaternion().setFromUnitVectors(tIn, d2)
+    outFrame.u.applyQuaternion(q).normalize()
+    outFrame.v.applyQuaternion(q).normalize()
+  }
+  const dot = d2.dot(tIn)
+  const cutVec = tIn.clone().addScaledVector(d2, -dot).divideScalar(Math.max(1 + dot, 0.0001))
+  const wVec = outward.clone().addScaledVector(cutVec, -outward.dot(d2))
+  const sMax = basePart.round
+    ? (basePart.w / 2) * Math.hypot(wVec.dot(outFrame.u), wVec.dot(outFrame.v))
+    : Math.abs(wVec.dot(outFrame.u)) * (basePart.w / 2) + Math.abs(wVec.dot(outFrame.v)) * (basePart.h / 2)
+  const sMin = -sMax
+  const minBridge = Math.min(Math.max(basePart.t * 2 + 2, 4), Math.max(0.5, sMax - sMin) * 0.4)
+  const spanLimit = -Math.min(lIn, lOut) * Math.cos(alpha / 2) + rCross * Math.sin(alpha / 2) + 2
+  const minS = Math.max(sMin + minBridge, spanLimit)
+  return { basePart, resetSmooth, prevIdx, B, outward, alpha, sMax, sMin, minS }
+}
+
+export function cornerTipCutInfo(part: Part, index: number): CornerTipCutInfo | null {
+  const bounds = cornerMiterBounds(part, index, true)
+  if (!bounds) return null
+  const { resetSmooth, alpha, sMax, minS } = bounds
+  const minDepth = 0.5
+  const maxDepth = Math.floor((sMax - minS) * 2) / 2
+  const ideal = Math.round(sMax * 0.75 * 2) / 2
+  const defaultDepth = Math.max(minDepth, Math.min(maxDepth, ideal))
+  const curCut = part.knots?.[index]?.cut
+  return {
+    cornerDeg: (alpha * 180) / Math.PI,
+    minDepth,
+    maxDepth,
+    defaultDepth,
+    tipOffset: sMax,
+    currentDepth: curCut?.depth,
+    currentCap: curCut?.cap,
+    resetSmooth,
+  }
+}
+
+export function cornerCutPlane(part: Part, index: number): CornerCutPlane | null {
+  const cut = part.knots?.[index]?.cut
+  if (!cut || !(cut.depth > 0)) return null
+  const bounds = cornerMiterBounds(part, index, true)
+  if (!bounds) return null
+  const k = bounds.basePart.knots?.[index]
+  if (k && !k.split && (k.in || k.out)) return null
+  const { prevIdx, B, outward, sMax, sMin, minS } = bounds
+  const maxAllowed = Math.max(0.1, sMax - minS)
+  const depth = Math.max(0.1, Math.min(maxAllowed, cut.depth))
+  return {
+    origin: B,
+    normal: outward,
+    offset: sMax - depth,
+    depth,
+    sMax,
+    sMin,
+    cap: Boolean(cut.cap),
+    prevIdx,
+    nextIdx: index,
+  }
+}
+
+function buildCornerRecord(
+  part: Part,
+  index: number,
+  mode: CornerMode,
+  value: number,
+  count: number,
+  cap?: boolean,
+  cornerId?: string,
+): CornerFeature[] {
+  const n = part.pts.length
+  const prevIdx = (index - 1 + n) % n
+  const nextIdx = (index + 1) % n
+  const k = part.knots![index]
+  const { cut: _dropCut, ...restKnot } = k
+  const prevK = part.knots![prevIdx]
+  const nextK = part.knots![nextIdx]
+  const addedNodes = count - 1
+  const kept = (part.corners ?? [])
+    .filter((c) => !(index >= c.start && index < c.start + c.count))
+    .map((c) => (c.start > index ? { ...c, start: c.start + addedNodes } : c))
+  const rec: CornerFeature = {
+    id: cornerId ?? uid(),
+    origin: [...part.pts[index]],
+    start: index,
+    count,
+    mode,
+    value,
+    ...(cap ? { cap: true } : {}),
+    ...(Object.keys(restKnot).length ? { origKnot: restKnot } : {}),
+    ...(part.closed && index === 0 && !part.round && part.up ? { origUp: [...part.up] } : {}),
+    ...(mode !== 'cut' && prevK.out ? { prevOut: [...prevK.out] } : {}),
+    ...(mode !== 'cut' && prevK.split ? { prevSplit: true } : {}),
+    ...(mode !== 'cut' && nextK.in ? { nextIn: [...nextK.in] } : {}),
+    ...(mode !== 'cut' && nextK.split ? { nextSplit: true } : {}),
+  }
+  return [...kept, rec]
+}
+
+export function restoreCornerOnPart(
+  part: Part,
+  cornerId: string,
+): { part: Part; nodeIndex: number; removedNodes: number; corner: CornerFeature } | null {
+  if (!part.knots || !part.corners?.length) return null
+  const c = part.corners.find((x) => x.id === cornerId)
+  if (!c || c.start < 0 || c.start + c.count > part.pts.length) return null
+
+  if (c.mode === 'cut') {
+    const knots = part.knots.map((k, i) => {
+      if (i !== c.start) return k
+      if (c.origKnot) return { ...c.origKnot }
+      const { cut: _dropCut, ...rest } = k
+      return rest
+    })
+    const restCorners = part.corners.filter((x) => x.id !== c.id)
+    return {
+      part: { ...part, knots, corners: restCorners.length ? restCorners : undefined },
+      nodeIndex: c.start,
+      removedNodes: 0,
+      corner: c,
+    }
+  }
+
+  const n = part.pts.length
+  const pts = part.pts.slice()
+  const knots = part.knots.map((k) => ({ ...k }))
+  const prevIdx = (c.start - 1 + n) % n
+  const nextIdx = (c.start + c.count) % n
+
+  const kp = { ...knots[prevIdx] }
+  if (c.prevOut) kp.out = [...c.prevOut]
+  else delete kp.out
+  if (c.prevSplit) kp.split = true
+  else delete kp.split
+  knots[prevIdx] = kp
+
+  const kn = { ...knots[nextIdx] }
+  if (c.nextIn) kn.in = [...c.nextIn]
+  else delete kn.in
+  if (c.nextSplit) kn.split = true
+  else delete kn.split
+  knots[nextIdx] = kn
+
+  pts.splice(c.start, c.count, [...c.origin])
+  knots.splice(c.start, c.count, c.origKnot ? { ...c.origKnot } : {})
+  const removedNodes = c.count - 1
+  const restCorners = part.corners
+    .filter((x) => x.id !== c.id)
+    .map((x) => (x.start > c.start ? { ...x, start: x.start - removedNodes } : x))
+
+  const nextPart: Part = {
+    ...part,
+    pts,
+    knots,
+    corners: restCorners.length ? restCorners : undefined,
+  }
+  if (c.start === 0 && part.closed && !part.round) {
+    nextPart.up = c.origUp ? [...c.origUp] : undefined
+  }
+  return { part: nextPart, nodeIndex: c.start, removedNodes, corner: c }
+}
+
+export function shiftCornersOnInsert(corners: CornerFeature[] | undefined, insertAt: number): CornerFeature[] | undefined {
+  if (!corners?.length) return undefined
+  const next = corners
+    .filter((c) => !(insertAt >= c.start && insertAt < c.start + c.count - 1))
+    .map((c) => (c.start > insertAt ? { ...c, start: c.start + 1 } : c))
+  return next.length ? next : undefined
+}
+
+export function shiftCornersOnRemove(corners: CornerFeature[] | undefined, removeAt: number): CornerFeature[] | undefined {
+  if (!corners?.length) return undefined
+  const next = corners
+    .filter((c) => !(removeAt >= c.start && removeAt < c.start + c.count))
+    .map((c) => (c.start > removeAt ? { ...c, start: c.start - 1 } : c))
+  return next.length ? next : undefined
+}
+
+export function filletCorner(
+  part: Part,
+  index: number,
+  radius: number,
+  cornerId?: string,
+): { path: Path; up?: Coord; addedNodes: number; corners: CornerFeature[] } {
+  const info = cornerFilletInfo(part, index)
+  if (!info) throw Error('Выберите внутренний угол контура')
+  if (info.maxRadius < info.minRadius) throw Error('Стороны угла слишком короткие для скругления')
+  if (!Number.isFinite(radius) || radius < info.minRadius - 1e-6 || radius > info.maxRadius + 1e-6)
+    throw Error('Радиус скругления вне допустимого диапазона')
+
+  const basePart = info.resetSmooth
+    ? { ...part, knots: part.knots!.map((k, i) => (i === index ? {} : k)) }
+    : part
+  const { B, d1, d2, alpha, theta } = cornerGeometry(basePart, index)
+  const d = radius * Math.tan(theta / 2)
+  const { pts, knots, spanIn, spanOut, T1, T2, dirIn, dirOut, inHandle, outHandle } = splitCornerLegs(
+    basePart,
+    index,
+    d,
+  )
+
+  let newPts: Coord[]
+  let newKnots: Knot[]
+  if (spanIn.length === 2 && spanOut.length === 2 && theta > (110 * Math.PI) / 180) {
+    const bisector = d1.clone().add(d2).normalize()
+    const centerPt = B.clone().addScaledVector(bisector, radius / Math.sin(alpha / 2))
+    const M = centerPt.clone().addScaledVector(bisector, -radius)
+    const tM = dirIn.clone().add(dirOut).normalize()
+    const kHalf = (4 / 3) * radius * Math.tan(theta / 8)
+    newPts = [xyz(T1), xyz(M), xyz(T2)]
+    newKnots = [
+      { ...(inHandle ? { in: inHandle } : {}), out: xyz(dirIn.clone().multiplyScalar(kHalf)), split: true },
+      { in: xyz(tM.clone().multiplyScalar(-kHalf)), out: xyz(tM.clone().multiplyScalar(kHalf)) },
+      { in: xyz(dirOut.clone().multiplyScalar(-kHalf)), ...(outHandle ? { out: outHandle } : {}), split: true },
+    ]
+  } else {
+    let k: number
+    if (spanIn.length === 2 && spanOut.length === 2) {
+      k = (4 / 3) * radius * Math.tan(theta / 4)
+    } else {
+      const effTheta = Math.acos(Math.max(-1, Math.min(1, dirIn.dot(dirOut))))
+      const cLen = T1.distanceTo(T2)
+      k =
+        effTheta > 1e-3
+          ? Math.min((4 / 3) * (cLen / (2 * Math.sin(effTheta / 2))) * Math.tan(effTheta / 4), cLen * 0.65)
+          : cLen / 3
+    }
+    newPts = [xyz(T1), xyz(T2)]
+    newKnots = [
+      { ...(inHandle ? { in: inHandle } : {}), out: xyz(dirIn.clone().multiplyScalar(k)), split: true },
+      { in: xyz(dirOut.clone().multiplyScalar(-k)), ...(outHandle ? { out: outHandle } : {}), split: true },
+    ]
+  }
+
+  pts.splice(index, 1, ...newPts)
+  knots.splice(index, 1, ...newKnots)
+  const up =
+    basePart.closed && index === 0 && !basePart.round
+      ? xyz(sideAxes(basePart).v.applyQuaternion(new Quaternion().setFromUnitVectors(d2, dirIn)))
+      : undefined
+  const corners = buildCornerRecord(part, index, 'fillet', radius, newPts.length, undefined, cornerId)
+
+  return {
+    path: { pts, knots, closed: basePart.closed },
+    up,
+    addedNodes: newPts.length - 1,
+    corners,
+  }
+}
+
+export function chamferCorner(
+  part: Part,
+  index: number,
+  setback: number,
+  cornerId?: string,
+): { path: Path; up?: Coord; addedNodes: number; chamferLength: number; corners: CornerFeature[] } {
+  const info = cornerChamferInfo(part, index)
+  if (!info) throw Error('Выберите внутренний угол контура')
+  if (info.maxSetback < info.minSetback) throw Error('Стороны угла слишком короткие для фаски')
+  if (!Number.isFinite(setback) || setback < info.minSetback - 1e-6 || setback > info.maxSetback + 1e-6)
+    throw Error('Отступ фаски вне допустимого диапазона')
+
+  const basePart = info.resetSmooth
+    ? { ...part, knots: part.knots!.map((k, i) => (i === index ? {} : k)) }
+    : part
+  const { pts, knots, d2, T1, T2, inHandle, outHandle } = splitCornerLegs(basePart, index, setback)
+  const chamferDir = T2.clone().sub(T1).normalize()
+
+  const newPts: Coord[] = [xyz(T1), xyz(T2)]
+  const newKnots: Knot[] = [
+    inHandle ? { in: inHandle, split: true } : {},
+    outHandle ? { out: outHandle, split: true } : {},
+  ]
+
+  pts.splice(index, 1, ...newPts)
+  knots.splice(index, 1, ...newKnots)
+  const up =
+    basePart.closed && index === 0 && !basePart.round
+      ? xyz(sideAxes(basePart).v.applyQuaternion(new Quaternion().setFromUnitVectors(d2, chamferDir)))
+      : undefined
+  const corners = buildCornerRecord(part, index, 'chamfer', setback, newPts.length, undefined, cornerId)
+
+  return {
+    path: { pts, knots, closed: basePart.closed },
+    up,
+    addedNodes: 1,
+    chamferLength: T1.distanceTo(T2),
+    corners,
+  }
+}
+
+export function cutCornerTip(
+  part: Part,
+  index: number,
+  depth: number,
+  cap = false,
+  cornerId?: string,
+): { path: Path; corners: CornerFeature[] } {
+  const info = cornerTipCutInfo(part, index)
+  if (!info) throw Error('Выберите внутренний угол контура')
+  if (info.maxDepth < info.minDepth) throw Error('Стороны угла слишком короткие для обрезки выступа')
+  if (!Number.isFinite(depth) || depth < info.minDepth - 1e-6 || depth > info.maxDepth + 1e-6)
+    throw Error('Глубина обрезки вне допустимого диапазона')
+
+  const knots = part.knots!.map((k, i) => {
+    if (i !== index) return { ...k }
+    const baseKnot: Knot = info.resetSmooth ? {} : { ...k }
+    return { ...baseKnot, cut: { depth, ...(cap ? { cap: true } : {}) } }
+  })
+  const corners = buildCornerRecord(part, index, 'cut', depth, 1, cap, cornerId)
+  return {
+    path: { pts: part.pts.slice(), knots, closed: part.closed },
+    corners,
+  }
+}
+
+export function prepareCornerJoin(
+  a: Part,
+  b: Part,
+  atPoint?: Coord,
+): { joined: Part; nodeIndex: number; info: CornerFilletInfo } | null {
+  if (a.closed || b.closed || a.hidden || b.hidden || !sameTubeProfile(a, b)) return null
+  const aEnds = [a.pts[0], a.pts.at(-1)!]
+  const bEnds = [b.pts[0], b.pts.at(-1)!]
+  const matches: Coord[] = []
+  for (const ea of aEnds) {
+    if (atPoint && !near(ea, atPoint)) continue
+    if (bEnds.some((eb) => near(ea, eb))) matches.push(ea)
+  }
+  if (matches.length !== 1) return null
+  const sharedCoord = matches[0]
+  try {
+    const joinedPath = joinParts([a, b])
+    const nodeIndex = joinedPath.pts.findIndex((pt) => near(pt, sharedCoord))
+    if (nodeIndex < 0) return null
+    const joined: Part = { ...a, ...joinedPath, mirror: undefined }
+    const info = cornerFilletInfo(joined, nodeIndex)
+    return info ? { joined, nodeIndex, info } : null
+  } catch {
+    return null
+  }
+}
+
+export function findEndpointCornerPeer(
+  parts: Part[],
+  part: Part,
+  endpointIndex: number,
+): { peer: Part; joined: Part; nodeIndex: number; info: CornerFilletInfo } | null {
+  if (part.closed || (endpointIndex !== 0 && endpointIndex !== part.pts.length - 1)) return null
+  const pt = part.pts[endpointIndex]
+  const matches = parts.filter(
+    (other) =>
+      other.id !== part.id &&
+      !other.closed &&
+      !other.hidden &&
+      sameTubeProfile(part, other) &&
+      (near(other.pts[0], pt) || near(other.pts.at(-1)!, pt)),
+  )
+  if (matches.length !== 1) return null
+  const res = prepareCornerJoin(part, matches[0], pt)
+  return res ? { peer: matches[0], ...res } : null
 }

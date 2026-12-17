@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   Ellipsis,
+  FileText,
   Folder,
   FolderOpen,
   HardDrive,
@@ -36,6 +37,17 @@ import { templates } from './templates'
 import { useAppMcpBridge, type McpEditorApi } from './mcpBridge'
 import { McpDialog } from './McpDialog'
 const Editor = lazy(() => import('./Editor'))
+const ReportPage = lazy(() => import('./ReportPage'))
+
+function parseHash(hash: string): { id: string; view: 'editor' | 'report' } {
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash
+  if (!raw) return { id: '', view: 'editor' }
+  const slash = raw.indexOf('/')
+  if (slash === -1) return { id: raw, view: 'editor' }
+  const id = raw.slice(0, slash)
+  const rest = raw.slice(slash + 1)
+  return { id, view: rest === 'report' ? 'report' : 'editor' }
+}
 const loading = (
   <div className="grid place-items-center h-dvh">
     <LoaderCircle className="animate-spin text-yellow-400" />
@@ -78,7 +90,7 @@ function App() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [error, setError] = useState(''),
     [failed, setFailed] = useState(false)
-  const [active, setActive] = useState(location.hash.slice(1))
+  const [route, setRoute] = useState(() => parseHash(location.hash))
   const [tab, setTab] = useState(0),
     [list, setList] = useState(false),
     [sort, setSort] = useState(0),
@@ -101,6 +113,16 @@ function App() {
     setTab(0)
     setMenu('')
     location.hash = p.id
+    setRoute({ id: p.id, view: 'editor' })
+  }
+  function openReport(p: Project) {
+    setMenu('')
+    location.hash = p.id + '/report'
+    setRoute({ id: p.id, view: 'report' })
+  }
+  function goHome() {
+    location.hash = ''
+    setRoute({ id: '', view: 'editor' })
   }
   function create(p: Project) {
     update(p)
@@ -108,7 +130,7 @@ function App() {
   }
   const mcp = useAppMcpBridge({
     getProjects: () => projects ?? [],
-    getActiveId: () => active,
+    getActiveId: () => route.id,
     createProject: create,
     openProject: open,
     getEditor: () => editorApiRef.current,
@@ -120,7 +142,7 @@ function App() {
         setFailed(true)
         setProjects([])
       })
-    const sync = () => setActive(location.hash.slice(1)),
+    const sync = () => setRoute(parseHash(location.hash)),
       clear = () => setMenu('')
     window.addEventListener('hashchange', sync)
     window.addEventListener('click', clear)
@@ -135,7 +157,7 @@ function App() {
     }
   }, [])
   if (!projects) return loading
-  const current = projects.find((p) => p.id === active)
+  const current = projects.find((p) => p.id === route.id)
   function toggle(e: React.MouseEvent, id: string) {
     e.stopPropagation()
     setMenu(menu === id ? '' : id)
@@ -151,21 +173,40 @@ function App() {
     return (
       <>
         <Suspense fallback={loading}>
-          <Editor
-            key={current.id}
-            project={current}
-            save={update}
-            failed={failed}
-            mcpStatus={mcp.status}
-            mcpLogCount={mcp.logs.length}
-            onOpenMcp={() => setMcpOpen(true)}
-            registerMcpEditor={(api) => {
-              editorApiRef.current = api
-            }}
-            back={() => {
-              location.hash = ''
-            }}
-          />
+          {route.view === 'report' ? (
+            <ReportPage
+              key={current.id}
+              project={current}
+              failed={failed}
+              mcpStatus={mcp.status}
+              mcpLogCount={mcp.logs.length}
+              onOpenMcp={() => setMcpOpen(true)}
+              onBack={() => open(current)}
+              onHome={goHome}
+              onRenamePart={(id, name) =>
+                update({
+                  ...current,
+                  parts: current.parts.map((x) => (x.id === id ? { ...x, name } : x)),
+                  date: Date.now(),
+                })
+              }
+            />
+          ) : (
+            <Editor
+              key={current.id}
+              project={current}
+              save={update}
+              failed={failed}
+              mcpStatus={mcp.status}
+              mcpLogCount={mcp.logs.length}
+              onOpenMcp={() => setMcpOpen(true)}
+              openReport={() => openReport(current)}
+              registerMcpEditor={(api) => {
+                editorApiRef.current = api
+              }}
+              back={goHome}
+            />
+          )}
         </Suspense>
         {mcpOpen && (
           <McpDialog
@@ -370,6 +411,10 @@ function App() {
                     </button>
                     {menu === p.id && (
                       <div className="pop card-menu">
+                        <button onClick={() => openReport(p)}>
+                          <FileText />
+                          Отчёт по материалу
+                        </button>
                         <button onClick={() => show({ kind: 'rename', item: p })}>
                           <Pencil />
                           Переименовать

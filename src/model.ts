@@ -1,7 +1,8 @@
 import { Box3, Vector3, CubicBezierCurve3, Quaternion } from 'three'
 export type Coord = [number, number, number]
+export type CornerCut = { depth: number; cap?: boolean }
 // Tangents are offsets from the anchor. Moving a knot moves its handles with it.
-export type Knot = { in?: Coord; out?: Coord; split?: boolean }
+export type Knot = { in?: Coord; out?: Coord; split?: boolean; cut?: CornerCut }
 export type Path = { pts: Coord[]; knots: Knot[]; closed?: boolean }
 export type Profile = { round: boolean; w: number; h: number; t: number; color: string }
 export type Symmetry = { enabled: boolean; axis: 0 | 1 | 2; origin: Coord }
@@ -22,6 +23,8 @@ export type PrimitiveType = 'box' | 'cylinder' | 'torus' | 'sphere' | 'cone' | '
 export type AssemblyType =
   | 'wheel'
   | 'shock'
+  | 'chain'
+  | 'sprocket'
   | 'engine'
   | 'gearbox'
   | 'fuel_tank'
@@ -34,6 +37,11 @@ export type AssemblyType =
   | 'light'
   | 'bracket'
   | 'a_arm'
+  | 'skid_plate'
+  | 'rear_axle'
+  | 'rear_swingarm'
+  | 'pivot_bushing'
+  | 'kart_pedal'
 export type SceneObjectType = PrimitiveType | AssemblyType
 export const PRIMITIVE_TYPES: readonly PrimitiveType[] = [
   'box',
@@ -48,6 +56,8 @@ export const PRIMITIVE_TYPES: readonly PrimitiveType[] = [
 export const ASSEMBLY_TYPES: readonly AssemblyType[] = [
   'wheel',
   'shock',
+  'chain',
+  'sprocket',
   'engine',
   'gearbox',
   'fuel_tank',
@@ -60,6 +70,11 @@ export const ASSEMBLY_TYPES: readonly AssemblyType[] = [
   'light',
   'bracket',
   'a_arm',
+  'skid_plate',
+  'rear_axle',
+  'rear_swingarm',
+  'pivot_bushing',
+  'kart_pedal',
 ]
 export const ALL_OBJECT_TYPES: readonly SceneObjectType[] = [...PRIMITIVE_TYPES, ...ASSEMBLY_TYPES]
 export type SceneObject = {
@@ -75,18 +90,45 @@ export type SceneObject = {
   group?: string
   hidden?: boolean
   mirror?: MirrorLink
+  sourcePartIds?: string[]
+}
+export type CornerFeature = {
+  id: string
+  origin: Coord
+  start: number
+  count: number
+  mode: 'fillet' | 'chamfer' | 'cut'
+  value: number
+  cap?: boolean
+  origKnot?: Knot
+  origUp?: Coord
+  prevOut?: Coord
+  prevSplit?: boolean
+  nextIn?: Coord
+  nextSplit?: boolean
 }
 export type Part = Profile & {
   id: string
   name: string
   pts: Coord[]
   knots?: Knot[]
+  corners?: CornerFeature[]
   closed?: boolean
   up?: Coord
   group?: string
   hidden?: boolean
   mirror?: MirrorLink
   route?: RouteKind
+}
+export type ObjectLinkNode = {
+  kind: 'object' | 'part'
+  id: string
+  node: string | number
+}
+export type ObjectLink = {
+  id: string
+  a: ObjectLinkNode
+  b: ObjectLinkNode
 }
 export type Project = {
   id: string
@@ -98,6 +140,7 @@ export type Project = {
   groups: Record<string, string>
   joints?: JointRule[]
   pins?: PinGroup[]
+  links?: ObjectLink[]
 }
 export type JointRule = {
   ids?: string[]
@@ -244,7 +287,28 @@ export function mirrorGeometry(part: Part, axis: 0 | 1 | 2, origin: Coord) {
   }
   return {
     pts: part.pts.map(flipCoord),
-    knots: part.knots?.map((k) => ({ ...k, in: flipVec(k.in), out: flipVec(k.out) })),
+    knots: part.knots?.map((k) => ({
+      ...k,
+      in: flipVec(k.in),
+      out: flipVec(k.out),
+      ...(k.cut ? { cut: { ...k.cut } } : {}),
+    })),
+    corners: part.corners?.map((c) => ({
+      ...c,
+      origin: flipCoord(c.origin),
+      ...(c.origUp ? { origUp: flipVec(c.origUp) } : {}),
+      ...(c.prevOut ? { prevOut: flipVec(c.prevOut) } : {}),
+      ...(c.nextIn ? { nextIn: flipVec(c.nextIn) } : {}),
+      ...(c.origKnot
+        ? {
+            origKnot: {
+              ...c.origKnot,
+              in: flipVec(c.origKnot.in),
+              out: flipVec(c.origKnot.out),
+            },
+          }
+        : {}),
+    })),
     closed: part.closed,
     up: flipVec(part.up),
     round: part.round,
@@ -498,6 +562,36 @@ export function transform(
               ? a
               : xyz(q ? vec(a).sub(pivot).applyQuaternion(q).add(pivot) : vec(a).add(offset)),
           ),
+          corners: p.corners
+            ?.map((c) => {
+              if (point < 0) {
+                const mapV = (v?: Coord) => (v && q ? xyz(vec(v).applyQuaternion(q)) : v)
+                return {
+                  ...c,
+                  origin: xyz(q ? vec(c.origin).sub(pivot).applyQuaternion(q).add(pivot) : vec(c.origin).add(offset)),
+                  ...(c.origUp ? { origUp: mapV(c.origUp) } : {}),
+                  ...(c.prevOut ? { prevOut: mapV(c.prevOut) } : {}),
+                  ...(c.nextIn ? { nextIn: mapV(c.nextIn) } : {}),
+                  ...(c.origKnot
+                    ? {
+                        origKnot: {
+                          ...c.origKnot,
+                          ...(c.origKnot.in ? { in: mapV(c.origKnot.in) } : {}),
+                          ...(c.origKnot.out ? { out: mapV(c.origKnot.out) } : {}),
+                        },
+                      }
+                    : {}),
+                }
+              }
+              if (point < p.pts.length && point >= c.start && point < c.start + c.count) {
+                if (c.mode === 'cut' && c.count === 1) {
+                  return { ...c, origin: xyz(vec(c.origin).add(offset)) }
+                }
+                return null
+              }
+              return c
+            })
+            .filter((c): c is CornerFeature => c !== null),
         },
   )
 }
@@ -534,14 +628,43 @@ export function validPart(p: Part) {
           (k) =>
             k &&
             typeof k === 'object' &&
-            [k.in, k.out].every((h) => h === undefined || (coord(h) && vec(h).length() > 1e-6)),
+            [k.in, k.out].every((h) => h === undefined || (coord(h) && vec(h).length() > 1e-6)) &&
+            (k.cut === undefined ||
+              (typeof k.cut === 'object' &&
+                k.cut !== null &&
+                typeof k.cut.depth === 'number' &&
+                Number.isFinite(k.cut.depth) &&
+                k.cut.depth > 0 &&
+                k.cut.depth <= 1e5 &&
+                (k.cut.cap === undefined || typeof k.cut.cap === 'boolean'))),
         ) &&
         segments(p).every((s) => vec(s[0]).distanceTo(vec(s.at(-1)!)) > 1e-6)
       : !p.closed &&
         [2, 4].includes(p.pts.length) &&
         vec(p.pts[0]).distanceTo(vec(p.pts.at(-1)!)) > 1e-6 &&
         (p.pts.length === 2 ||
-          (vec(p.pts[0]).distanceTo(vec(p.pts[1])) > 1e-6 && vec(p.pts[2]).distanceTo(vec(p.pts[3])) > 1e-6)))
+          (vec(p.pts[0]).distanceTo(vec(p.pts[1])) > 1e-6 && vec(p.pts[2]).distanceTo(vec(p.pts[3])) > 1e-6))) &&
+    (p.corners === undefined ||
+      (Array.isArray(p.corners) &&
+        p.corners.every(
+          (c) =>
+            c &&
+            typeof c === 'object' &&
+            typeof c.id === 'string' &&
+            coord(c.origin) &&
+            Number.isInteger(c.start) &&
+            c.start >= 0 &&
+            Number.isInteger(c.count) &&
+            c.count >= 1 &&
+            c.start + c.count <= p.pts.length &&
+            (c.mode === 'fillet' || c.mode === 'chamfer' || c.mode === 'cut') &&
+            typeof c.value === 'number' &&
+            Number.isFinite(c.value) &&
+            c.value > 0 &&
+            (!c.origUp || coord(c.origUp)) &&
+            (!c.prevOut || coord(c.prevOut)) &&
+            (!c.nextIn || coord(c.nextIn)),
+        )))
   )
 }
 export function controls(p: Pick<Part, 'pts' | 'knots' | 'closed'>) {
@@ -587,6 +710,8 @@ export function validSceneObject(o: SceneObject): boolean {
         typeof o.mirror.peer === 'string' &&
         [0, 1, 2].includes(o.mirror.axis) &&
         coord(o.mirror.origin))) &&
+    (o.sourcePartIds === undefined ||
+      (Array.isArray(o.sourcePartIds) && o.sourcePartIds.every((id) => typeof id === 'string'))) &&
     Boolean(o.params) &&
     typeof o.params === 'object' &&
     !Array.isArray(o.params) &&
@@ -630,6 +755,9 @@ export function parseProject(json: string): Project {
     objs.some(
       (o) => o.mirror && (o.mirror.peer === o.id || !objs.some((other) => other.id === o.mirror!.peer)),
     ) ||
+    objs.some(
+      (o) => o.sourcePartIds && o.sourcePartIds.some((pid) => !p.parts.some((part) => part.id === pid)),
+    ) ||
     (p.pins !== undefined &&
       (!Array.isArray(p.pins) ||
         !p.pins.every(
@@ -644,7 +772,33 @@ export function parseProject(json: string): Project {
                 Number.isInteger(n.index) &&
                 p.parts.some((part) => part.id === n.part && anchorIndices(part).includes(n.index)),
             ),
-        )))
+        ))) ||
+    (p.links !== undefined &&
+      (!Array.isArray(p.links) ||
+        !p.links.every((l) => {
+          const validEnd = (end: ObjectLinkNode | undefined) => {
+            if (!end || typeof end !== 'object' || typeof end.id !== 'string') return false
+            if (end.kind === 'object') {
+              return typeof end.node === 'string' && objs.some((o) => o.id === end.id)
+            }
+            if (end.kind === 'part') {
+              return (
+                (end.node === 'mid' && p.parts.some((part) => part.id === end.id && part.pts.length >= 2)) ||
+                (Number.isInteger(end.node) &&
+                  p.parts.some((part) => part.id === end.id && anchorIndices(part).includes(end.node as number)))
+              )
+            }
+            return false
+          }
+          return (
+            Boolean(l) &&
+            typeof l === 'object' &&
+            typeof l.id === 'string' &&
+            validEnd(l.a) &&
+            validEnd(l.b) &&
+            !(l.a.kind === l.b.kind && l.a.id === l.b.id)
+          )
+        })))
   )
     throw Error('Файл проекта повреждён')
   return { ...p, id: uid(), date: Date.now(), star: false }
