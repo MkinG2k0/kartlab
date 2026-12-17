@@ -824,6 +824,7 @@ try {
     'Рулевая',
     'Граната (ШРУС)',
     'Сиденье',
+    'Рычаги подвески',
   ]) {
     await page.locator('.catalog-card').getByText(name, { exact: true }).waitFor()
   }
@@ -869,9 +870,27 @@ try {
   asmProj = JSON.parse(await file('JSON'))
   assert.equal(asmProj.objects[1].params.length, 360)
   assert.equal(asmProj.objects[2].params.length, 360)
+
+  // Symmetric A-arm placement flips side (0 -> 1) and syncs reach.
+  await key('o')
+  await page.getByRole('tab', { name: /Объекты/ }).click()
+  const armModal = page.locator('.modal')
+  await armModal.locator('.catalog-card').getByText('Рычаги подвески', { exact: true }).click()
+  await armModal.getByText('Указать в сцене', { exact: true }).click()
+  await placeXYZ(-900, 100, 200)
+  asmProj = JSON.parse(await file('JSON'))
+  assert.equal(asmProj.objects.length, 5)
+  assert.equal(asmProj.objects[3].type, 'a_arm')
+  assert.equal(asmProj.objects[3].params.side, 0)
+  assert.deepEqual(asmProj.objects[4].pos, [-900, -100, 200])
+  assert.equal(asmProj.objects[4].params.side, 1)
+  await set('Вылет нижний', 210)
+  asmProj = JSON.parse(await file('JSON'))
+  assert.equal(asmProj.objects[3].params.reach, 210)
+  assert.equal(asmProj.objects[4].params.reach, 210)
   await click('Симметрия')
 
-  // All 8 mechanical objects -> GLB, STL, STEP export + JSON round-trip.
+  // All 14 mechanical objects -> GLB, STL, STEP export + JSON round-trip.
   await key('Control+a')
   await key('Delete')
   const addObj = async (label, fields, pos) => {
@@ -900,16 +919,17 @@ try {
   await addObj('Аккумулятор', [['Длина X', 195], ['Высота Z', 175]], [100, 250, 120])
   await addObj('Фонарь / LED-балка', [['Ширина', 360], ['Высота / Ø', 68]], [400, 0, 950])
   await addObj('Кронштейн / проушина', [['Ширина X', 50], ['Зазор П-скобы', 26]], [-500, 240, 200])
+  await addObj('Рычаги подвески', [['Вылет нижний', 190], ['База на раме', 185]], [-900, 100, 200])
 
   const allAsmJson = await file('JSON')
-  assert.equal(JSON.parse(allAsmJson).objects.length, 13)
+  assert.equal(JSON.parse(allAsmJson).objects.length, 14)
   const asmGlb = await file('GLB')
   assert.equal(asmGlb.toString('ascii', 0, 4), 'glTF')
   const asmStl = await file('STL')
   assert.equal(asmStl.length, 84 + 50 * asmStl.readUInt32LE(80))
   const asmStep = await file('STEP')
   const asmBody = await importSTEP(new Blob([asmStep]))
-  assert.ok(asmBody.solids.length >= 13)
+  assert.ok(asmBody.solids.length >= 14)
   const asmVol = measureVolume(asmBody)
   console.log('Assemblies STEP volume', asmVol, 'mm³')
   assert.ok(asmVol > 1e6)

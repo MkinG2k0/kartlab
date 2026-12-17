@@ -393,6 +393,70 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       },
     ],
   },
+  {
+    type: 'a_arm',
+    category: 'object',
+    label: 'Рычаги подвески',
+    shortDesc: 'А-рычаг, верхний U-рычаг и кулак со ступицей 4×110 (ATV)',
+    defaultName: 'Рычаги',
+    defaultColor: '#3a4250',
+    defaults: {
+      mode: 2,
+      reach: 190,
+      upperReach: 165,
+      pivotWidth: 185,
+      armSpacing: 110,
+      tubeDiameter: 22,
+      shockOffset: 105,
+      withHub: 1,
+      side: 0,
+    },
+    fields: [
+      {
+        key: 'mode',
+        label: 'Тип узла (0/1/2)',
+        min: 0,
+        max: 2,
+        integer: true,
+        step: 1,
+        hint: '0 = нижний А-рычаг, 1 = верхний U-рычаг, 2 = полный узел (верх+низ)',
+      },
+      { key: 'reach', label: 'Вылет нижний', unit: 'мм', min: 80, max: 600, sliderMin: 100, sliderMax: 420, step: 5 },
+      { key: 'upperReach', label: 'Вылет верхний', unit: 'мм', min: 70, max: 600, sliderMin: 90, sliderMax: 420, step: 5 },
+      { key: 'pivotWidth', label: 'База на раме', unit: 'мм', min: 80, max: 500, sliderMin: 100, sliderMax: 350, step: 5 },
+      { key: 'armSpacing', label: 'Разнос по высоте', unit: 'мм', min: 50, max: 300, sliderMin: 60, sliderMax: 220, step: 5 },
+      { key: 'tubeDiameter', label: 'Диаметр трубы', unit: 'мм', min: 12, max: 50, sliderMin: 14, sliderMax: 38, step: 1 },
+      {
+        key: 'shockOffset',
+        label: 'Ухо аморта',
+        unit: 'мм',
+        min: 0,
+        max: 550,
+        sliderMin: 0,
+        sliderMax: 380,
+        step: 5,
+        hint: '0 = без уха, >0 = вылет П-уха от рамы',
+      },
+      {
+        key: 'withHub',
+        label: 'Кулак + ступица',
+        min: 0,
+        max: 1,
+        integer: true,
+        step: 1,
+        hint: '1 = поворотный кулак и ступица 4×110, 0 = только рычаги',
+      },
+      {
+        key: 'side',
+        label: 'Сторона (0/1)',
+        min: 0,
+        max: 1,
+        integer: true,
+        step: 1,
+        hint: '0 = правая (+Y), 1 = левая (−Y)',
+      },
+    ],
+  },
 ]
 
 export function validateAssemblyParams(type: AssemblyType, p: Record<string, number>): string | null {
@@ -422,6 +486,13 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
   } else if (type === 'bracket') {
     if (p.holeDiameter > Math.min(p.width, p.height) - 6)
       return 'Отверстие слишком велико для габаритов кронштейна'
+  } else if (type === 'a_arm') {
+    if (p.shockOffset > p.reach - p.tubeDiameter * 1.5)
+      return 'Ухо амортизатора должно помещаться в пределах вылета нижнего рычага'
+    if (p.pivotWidth < p.tubeDiameter * 3)
+      return 'База на раме слишком узкая для заданного диаметра трубы'
+    if (p.mode === 2 && Math.abs(p.reach - p.upperReach) > p.armSpacing * 1.2)
+      return 'Слишком большая разница между верхним и нижним рычагом для заданного разноса'
   }
   return null
 }
@@ -466,6 +537,16 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
     case 'bracket': {
       const spanY = p.gap > 0 ? p.gap + 2 * p.thickness : p.thickness
       return [p.width, spanY, p.height]
+    }
+    case 'a_arm': {
+      const maxReach =
+        p.mode === 0
+          ? p.reach
+          : p.mode === 1
+            ? p.upperReach
+            : Math.max(p.reach, p.upperReach) + (p.withHub >= 1 ? 58 : 18)
+      const h = p.mode === 2 ? p.armSpacing + p.tubeDiameter * 2.5 : p.tubeDiameter * 2.5
+      return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach + p.tubeDiameter, h]
     }
   }
 }
@@ -558,6 +639,45 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
         { offset: new T.Vector3(0, 0, p.height - p.width * 0.38), label: 'Ось болта' },
         { offset: new T.Vector3(0, 0, 0), label: 'База сварки' },
       ]
+    case 'a_arm': {
+      const sign = p.side === 1 ? -1 : 1
+      if (p.mode === 0) {
+        const pts: { offset: T.Vector3; label: string }[] = [
+          { offset: new T.Vector3(0, 0, 0), label: 'Ось к раме' },
+          { offset: new T.Vector3(0, sign * p.reach, 0), label: 'Внешняя ось' },
+        ]
+        if (p.shockOffset > 0) {
+          pts.push({ offset: new T.Vector3(0, sign * p.shockOffset, p.tubeDiameter * 0.9), label: 'Ухо аморта' })
+        }
+        return pts
+      }
+      if (p.mode === 1) {
+        return [
+          { offset: new T.Vector3(0, 0, 0), label: 'Ось к раме' },
+          { offset: new T.Vector3(0, sign * p.upperReach, 0), label: 'Внешняя ось' },
+        ]
+      }
+      const pts: { offset: T.Vector3; label: string }[] = [
+        { offset: new T.Vector3(0, 0, 0), label: 'Крепление низ' },
+        { offset: new T.Vector3(0, 0, p.armSpacing), label: 'Крепление верх' },
+      ]
+      if (p.shockOffset > 0) {
+        pts.push({ offset: new T.Vector3(0, sign * p.shockOffset, p.tubeDiameter * 0.9), label: 'Ухо аморта' })
+      }
+      const outerR = (p.tubeDiameter / 2) * 1.18
+      const spineLowY = p.reach + outerR + 4
+      const spineUpY = p.upperReach + outerR + 4
+      const hubOriginY = spineLowY * 0.55 + spineUpY * 0.45
+      pts.push({ offset: new T.Vector3(0, sign * hubOriginY, p.armSpacing * 0.45), label: 'Ось кулака' })
+      if (p.withHub >= 1) {
+        const spindleLen = Math.max(44, Math.abs(p.reach - p.upperReach) * 0.55 + 34)
+        pts.push({
+          offset: new T.Vector3(0, sign * (hubOriginY + spindleLen), p.armSpacing * 0.45),
+          label: 'Ступица 4×110',
+        })
+      }
+      return pts
+    }
   }
 }
 
@@ -604,6 +724,23 @@ function cylZ(rTop: number, rBot: number, h: number, seg: number): T.BufferGeome
   const g = new T.CylinderGeometry(rTop, rBot, h, seg)
   g.rotateX(Math.PI / 2)
   return g
+}
+
+function cylX(r: number, len: number, seg: number): T.BufferGeometry {
+  const g = new T.CylinderGeometry(r, r, len, seg)
+  g.rotateZ(Math.PI / 2)
+  return g
+}
+
+function tubeBetween(a: Coord, b: Coord, r: number, seg: number): { geometry: T.BufferGeometry; position: Coord } {
+  const va = new T.Vector3(...a)
+  const vb = new T.Vector3(...b)
+  const dir = vb.clone().sub(va)
+  const len = Math.max(1e-3, dir.length())
+  const g = new T.CylinderGeometry(r, r, len, seg)
+  g.applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 1, 0), dir.normalize()))
+  const mid = va.add(vb).multiplyScalar(0.5)
+  return { geometry: g, position: [mid.x, mid.y, mid.z] }
 }
 
 export function buildAssemblyParts(
@@ -1939,6 +2076,227 @@ export function buildAssemblyParts(
         edgeAngle: 35,
       })
     }
+    return parts
+  }
+
+  if (type === 'a_arm') {
+    const parts: PartMeshSpec[] = []
+    const sign = p.side === 1 ? -1 : 1
+    const mode = Math.round(p.mode)
+    const rTube = p.tubeDiameter / 2
+    const pivotR = rTube * 1.28
+    const bushR = pivotR * 0.82
+    const boreR = Math.max(4, rTube * 0.45)
+    const outerW = Math.min(46, Math.max(28, p.pivotWidth * 0.24))
+    const outerR = rTube * 1.18
+    const xAttach = p.pivotWidth * 0.41
+    const xOuter = outerW * 0.36
+
+    const addPivotSleeve = (cx: number, cy: number, cz: number, len: number, r: number, color: string) => {
+      parts.push({
+        geometry: cylX(r, len, seg),
+        color,
+        position: [cx, cy, cz],
+      })
+      parts.push({
+        geometry: cylX(r * 0.78, len + 6, seg),
+        color: '#1b1f27',
+        position: [cx, cy, cz],
+      })
+      parts.push({
+        geometry: cylX(boreR, len + 12, 12),
+        color: '#cfd6e2',
+        position: [cx, cy, cz],
+      })
+    }
+
+    // Lower triangular A-arm (modes 0 & 2)
+    if (mode === 0 || mode === 2) {
+      addPivotSleeve(0, 0, 0, p.pivotWidth, pivotR, 'accent')
+      for (const sx of [-1, 1]) {
+        const leg = tubeBetween([sx * xAttach, 0, 0], [sx * xOuter, sign * p.reach, 0], rTube, seg)
+        parts.push({ geometry: leg.geometry, color: 'accent', position: leg.position })
+      }
+      addPivotSleeve(0, sign * p.reach, 0, outerW, outerR, 'accent')
+
+      if (p.shockOffset > 0) {
+        const syOff = Math.min(Math.max(p.shockOffset, rTube * 1.8), p.reach - outerR * 1.4)
+        const t = syOff / p.reach
+        const xSpan = xAttach * (1 - t) + xOuter * t
+        parts.push({
+          geometry: cylX(rTube * 0.82, xSpan * 2, seg),
+          color: 'accent',
+          position: [0, sign * syOff, 0],
+        })
+        // U-bracket on top of lower arm cross-tube for shock lower eye
+        const brBaseZ = rTube * 0.85
+        const brGap = 22
+        const brThick = 4
+        const brW = 28
+        const brH = 26
+        parts.push({
+          geometry: new T.BoxGeometry(brGap + brThick * 2, brW, brThick),
+          color: '#2b303a',
+          position: [0, sign * syOff, brBaseZ + brThick / 2],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        for (const sx of [-1, 1]) {
+          parts.push({
+            geometry: new T.BoxGeometry(brThick, brW, brH),
+            color: '#2b303a',
+            position: [sx * (brGap / 2 + brThick / 2), sign * syOff, brBaseZ + brH / 2],
+            showEdges: true,
+            edgeAngle: 35,
+          })
+        }
+        parts.push({
+          geometry: cylX(5, brGap + brThick * 2 + 6, 8),
+          color: '#dce2ec',
+          position: [0, sign * syOff, brBaseZ + brH - 8],
+        })
+      }
+    }
+
+    // Upper U-arm (modes 1 & 2)
+    if (mode === 1 || mode === 2) {
+      const zUp = mode === 2 ? p.armSpacing : 0
+      const uReach = p.upperReach
+      const rUp = rTube * 0.9
+      const upOuterW = outerW * 0.92
+      addPivotSleeve(0, 0, zUp, p.pivotWidth, pivotR * 0.92, 'accent')
+
+      const uCurve = new T.CatmullRomCurve3([
+        new T.Vector3(-xAttach, 0, zUp),
+        new T.Vector3(-xAttach * 0.72, sign * (uReach * 0.56), zUp),
+        new T.Vector3(-upOuterW * 0.44, sign * (uReach - rUp * 0.25), zUp),
+        new T.Vector3(upOuterW * 0.44, sign * (uReach - rUp * 0.25), zUp),
+        new T.Vector3(xAttach * 0.72, sign * (uReach * 0.56), zUp),
+        new T.Vector3(xAttach, 0, zUp),
+      ])
+      parts.push({
+        geometry: new T.TubeGeometry(uCurve, seg, rUp, Math.max(10, Math.round(seg * 0.55)), false),
+        color: 'accent',
+      })
+      addPivotSleeve(0, sign * uReach, zUp, upOuterW, outerR * 0.92, 'accent')
+    }
+
+    // Steering knuckle with upper/lower clevis forks ("рожки"), steering arm & 4x110 hub
+    if (mode === 2 && p.withHub >= 1) {
+      const lowY = sign * p.reach
+      const upY = sign * p.upperReach
+      const zUp = p.armSpacing
+      const forkThick = 5
+      const forkD = outerR * 2.1
+      const clevisColor = '#b9a25e' // gold-zinc passivated steel
+
+      const addClevisFork = (cy: number, cz: number, innerGap: number) => {
+        const halfSpan = innerGap / 2 + forkThick / 2
+        for (const sx of [-1, 1]) {
+          parts.push({
+            geometry: new T.BoxGeometry(forkThick, forkD, forkD * 1.15),
+            color: clevisColor,
+            position: [sx * halfSpan, cy, cz],
+            showEdges: true,
+            edgeAngle: 35,
+          })
+        }
+        // Clevis bridge facing outward
+        parts.push({
+          geometry: new T.BoxGeometry(innerGap + forkThick * 2, forkThick * 1.4, forkD),
+          color: clevisColor,
+          position: [0, cy + sign * (outerR + forkThick * 0.6), cz],
+          showEdges: true,
+          edgeAngle: 35,
+        })
+        parts.push({
+          geometry: cylX(5.5, innerGap + forkThick * 2 + 10, 6),
+          color: '#dce2ec',
+          position: [0, cy, cz],
+        })
+      }
+
+      addClevisFork(lowY, 0, outerW + 4)
+      addClevisFork(upY, zUp, outerW * 0.92 + 4)
+
+      // Kingpin spine connecting lower and upper clevis bridges
+      const spineR = Math.max(10, rTube * 0.58)
+      const spineLow: Coord = [0, lowY + sign * (outerR + forkThick * 0.8), 0]
+      const spineUp: Coord = [0, upY + sign * (outerR + forkThick * 0.8), zUp]
+      const spine = tubeBetween(spineLow, spineUp, spineR, seg)
+      parts.push({ geometry: spine.geometry, color: clevisColor, position: spine.position })
+
+      const spineAt = (t: number): Coord => [
+        0,
+        spineLow[1] * (1 - t) + spineUp[1] * t,
+        zUp * t,
+      ]
+
+      // Steering arm ("сошка") welded onto kingpin spine toward rear (+X)
+      const armOrigin = spineAt(0.36)
+      const armTip: Coord = [68, armOrigin[1] - sign * 16, armOrigin[2]]
+      parts.push({
+        geometry: cylZ(spineR + 3, spineR + 3, 20, seg),
+        color: clevisColor,
+        position: armOrigin,
+      })
+      const stArm = tubeBetween(armOrigin, armTip, 8.5, 12)
+      parts.push({ geometry: stArm.geometry, color: clevisColor, position: stArm.position })
+      parts.push({
+        geometry: cylZ(12, 12, 12, 12),
+        color: clevisColor,
+        position: armTip,
+      })
+
+      // Spindle boss + shaft + 4x110 flange hub (150-A) anchored directly on kingpin spine
+      const hubOrigin = spineAt(0.45)
+      const hubZ = hubOrigin[2]
+      const spindleLen = Math.max(44, Math.abs(lowY - upY) * 0.55 + 34)
+      const hubFaceY = hubOrigin[1] + sign * spindleLen
+      parts.push({
+        geometry: new T.BoxGeometry(28, spineR * 2 + 8, 32),
+        color: clevisColor,
+        position: hubOrigin,
+        showEdges: true,
+        edgeAngle: 35,
+      })
+      parts.push({
+        geometry: new T.CylinderGeometry(14, 17, spindleLen, seg),
+        color: clevisColor,
+        position: [0, hubOrigin[1] + sign * (spindleLen / 2), hubZ],
+      })
+      // 4-bolt hub barrel + flange (PCD 110 -> R = 55)
+      parts.push({
+        geometry: new T.CylinderGeometry(28, 30, 28, seg),
+        color: '#20242c',
+        position: [0, hubFaceY - sign * 6, hubZ],
+      })
+      const flangeGeo = new T.CylinderGeometry(64, 64, 10, seg)
+      parts.push({
+        geometry: flangeGeo,
+        color: '#20242c',
+        position: [0, hubFaceY, hubZ],
+      })
+      // 4 wheel studs on PCD 110 mm
+      const pcdR = 55
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 2 + Math.PI / 4
+        parts.push({
+          geometry: new T.CylinderGeometry(5, 5, 22, 6),
+          color: '#dce2ec',
+          position: [pcdR * Math.cos(a), hubFaceY + sign * 6, hubZ + pcdR * Math.sin(a)],
+        })
+      }
+      // Central spindle castle nut
+      parts.push({
+        geometry: new T.CylinderGeometry(12, 12, 14, 6),
+        color: '#d8b45c',
+        position: [0, hubFaceY + sign * 10, hubZ],
+      })
+    }
+
+    // Keep bushR referenced cleanly
+    void bushR
     return parts
   }
 

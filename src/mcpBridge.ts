@@ -29,11 +29,22 @@ import {
   type SceneObject,
   type SceneObjectType,
 } from './model'
-import { routeProfile, getRoutePreset } from './routes'
 import {
+  ROUTE_CATALOG,
+  getRoutePreset,
+  routeBendLimit,
+  routeMinBendRadius,
+  routeProfile,
+} from './routes'
+import {
+  OBJECT_CATALOG,
+  PRIMITIVE_CATALOG,
   createSceneObject,
   mirrorSceneObject,
   normalizeObjectParams,
+  objectQuaternion,
+  objectSize,
+  objectSnapPoints,
   syncObjectMirrors,
   transformSceneObjects,
   validateObjectParams,
@@ -388,6 +399,45 @@ async function executeMcpMethod(
     }
   }
 
+  if (method === 'get_catalog') {
+    const serializeCatalog = (list: typeof OBJECT_CATALOG) =>
+      list.map((e) => ({
+        type: e.type,
+        category: e.category,
+        label: e.label,
+        shortDesc: e.shortDesc,
+        defaultColor: e.defaultColor,
+        defaults: e.defaults,
+        fields: e.fields.map((f) => ({
+          key: f.key,
+          label: f.label,
+          ...(f.unit ? { unit: f.unit } : {}),
+          min: f.min,
+          max: f.max,
+          ...(f.step !== undefined ? { step: f.step } : {}),
+          ...(f.integer ? { integer: true } : {}),
+          ...(f.hint ? { hint: f.hint } : {}),
+        })),
+      }))
+    return {
+      primitives: serializeCatalog(PRIMITIVE_CATALOG),
+      objects: serializeCatalog(OBJECT_CATALOG),
+      routes: ROUTE_CATALOG.map((r) => ({
+        kind: r.kind,
+        label: r.label,
+        shortDesc: r.shortDesc,
+        defaultDiameter: r.defaultDiameter,
+        minDiameter: r.min,
+        maxDiameter: r.max,
+        step: r.step,
+        defaultColor: r.defaultColor,
+        minBendFactor: r.minBendFactor,
+        recommendedMinBendMm: routeBendLimit(r.kind, r.defaultDiameter),
+        fittingLabel: r.fittingLabel,
+      })),
+    }
+  }
+
   if (method === 'list_projects') {
     const activeId = app.getActiveId()
     return {
@@ -476,6 +526,26 @@ async function executeMcpMethod(
           endCutDeg: Math.round(pc.end.cutDeg * 10) / 10,
         })),
       })),
+      ...(r.routes.length
+        ? {
+            totalRoutes: r.totalRoutes,
+            totalRoutesMeters: Math.round((r.totalRoutesMm / 1000) * 100) / 100,
+            totalFittings: r.totalFittings,
+            routeSummary: r.routeSummary,
+            routes: r.routes.map((rt) => ({
+              id: rt.id,
+              name: rt.name,
+              kind: rt.kind,
+              kindLabel: rt.kindLabel,
+              diameterMm: rt.diameter,
+              lengthMm: Math.round(rt.lengthMm * 10) / 10,
+              minBendRadiusMm: rt.minBendRadiusMm !== null ? Math.round(rt.minBendRadiusMm * 10) / 10 : null,
+              limitBendRadiusMm: rt.limitBendRadiusMm,
+              tightBend: rt.tightBend,
+              fittingsCount: rt.fittingsCount,
+            })),
+          }
+        : {}),
     }
   }
 
@@ -555,6 +625,12 @@ async function executeMcpMethod(
       h: typeof params.h === 'number' ? params.h : target.h,
       t: typeof params.t === 'number' ? params.t : target.t,
       round: typeof params.round === 'boolean' ? params.round : target.round,
+      route:
+        params.route === null
+          ? undefined
+          : typeof params.route === 'string' && ROUTE_KINDS.includes(params.route as RouteKind)
+            ? (params.route as RouteKind)
+            : target.route,
       color: typeof params.color === 'string' ? params.color : target.color,
       group: groupId,
       hidden: typeof params.hidden === 'boolean' ? params.hidden : target.hidden,
@@ -1104,11 +1180,9 @@ async function executeMcpMethod(
 
   if (method === 'set_view') {
     if (params.partId || params.partName) {
-      const target = findPart(
-        p,
-        typeof params.partId === 'string' ? params.partId : undefined,
-        typeof params.partName === 'string' ? params.partName : undefined,
-      )
+      const pid = typeof params.partId === 'string' ? params.partId : undefined
+      const pname = typeof params.partName === 'string' ? params.partName : undefined
+      const target = findPart(p, pid, pname) ?? findObject(p, pid, pname)
       if (target) editor.select(new Set([target.id]))
     }
     if (params.view === '3D' || params.view === 'XY' || params.view === 'XZ' || params.view === 'YZ') {
@@ -1120,8 +1194,33 @@ async function executeMcpMethod(
 
   if (method === 'inspect') {
     const visible = p.parts.filter((x) => !x.hidden)
-    const bboxOf = (list: Part[]) => {
-      if (!list.length) return null
+    const visibleStructural = visible.filter((x) => !x.route)
+    const visibleRoutes = visible.filter((x) => Boolean(x.route))
+    const visibleObjects = (p.objects ?? []).filter((o) => !o.hidden)
+    const r1 = (n: number) => Math.round(n * 10) / 10
+    const objectBounds = (o: SceneObject) => {
+      const [sx, sy, sz] = objectSize(o)
+      const q = objectQuaternion(o.rot)
+      const pos = new Vector3(...o.pos)
+      const min = [Infinity, Infinity, Infinity]
+      const max = [-Infinity, -Infinity, -Infinity]
+      const v = new Vector3()
+      for (const lx of [-sx / 2, sx / 2]) {
+        for (const ly of [-sy / 2, sy / 2]) {
+          for (const lz of [-sz / 2, sz / 2]) {
+            v.set(lx, ly, lz).applyQuaternion(q).add(pos)
+            const arr = v.toArray()
+            for (let i = 0; i < 3; i++) {
+              if (arr[i] < min[i]) min[i] = arr[i]
+              if (arr[i] > max[i]) max[i] = arr[i]
+            }
+          }
+        }
+      }
+      return { min, max, size: [sx, sy, sz] as Coord }
+    }
+    const bboxOf = (list: Part[], objList: SceneObject[] = []) => {
+      if (!list.length && !objList.length) return null
       const min = [Infinity, Infinity, Infinity]
       const max = [-Infinity, -Infinity, -Infinity]
       for (const part of list) {
@@ -1133,28 +1232,45 @@ async function executeMcpMethod(
           }
         }
       }
-      const r = (n: number) => Math.round(n * 10) / 10
+      for (const obj of objList) {
+        const b = objectBounds(obj)
+        for (let i = 0; i < 3; i++) {
+          if (b.min[i] < min[i]) min[i] = b.min[i]
+          if (b.max[i] > max[i]) max[i] = b.max[i]
+        }
+      }
       return {
-        min: min.map(r),
-        max: max.map(r),
-        size: [r(max[0] - min[0]), r(max[1] - min[1]), r(max[2] - min[2])],
+        min: min.map(r1),
+        max: max.map(r1),
+        size: [r1(max[0] - min[0]), r1(max[1] - min[1]), r1(max[2] - min[2])],
       }
     }
-    const groupsBbox: Record<string, { parts: number; bbox: ReturnType<typeof bboxOf> }> = {}
+    const groupsBbox: Record<string, { parts: number; objects: number; bbox: ReturnType<typeof bboxOf> }> = {}
     for (const [gid, gname] of Object.entries(p.groups)) {
       const gparts = visible.filter((x) => x.group === gid)
-      if (gparts.length) groupsBbox[gname] = { parts: gparts.length, bbox: bboxOf(gparts) }
+      const gobjs = visibleObjects.filter((o) => o.group === gid)
+      if (gparts.length || gobjs.length) {
+        groupsBbox[gname] = { parts: gparts.length, objects: gobjs.length, bbox: bboxOf(gparts, gobjs) }
+      }
     }
-    const ungrouped = visible.filter((x) => !x.group)
-    if (ungrouped.length) groupsBbox['Без группы'] = { parts: ungrouped.length, bbox: bboxOf(ungrouped) }
+    const ungroupedParts = visible.filter((x) => !x.group)
+    const ungroupedObjs = visibleObjects.filter((o) => !o.group)
+    if (ungroupedParts.length || ungroupedObjs.length) {
+      groupsBbox['Без группы'] = {
+        parts: ungroupedParts.length,
+        objects: ungroupedObjs.length,
+        bbox: bboxOf(ungroupedParts, ungroupedObjs),
+      }
+    }
 
-    const midCrossings = crossings(visible)
+    const midCrossings = crossings(visibleStructural)
     const cad = editor.getCadState()
     const symmetryPairsCount = Math.floor(visible.filter((x) => x.mirror).length / 2)
     const partKinds = {
-      lines: visible.filter((x) => !x.knots && x.pts.length === 2).length,
-      contours: visible.filter((x) => Boolean(x.knots)).length,
-      beziers: visible.filter((x) => !x.knots && x.pts.length === 4).length,
+      lines: visibleStructural.filter((x) => !x.knots && x.pts.length === 2).length,
+      contours: visibleStructural.filter((x) => Boolean(x.knots)).length,
+      beziers: visibleStructural.filter((x) => !x.knots && x.pts.length === 4).length,
+      routes: visibleRoutes.length,
     }
     const pairs = Array.isArray(params.measurePairs)
       ? (params.measurePairs as { label?: string; a: Coord; b: Coord }[]).map((pair) => {
@@ -1163,28 +1279,63 @@ async function executeMcpMethod(
             dz = pair.b[2] - pair.a[2]
           return {
             label: pair.label ?? 'distance',
-            distanceMm: Math.round(Math.hypot(dx, dy, dz) * 10) / 10,
-            delta: [Math.round(dx * 10) / 10, Math.round(dy * 10) / 10, Math.round(dz * 10) / 10],
+            distanceMm: r1(Math.hypot(dx, dy, dz)),
+            delta: [r1(dx), r1(dy), r1(dz)],
           }
         })
       : undefined
 
-    const visibleObjects = (p.objects ?? []).filter((o) => !o.hidden)
+    const objectsInfo = visibleObjects.map((o) => {
+      const b = objectBounds(o)
+      return {
+        id: o.id,
+        name: o.name,
+        category: o.category,
+        type: o.type,
+        pos: o.pos,
+        rot: o.rot,
+        sizeMm: b.size.map(r1),
+        bboxMm: { min: b.min.map(r1), max: b.max.map(r1) },
+        params: o.params,
+        snapPoints: objectSnapPoints(o).map((sp) => ({
+          label: sp.label,
+          point: [r1(sp.point.x), r1(sp.point.y), r1(sp.point.z)],
+        })),
+      }
+    })
+    const routesInfo = visibleRoutes.map((rt) => {
+      const minR = routeMinBendRadius(rt)
+      const limitR = routeBendLimit(rt.route!, rt.w)
+      return {
+        id: rt.id,
+        name: rt.name,
+        kind: rt.route,
+        diameterMm: rt.w,
+        start: rt.pts[0],
+        end: rt.pts.at(-1)!,
+        minBendRadiusMm: minR !== null ? r1(minR) : null,
+        tightBend: minR !== null && minR < limitR,
+      }
+    })
+
     return {
       projectId: p.id,
       projectName: p.name,
-      visibleParts: visible.length,
-      hiddenParts: p.parts.length - visible.length,
+      visibleParts: visibleStructural.length,
+      hiddenParts: p.parts.filter((x) => !x.route).length - visibleStructural.length,
       visibleObjects: visibleObjects.length,
       hiddenObjects: (p.objects ?? []).length - visibleObjects.length,
+      visibleRoutes: visibleRoutes.length,
       partKinds,
       symmetryPairsCount,
       pins: {
         groupsCount: (p.pins ?? []).length,
         totalBoundNodes: (p.pins ?? []).reduce((s, g) => s + g.nodes.length, 0),
       },
-      overallBboxMm: bboxOf(visible),
+      overallBboxMm: bboxOf(visible, visibleObjects),
       groupsBboxMm: groupsBbox,
+      ...(objectsInfo.length ? { objects: objectsInfo } : {}),
+      ...(routesInfo.length ? { routes: routesInfo } : {}),
       joints: {
         autoEnabled: Boolean(p.joints?.some((r) => !r.ids)),
         rulesCount: p.joints?.length ?? 0,
@@ -1199,11 +1350,9 @@ async function executeMcpMethod(
   if (method === 'capture_screenshot') {
     const hasFocus = Boolean(params.partId || params.partName)
     if (hasFocus) {
-      const target = findPart(
-        p,
-        typeof params.partId === 'string' ? params.partId : undefined,
-        typeof params.partName === 'string' ? params.partName : undefined,
-      )
+      const pid = typeof params.partId === 'string' ? params.partId : undefined
+      const pname = typeof params.partName === 'string' ? params.partName : undefined
+      const target = findPart(p, pid, pname) ?? findObject(p, pid, pname)
       if (target) editor.select(new Set([target.id]))
     }
     if (params.view === '3D' || params.view === 'XY' || params.view === 'XZ' || params.view === 'YZ') {

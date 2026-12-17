@@ -14,6 +14,7 @@ import {
   Droplets,
   Flame,
   Fuel,
+  GitFork,
   Globe,
   Hexagon,
   Lightbulb,
@@ -79,6 +80,7 @@ const ITEM_ICONS: Record<SceneObjectType, typeof Box> = {
   battery: Battery,
   light: Lightbulb,
   bracket: Anchor,
+  a_arm: GitFork,
 }
 
 const ROUTE_ICONS: Record<RouteKind, typeof Cable> = {

@@ -2,6 +2,8 @@
 
 Локальный редактор рам на React, TypeScript, Vite, Tailwind CSS, Three.js и OpenCascade. Для 3D нужен браузер с WebGL 2.
 
+Документация: [устройство проекта](docs/project.md) и [MCP-сервер](docs/mcp.md).
+
 ## Запуск
 
 В Windows откройте **Start KartLab.cmd**. Если редактор уже запущен, откроется его вкладка. Для запуска через терминал в каталоге kartlab выполните `npm ci` при первой установке, затем `npm run dev`. Проверено на Node.js 22.15.

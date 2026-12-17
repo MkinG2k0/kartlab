@@ -315,6 +315,19 @@ export function sliderBounds(
     const minSide = Math.min(params.width, params.height)
     if (k === 'holeDiameter') max = Math.min(max, Math.max(field.min, Math.floor(minSide - 6)))
     else if (k === 'width' || k === 'height') min = Math.max(min, Math.ceil(params.holeDiameter + 6))
+  } else if (type === 'a_arm') {
+    if (k === 'shockOffset') max = Math.min(max, Math.max(0, Math.floor(params.reach - params.tubeDiameter * 1.5)))
+    else if (k === 'reach') {
+      min = Math.max(min, Math.ceil(params.shockOffset > 0 ? params.shockOffset + params.tubeDiameter * 1.5 : 80))
+      if (params.mode === 2) {
+        min = Math.max(min, Math.ceil(params.upperReach - params.armSpacing * 1.2))
+        max = Math.min(max, Math.floor(params.upperReach + params.armSpacing * 1.2))
+      }
+    } else if (k === 'upperReach' && params.mode === 2) {
+      min = Math.max(min, Math.ceil(params.reach - params.armSpacing * 1.2))
+      max = Math.min(max, Math.floor(params.reach + params.armSpacing * 1.2))
+    } else if (k === 'pivotWidth') min = Math.max(min, Math.ceil(params.tubeDiameter * 3))
+    else if (k === 'tubeDiameter') max = Math.min(max, Math.floor(params.pivotWidth / 3))
   }
 
   const cur = params[k]
@@ -633,10 +646,15 @@ export function mirrorObjectGeometry(obj: SceneObject, axis: 0 | 1 | 2, origin: 
   const mirroredMat = s.clone().multiply(m).multiply(s)
   const rot = quaternionToRot(new T.Quaternion().setFromRotationMatrix(mirroredMat))
 
+  const params = { ...obj.params }
+  if (obj.type === 'a_arm' && axis === 1) {
+    params.side = params.side === 1 ? 0 : 1
+  }
+
   return {
     pos,
     rot,
-    params: { ...obj.params },
+    params,
     color: obj.color,
     opacity: obj.opacity,
   }
@@ -651,7 +669,8 @@ export function mirrorSceneObject(obj: SceneObject, axis: 0 | 1 | 2, origin: Coo
   const q1 = objectQuaternion(obj.rot)
   const q2 = objectQuaternion(geom.rot)
   const sameRot = Math.abs(q1.dot(q2)) > 1 - 1e-6
-  if (samePos && sameRot) return null
+  const sameSide = (geom.params.side ?? 0) === (obj.params.side ?? 0)
+  if (samePos && sameRot && sameSide) return null
   return {
     ...obj,
     ...geom,

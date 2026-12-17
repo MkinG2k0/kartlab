@@ -244,6 +244,7 @@ const SERVER_INSTRUCTIONS = [
   '- SYMMETRY-FIRST RULE: Use `mirrorAxis: 1` (`mirrorOrigin: [0, 0, 0]`) for symmetric left/right lines, contours, and Beziers instead of duplicating coordinates manually; use `kartlab_mirror_parts` / `kartlab_merge_mirror` when editing existing parts.',
   '- PINNING & AUTO-JOINTS RULE: Always pass `autoPin: true` and `autoJoints: true` in `kartlab_batch_add` (or call `kartlab_auto_pin` / `kartlab_pin_nodes` and `kartlab_set_auto_joints`) so shared nodes between separate contours and crossmembers stay linked during edits and trim cleanly.',
   '- CURVES & ROLL: Use `kartlab_add_bezier` (or `kind: "bezier"`) and contour `knots` / `smoothIndices` for smooth bent tubes, and `rollDeg` to rotate rectangular profiles.',
+  '- OBJECTS, PRIMITIVES & FLEXIBLE ROUTES: Before adding or configuring 3D objects/primitives (`kartlab_add_object`, `kartlab_update_object`) or flexible hoses/wires/cables (`route` on contours/beziers), call `kartlab_get_catalog` to inspect exact `params` keys, min/max bounds, defaults, and `route` presets. Use `kartlab_inspect` to read world-space object `snapPoints` (e.g. hub, shock eyes, engine shaft, master cylinder port, caliper banjo, battery +/- terminals) so tubes, brackets, and hoses connect accurately.',
   '- VERIFY: Run `kartlab_inspect` and `kartlab_capture_screenshot` after building.',
 ].join('\n')
 
@@ -340,7 +341,7 @@ const TOOLS = [
   {
     name: 'kartlab_get_report',
     description:
-      'Get the material & cutting list report (meters by profile, cut pieces, trimmed lengths, and exact cut angles).',
+      'Get the material & cutting list report (meters by profile, cut pieces, trimmed lengths, exact cut angles) plus flexible routes summary (wire/hose lengths, fittings, min bend radii).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -426,8 +427,8 @@ const TOOLS = [
         t: { type: 'number' },
         round: { type: 'boolean' },
         route: {
-          type: 'string',
-          enum: ['brake_hose', 'wire', 'harness', 'fuel_hose', 'coolant_hose', 'cable'],
+          type: ['string', 'null'],
+          enum: ['brake_hose', 'wire', 'harness', 'fuel_hose', 'coolant_hose', 'cable', null],
         },
         rollDeg: { type: 'number' },
         color: { type: 'string' },
@@ -438,9 +439,15 @@ const TOOLS = [
     },
   },
   {
+    name: 'kartlab_get_catalog',
+    description:
+      'Get the full schema catalog of configurable 3D primitives, kart assembly objects (defaults, params keys, min/max bounds, units, hints), and flexible Bezier route presets (wires, brake hoses, cables, coolant/fuel hoses). Call this before kartlab_add_object when setting custom params.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
     name: 'kartlab_add_object',
     description:
-      'Add a configurable 3D primitive (box, cylinder, torus, sphere, cone, capsule, prism, plate) or kart assembly object (wheel, shock, engine, gearbox, fuel_tank, steering, cv_joint, seat, pedals, brake, battery, light, bracket) to the live KartLab scene.',
+      'Add a configurable 3D primitive (box, cylinder, torus, sphere, cone, capsule, prism, plate) or kart assembly object (wheel, shock, engine, gearbox, fuel_tank, steering, cv_joint, seat, pedals, brake, battery, light, bracket) to the live KartLab scene. Call kartlab_get_catalog first for exact `params` keys and bounds.',
     inputSchema: {
       type: 'object',
       required: ['type'],
@@ -540,8 +547,8 @@ const TOOLS = [
         t: { type: 'number' },
         round: { type: 'boolean' },
         route: {
-          type: 'string',
-          enum: ['brake_hose', 'wire', 'harness', 'fuel_hose', 'coolant_hose', 'cable'],
+          type: ['string', 'null'],
+          enum: ['brake_hose', 'wire', 'harness', 'fuel_hose', 'coolant_hose', 'cable', null],
         },
         rollDeg: { type: 'number' },
         color: { type: 'string' },
@@ -769,21 +776,21 @@ const TOOLS = [
   },
   {
     name: 'kartlab_set_view',
-    description: 'Change camera orientation (3D/XY/XZ/YZ), optionally select and frame a part.',
+    description: 'Change camera orientation (3D/XY/XZ/YZ), optionally select and frame a part, route, or 3D object.',
     inputSchema: {
       type: 'object',
       properties: {
         view: { type: 'string', enum: ['3D', 'XY', 'XZ', 'YZ'] },
         partId: { type: 'string' },
         partName: { type: 'string' },
-        frame: { type: 'boolean', description: 'Fit model or selected part in viewport (default true)' },
+        frame: { type: 'boolean', description: 'Fit model or selected element in viewport (default true)' },
       },
     },
   },
   {
     name: 'kartlab_inspect',
     description:
-      'Inspect the actual built frame: real outer bounding boxes (overall and per group), part kinds (lines/contours/beziers), symmetry pairs, pinned nodes count, CAD joint status/warnings, mid-span tube crossings, and optional point-to-point distance checks.',
+      'Inspect the actual built frame, 3D objects, and routes: real outer bounding boxes (overall, per group, and per object), object dimensions & world-space snap points (hub, shock eyes, shaft, master cylinder port, caliper, battery terminals), route lengths & tight-bend checks, part kinds, symmetry pairs, pinned nodes, CAD joint warnings, mid-span tube crossings, and optional point-to-point distance checks.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -806,7 +813,7 @@ const TOOLS = [
   {
     name: 'kartlab_capture_screenshot',
     description:
-      'Capture a live PNG screenshot of the 3D KartLab viewport so the AI can inspect the model visually. Optionally focus/zoom on a specific part.',
+      'Capture a live PNG screenshot of the 3D KartLab viewport so the AI can inspect the model visually. Optionally focus/zoom on a specific part, route, or 3D object.',
     inputSchema: {
       type: 'object',
       properties: {

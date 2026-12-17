@@ -517,6 +517,79 @@ export function buildSceneObjectCad(obj: SceneObject): Shape3D {
       }
       break
     }
+    case 'a_arm': {
+      const sign = p.side === 1 ? -1 : 1
+      const mode = Math.round(p.mode)
+      const rTube = p.tubeDiameter / 2
+      const pivotR = rTube * 1.28
+      const outerW = Math.min(46, Math.max(28, p.pivotWidth * 0.24))
+      const outerR = rTube * 1.18
+      const xAttach = p.pivotWidth * 0.41
+      const xOuter = outerW * 0.36
+      const solids: Shape3D[] = []
+
+      const cylBetween = (a: Coord, b: Coord, r: number) => {
+        const dx = b[0] - a[0]
+        const dy = b[1] - a[1]
+        const dz = b[2] - a[2]
+        const len = Math.max(1e-3, Math.hypot(dx, dy, dz))
+        return makeCylinder(r, len, a, [dx / len, dy / len, dz / len])
+      }
+
+      if (mode === 0 || mode === 2) {
+        solids.push(makeCylinder(pivotR, p.pivotWidth, [-p.pivotWidth / 2, 0, 0], [1, 0, 0]))
+        for (const sx of [-1, 1]) {
+          solids.push(cylBetween([sx * xAttach, 0, 0], [sx * xOuter, sign * p.reach, 0], rTube))
+        }
+        solids.push(makeCylinder(outerR, outerW, [-outerW / 2, sign * p.reach, 0], [1, 0, 0]))
+        if (p.shockOffset > 0) {
+          const syOff = Math.min(Math.max(p.shockOffset, rTube * 1.8), p.reach - outerR * 1.4)
+          const t = syOff / p.reach
+          const xSpan = xAttach * (1 - t) + xOuter * t
+          solids.push(makeCylinder(rTube * 0.82, xSpan * 2, [-xSpan, sign * syOff, 0], [1, 0, 0]))
+          solids.push(makeBaseBox(30, 28, 26).translate(0, sign * syOff, rTube * 0.85))
+        }
+      }
+
+      if (mode === 1 || mode === 2) {
+        const zUp = mode === 2 ? p.armSpacing : 0
+        const uReach = p.upperReach
+        const rUp = rTube * 0.9
+        const upOuterW = outerW * 0.92
+        solids.push(makeCylinder(pivotR * 0.92, p.pivotWidth, [-p.pivotWidth / 2, 0, zUp], [1, 0, 0]))
+        for (const sx of [-1, 1]) {
+          const elbow: Coord = [sx * xAttach * 0.72, sign * (uReach * 0.56), zUp]
+          const tip: Coord = [sx * upOuterW * 0.44, sign * uReach, zUp]
+          solids.push(cylBetween([sx * xAttach, 0, zUp], elbow, rUp))
+          solids.push(cylBetween(elbow, tip, rUp))
+        }
+        solids.push(makeCylinder(outerR * 0.92, upOuterW, [-upOuterW / 2, sign * uReach, zUp], [1, 0, 0]))
+      }
+
+      if (mode === 2 && p.withHub >= 1) {
+        const lowY = sign * p.reach
+        const upY = sign * p.upperReach
+        const zUp = p.armSpacing
+        const spineR = Math.max(10, rTube * 0.58)
+        const spineLow: Coord = [0, lowY + sign * (outerR + 4), 0]
+        const spineUp: Coord = [0, upY + sign * (outerR + 4), zUp]
+        solids.push(cylBetween(spineLow, spineUp, spineR))
+
+        const armOrigin: Coord = [0, spineLow[1] * 0.64 + spineUp[1] * 0.36, zUp * 0.36]
+        const armTip: Coord = [68, armOrigin[1] - sign * 16, armOrigin[2]]
+        solids.push(cylBetween(armOrigin, armTip, 8.5))
+
+        const hubOrigin: Coord = [0, spineLow[1] * 0.55 + spineUp[1] * 0.45, zUp * 0.45]
+        const hubZ = hubOrigin[2]
+        const spindleLen = Math.max(44, Math.abs(lowY - upY) * 0.55 + 34)
+        const hubFaceY = hubOrigin[1] + sign * spindleLen
+        solids.push(makeCylinder(15, spindleLen, hubOrigin, [0, sign, 0]))
+        solids.push(makeCylinder(64, 10, [0, hubFaceY - sign * 5, hubZ], [0, sign, 0]))
+      }
+
+      shape = makeCompound(solids) as Shape3D
+      break
+    }
   }
   const [rx, ry, rz] = obj.rot
   if (Math.abs(rz) > 1e-9) shape = shape.rotate(rz, [0, 0, 0], [0, 0, 1])

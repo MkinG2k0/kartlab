@@ -33,6 +33,7 @@ export type AssemblyType =
   | 'battery'
   | 'light'
   | 'bracket'
+  | 'a_arm'
 export type SceneObjectType = PrimitiveType | AssemblyType
 export const PRIMITIVE_TYPES: readonly PrimitiveType[] = [
   'box',
@@ -58,6 +59,7 @@ export const ASSEMBLY_TYPES: readonly AssemblyType[] = [
   'battery',
   'light',
   'bracket',
+  'a_arm',
 ]
 export const ALL_OBJECT_TYPES: readonly SceneObjectType[] = [...PRIMITIVE_TYPES, ...ASSEMBLY_TYPES]
 export type SceneObject = {
