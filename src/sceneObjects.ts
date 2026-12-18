@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { previewPose, snapGroup } from './suspension'
+import { previewPose, snapGroup, wishbonePoseAt } from './suspension'
 import {
   ASSEMBLY_TYPES,
   PRIMITIVE_TYPES,
@@ -17,6 +17,7 @@ import {
   assemblySize,
   assemblySnapPoints,
   buildAssemblyParts,
+  rearSwingarmBushingSpacing,
   validateAssemblyParams,
   type ObjectCatalogEntry,
   type ObjectOrientation,
@@ -423,6 +424,19 @@ export function sliderBounds(
     } else if (k === 'upperReach' && params.mode === 2) {
       min = Math.max(min, Math.ceil(params.reach - params.armSpacing * 1.2))
       max = Math.min(max, Math.floor(params.reach + params.armSpacing * 1.2))
+    } else if (k === 'armAngle' && params.mode === 2) {
+      let maxA = 0
+      for (let d = 1; d <= max; d++) {
+        if (!wishbonePoseAt(params, d * DEG)) break
+        maxA = d
+      }
+      let minA = 0
+      for (let d = -1; d >= min; d--) {
+        if (!wishbonePoseAt(params, d * DEG)) break
+        minA = d
+      }
+      min = Math.max(min, minA)
+      max = Math.min(max, maxA)
     } else if (k === 'pivotWidth') min = Math.max(min, Math.ceil(params.tubeDiameter * 3))
     else if (k === 'tubeDiameter') max = Math.min(max, Math.floor(params.pivotWidth / 3))
   } else if (type === 'skid_plate') {
@@ -459,19 +473,23 @@ export function sliderBounds(
       )
     }
   } else if (type === 'rear_swingarm') {
+    const inset = params.bushingInset ?? 0
+    const { hardwareExtra, minSpan, maxInset } = rearSwingarmBushingSpacing(params)
     if (k === 'shockOffset') max = Math.min(max, Math.max(0, Math.floor(params.length - 40)))
     else if (k === 'extraCrossOffset') max = Math.min(max, Math.max(0, Math.floor(params.length - 40)))
     else if (k === 'axleOffset') max = Math.min(max, Math.floor(params.length))
+    else if (k === 'bushingInset') max = Math.min(max, Math.floor(maxInset))
     else if (k === 'bushingLength') {
+      const span = params.pivotSpan - inset * 2
       min = Math.max(min, Math.ceil(params.tubeSize + 8))
-      max = Math.min(max, Math.floor(params.pivotSpan * 0.45))
+      max = Math.min(max, Math.floor(span * 0.45), Math.floor(span - hardwareExtra))
     } else if (k === 'tubeSize') {
       max = Math.min(max, Math.floor(params.bushingLength - 8))
     } else if (k === 'length') {
       if (params.shockOffset > 0) min = Math.max(min, Math.ceil(params.shockOffset + 40))
       if ((params.extraCrossOffset ?? 0) > 0) min = Math.max(min, Math.ceil(params.extraCrossOffset + 40))
       if (params.axleOffset > 0) min = Math.max(min, Math.ceil(params.axleOffset))
-    } else if (k === 'pivotSpan') min = Math.max(min, Math.ceil(params.bushingLength / 0.45))
+    } else if (k === 'pivotSpan') min = Math.max(min, Math.ceil(minSpan + inset * 2))
   } else if (type === 'pivot_bushing') {
     if (k === 'boltDiameter') max = Math.min(max, Math.floor(params.bushingDiameter * 0.55))
     else if (k === 'bushingDiameter') min = Math.max(min, Math.ceil(params.boltDiameter / 0.55))

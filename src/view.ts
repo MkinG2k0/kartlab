@@ -70,6 +70,8 @@ import {
   type SectionConfig,
 } from './inspection'
 
+import type { MeasurementBounds, MeasurementOverlay } from './measurements'
+
 export type Tool = 'select' | 'line' | 'curve' | 'measure' | 'pen' | 'place'
 export type GizmoSpace = 'world' | 'local' | 'ref'
 export type MoveTarget = 'part' | 'node'
@@ -112,6 +114,9 @@ type State = Settings & {
   constructionPoints?: CustomSnapPoint[]
   section?: SectionConfig
   assembly?: AssemblyVisualState
+  measurementOverlays?: MeasurementOverlay[]
+  onMeasureItem?: (id: string) => void
+  onMeasurePoints?: (points?: [Coord, Coord]) => void
   onSectionOffset?: (offset: number) => void
   inspectKinematics?: boolean
   onWheelBump?: (wheelId: string, deltaZ: number, phase: 'start' | 'move' | 'end') => void
@@ -256,6 +261,8 @@ export class View {
   private paramGuide = new T.Group()
   private sectionVisual = new T.Group()
   private sectionContours = new T.Group()
+  private measurementLines = new T.Group()
+  private measurementLabels = document.createElement('div')
   private fixedLength = 0
   private ray = new T.Raycaster()
   private observer: ResizeObserver
@@ -322,7 +329,10 @@ export class View {
     this.gizmo = canvas.parentElement!.querySelector('canvas.axes')!
     this.guides = canvas.parentElement!.querySelector('canvas.guides')!
     this.marker = canvas.parentElement!.querySelector('.snap-marker')!
+    this.measurementLabels.className = 'measurement-labels'
+    this.measurementLabels.setAttribute('aria-hidden', 'true')
     this.renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
+    canvas.parentElement!.appendChild(this.measurementLabels)
     this.renderer.localClippingEnabled = true
     lighting(this.scene)
     this.lattice.renderOrder = -2
@@ -342,6 +352,7 @@ export class View {
       this.gizmo3d,
       this.sectionVisual,
       this.sectionContours,
+      this.measurementLines,
     )
     this.camera.up.set(0, 0, 1)
     this.canvas.addEventListener('pointerdown', this.press)
@@ -359,6 +370,7 @@ export class View {
     this.resize()
     this.pos.set(this.width / 2, this.height / 2)
     this.rebuild(s.parts, s.objects)
+    this.updateMeasurements()
     this.orient(s.parts.length || s.objects.length ? '3D' : s.plane)
   }
   destroy() {
@@ -376,6 +388,7 @@ export class View {
     this.gizmo.removeEventListener('pointerleave', this.gizmoLeave)
     release(this.scene)
     this.renderer.dispose()
+    this.measurementLabels.remove()
   }
   update(s: State) {
     const prev = this.state
@@ -388,7 +401,6 @@ export class View {
     if (prev.plane !== s.plane && this.draft.length > 0) this.drawHeightOverride = undefined
     if (prev.tool !== s.tool) {
       this.clear()
-      this.canvas.style.cursor = s.tool === 'select' ? 'default' : 'crosshair'
       if (s.tool === 'pen' && s.continuing) {
         const raw = toPath(s.continuing)
         const path = s.continueFromStart ? reversePath(raw) : raw
@@ -398,10 +410,11 @@ export class View {
         this.drawPen()
       }
     }
-    if (prev.pickMode !== s.pickMode) {
-      this.canvas.style.cursor = s.pickMode ? 'crosshair' : s.tool === 'select' ? 'default' : 'crosshair'
+    if (prev.tool !== s.tool || prev.pickMode !== s.pickMode || Boolean(prev.onMeasureItem) !== Boolean(s.onMeasureItem)) {
+      this.canvas.style.cursor = s.pickMode || s.onMeasureItem || s.tool !== 'select' ? 'crosshair' : 'default'
       this.updateGizmo3d()
     }
+    if (prev.measurementOverlays !== s.measurementOverlays) this.updateMeasurements()
     if (
       prev.parts !== s.parts ||
       prev.objects !== s.objects ||
@@ -478,6 +491,14 @@ export class View {
         this.raf = 0
         if (this.motion?.rotate) this.drawRotationGuide(this.motion)
         this.renderer.render(this.scene, this.camera)
+        this.state.measurementOverlays?.forEach(({ anchor }, i) => {
+          const label = this.measurementLabels.children[i] as HTMLElement | undefined
+          if (!label) return
+          const { x, y } = this.project(vec(anchor))
+          label.hidden = x < 0 || y < 0 || x > this.width || y > this.height
+          label.style.left = `${x}px`
+          label.style.top = `${y}px`
+        })
         if (this.state.lines)
           paintGuides(
             this.guides,
@@ -487,6 +508,33 @@ export class View {
           )
         this.axesWidget()
       })
+  }
+  measurementBounds(id: string): MeasurementBounds | undefined {
+    const item = this.cached.get(id)?.mesh ?? this.cachedObjects.get(id)?.group
+    if (!item) return
+    item.updateWorldMatrix(true, true)
+    const box = new T.Box3().setFromObject(item, true)
+    if (!box.isEmpty()) return { min: xyz(box.min), max: xyz(box.max) }
+  }
+  private updateMeasurements() {
+    release(this.measurementLines)
+    this.measurementLabels.replaceChildren()
+    for (const { bounds, points, label } of this.state.measurementOverlays ?? []) {
+      if (bounds) {
+        const outline = new T.Box3Helper(new T.Box3(vec(bounds.min), vec(bounds.max)), '#72deef')
+        if (!Array.isArray(outline.material)) outline.material.depthTest = false
+        outline.renderOrder = 16
+        this.measurementLines.add(outline)
+      } else if (points) {
+        const ends = points.map(vec)
+        this.measurementLines.add(line(ends, '#72deef', true))
+        ends.forEach((point) => this.dot(point, this.measurementLines, '#72deef', -1))
+      }
+      const element = document.createElement('span')
+      element.textContent = label
+      this.measurementLabels.appendChild(element)
+    }
+    this.render()
   }
   private gizmoCoords(e: PointerEvent) {
     const r = this.gizmo.getBoundingClientRect()
@@ -836,7 +884,7 @@ export class View {
         material.color.set(p.color).multiplyScalar(this.state.lines && !sel ? 0.24 : 1)
       this.applyAssemblyAppearance(entry.mesh, role)
       this.objects.add(entry.mesh)
-      if (selected.has(p.id) && selected.size === 1 && role !== 'future') {
+      if (!asm && selected.has(p.id) && selected.size === 1) {
         p.pts.forEach((pt, i) => {
           if (pinAt(this.state.pins, p.id, i)) this.ring(vec(pt), this.handles, '#59efb4')
         })
@@ -913,7 +961,7 @@ export class View {
       })
       this.applyAssemblyAppearance(entry.group, role)
       this.objects.add(entry.group)
-      if (sel && selected.size === 1 && role !== 'future') {
+      if (!asm && sel && selected.size === 1) {
         const linkedNodes = linkedObjectNodes(this.state.links, o.id)
         if (twoPoint(o)) {
           this.dot(
@@ -1143,6 +1191,7 @@ export class View {
     return sum.divideScalar(indices.length || 1)
   }
   private gizmoOrigin() {
+    if (this.state.assembly) return null
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
     const selectedObjects = this.state.objects.filter((o) => this.state.selected.has(o.id))
     if (!selectedParts.length && !selectedObjects.length) return null
@@ -1871,6 +1920,7 @@ export class View {
     if (this.state.tool === 'measure' && clicks.length === 2) {
       this.drawPreview(vec(a))
       this.measure = clicks
+      this.state.onMeasurePoints?.([clicks[0], a])
       const delta = vec(a).sub(vec(clicks[0]))
       this.state.status(
         fmt(delta.length()) +
@@ -1963,6 +2013,13 @@ export class View {
       this.ray
         .intersectObjects(this.objects.children, true)
         .find((h) => h.object instanceof T.Mesh && typeof h.object.userData.id === 'string')
+    if (this.state.onMeasureItem && e.button === 0 && !e.altKey) {
+      this.planeAt(this.pos)
+      const hit = hitItem()
+      const guide = !hit && this.state.lines ? findGuide(this.state.parts, this.project, this.pos) : undefined
+      this.down = { from: this.pos.clone(), last: this.pos.clone(), id: hit?.object.userData.id ?? guide?.id, mode: 0, point: -1, gizmoAxis: -1, shift: false }
+      return
+    }
     if (this.state.pickMode === 'refEdge') {
       if (e.button === 0) {
         this.planeAt(this.pos)
@@ -2031,7 +2088,9 @@ export class View {
     let cornerPartId: string | undefined
     let toggleNodeOnClick: number | undefined
     let collapseNodeOnClick: number | undefined
-    const selected = this.state.parts.find((p) => this.state.selected.has(p.id))
+    const selected = this.state.assembly
+      ? undefined
+      : this.state.parts.find((p) => this.state.selected.has(p.id))
     if (selected && this.state.selected.size === 1) {
       const virtualHit = (selected.corners ?? [])
         .filter((c) => c.mode !== 'cut' && c.start >= 0 && c.start + c.count <= selected.pts.length)
@@ -2074,7 +2133,7 @@ export class View {
           this.state.node(hit.anchor, false)
         }
       }
-    } else if (!selected && this.state.selected.size === 1) {
+    } else if (!this.state.assembly && !selected && this.state.selected.size === 1) {
       const selectedObj = this.state.objects.find((o) => this.state.selected.has(o.id))
       if (selectedObj && twoPoint(selectedObj)) {
         const [bot, top] = endPoints(selectedObj)
@@ -2226,7 +2285,11 @@ export class View {
         return
       }
       if (!this.motion && s.tool === 'select' && this.pos.distanceTo(d.from) > 4) {
-        if (d.gizmoAxis >= 0) {
+        if (s.onMeasureItem) {
+          d.mode = 2
+          this.orbit(delta)
+          return
+        } else if (d.gizmoAxis >= 0) {
           const { axes: dirs, labels } = this.moveAxes()
           const selected = s.parts.find((p) => s.selected.has(p.id))
           let nodePt =
@@ -2238,9 +2301,9 @@ export class View {
             if (shockObj) nodePt = s.active === 1 ? 1 : 0
           }
           this.begin(false, nodePt, d.from, false, dirs[d.gizmoAxis], labels[d.gizmoAxis])
-        } else if (d.point >= 0 || (!d.cornerId && d.id && s.selected.has(d.id))) {
+        } else if (!s.assembly && (d.point >= 0 || (!d.cornerId && d.id && s.selected.has(d.id)))) {
           this.begin(false, d.point, d.from)
-        } else if (!d.id && !d.cornerId) {
+        } else if (s.assembly || (!d.id && !d.cornerId)) {
           d.mode = 2
           this.orbit(delta)
           return
@@ -2253,7 +2316,7 @@ export class View {
       this.apply(e.shiftKey, true)
       return
     }
-    if (!d && s.tool === 'select' && !s.pickMode) {
+    if (!d && s.tool === 'select' && !s.pickMode && !s.onMeasureItem) {
       const hg = this.hitGizmo(this.pos)
       if (hg !== this.hoveredGizmo) {
         this.hoveredGizmo = hg
@@ -2299,6 +2362,10 @@ export class View {
     this.down = undefined
     if (!d || d.mode !== 0) return
     this.locate(e)
+    if (s.onMeasureItem) {
+      if (d.id && this.pos.distanceTo(d.from) <= 4) s.onMeasureItem(d.id)
+      return
+    }
     if (this.motion) {
       this.finish()
       return
@@ -2890,6 +2957,7 @@ export class View {
     this.drawInput = ''
     this.drawHeightOverride = undefined
     this.state.count(0)
+    if (this.measure) this.state.onMeasurePoints?.()
     this.measure = undefined
     this.state.status('')
     if (this.motion) {

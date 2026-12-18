@@ -188,6 +188,28 @@ try {
   const partGuide = buildPartParamHoverGuide([rect], 'w')
   assert.ok(partGuide && partGuide.group.children.length >= 3)
 
+  // Offset & rotated SceneObject hover guide must stay at the object's world position (no double transform)
+  const wheelObj = createSceneObject('wheel', [], {
+    pos: [-922.3, -583.2, 368.9],
+    rot: [0, 0, 180],
+    params: { diameter: 457.3, width: 241.5, rimDiameter: 222, hubDiameter: 110, offset: -25, bolts: 4 },
+  })
+  const wheelGuide = buildParamHoverGuide(wheelObj, 'diameter')
+  assert.ok(wheelGuide && wheelGuide.group.children.length >= 2)
+  wheelGuide.group.updateMatrixWorld(true)
+  assert.ok(wheelGuide.worldFocus.distanceTo(new Vector3(-922.3, -583.2, 368.9)) < 1e-3)
+  for (const child of wheelGuide.group.children) {
+    const childWorld = new Vector3().setFromMatrixPosition(child.matrixWorld)
+    assert.ok(childWorld.distanceTo(new Vector3(-922.3, -583.2, 368.9)) < 1e-3)
+  }
+
+  // armAngle hover guide at 0 deg uses a clearly visible angular delta
+  const armObj = createSceneObject('a_arm', [], { pos: [-820, -217, 175], params: { side: 1, armAngle: 0 } })
+  const armGuide = buildParamHoverGuide(armObj, 'armAngle')
+  assert.ok(armGuide && armGuide.group.children.length > 0)
+  assert.equal(armGuide.label, 'Угол рычагов')
+  assert.ok(armGuide.worldFocus.x < -700 && armGuide.worldFocus.y < -217)
+
   console.log('Symmetry split tests passed')
 } finally {
   await server.close()

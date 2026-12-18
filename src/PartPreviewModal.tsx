@@ -168,7 +168,7 @@ export function PartPreviewModal({ project, cuts, partReport, piece, close }: Pr
           }),
         )
       }
-      if (showStart && pc.start.kind === 'notch') {
+      if (showStart && (pc.start.kind === 'notch' || (pc.start.kind === 'miter' && !inst.startPlane && pc.start.contour))) {
         const dirStart = vec(inst.pts[1]).sub(vec(inst.pts[0])).normalize()
         for (const cm of targetCutMeshes) {
           const g = buildNotchCutHighlight(cm, inst.pts[0], dirStart, segPart, pc.start.deltaLen, pc.centerLength, cutColor)
@@ -178,7 +178,7 @@ export function PartPreviewModal({ project, cuts, partReport, piece, close }: Pr
           }
         }
       }
-      if (showEnd && pc.end.kind === 'notch') {
+      if (showEnd && (pc.end.kind === 'notch' || (pc.end.kind === 'miter' && !inst.endPlane && pc.end.contour))) {
         const dirEnd = vec(inst.pts.at(-2)!).sub(vec(inst.pts.at(-1)!)).normalize()
         for (const cm of targetCutMeshes) {
           const g = buildNotchCutHighlight(

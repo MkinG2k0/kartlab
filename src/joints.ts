@@ -387,5 +387,5 @@ export function planJoints(parts: Part[], rules: JointRule[]): Plan {
   }
   return plan
 }
-export type CutMesh = { vertices: number[]; normals: number[]; triangles: number[] }
+export type CutMesh = { vertices: number[]; normals: number[]; triangles: number[]; cutEdges?: number[] }
 export type CadResult = { meshes: Map<string, CutMesh>; warnings: string[]; blob?: Blob }

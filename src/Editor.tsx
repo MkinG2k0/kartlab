@@ -72,6 +72,7 @@ import {
   syncAll,
   unbindPins,
   type Knot,
+  type MeasurementPin,
   type ObjectLink,
   type ObjectLinkNode,
   type PinGroup,
@@ -144,6 +145,8 @@ import {
 } from './inspection'
 import { InspectTimeline, type TimelineSpeed } from './InspectTimeline'
 import { AssemblyPanel } from './AssemblyPanel'
+import { MeasurementsPanel } from './MeasurementsPanel'
+import { readMeasurement, type MeasurementBounds, type MeasurementMode } from './measurements'
 import {
   buildAssemblyPlan,
   findNextPendingStepId,
@@ -378,6 +381,7 @@ const toolKeys: Tool[] = ['select', 'line', 'pen', 'curve', 'measure']
 const emptySets = () => new Set<string>()
 const EMPTY_OBJECTS: SceneObject[] = []
 const EMPTY_PINS: PinGroup[] = []
+const EMPTY_MEASUREMENTS: MeasurementPin[] = []
 const EMPTY_LINKS: ObjectLink[] = []
 const LEFT_PANEL_MIN = 180
 const LEFT_PANEL_MAX = 520
@@ -588,6 +592,10 @@ export default function Editor({
   const [filletDraft, setFilletDraft] = useState<FilletDraft | null>(null)
   const [foldSections, setFoldSections] = useState<Set<string>>(() => new Set())
   const [assemblyOpen, setAssemblyOpen] = useState(false)
+  const [measureMode, setMeasureMode] = useState<MeasurementMode | null>(null)
+  const [measureItem, setMeasureItem] = useState<string>()
+  const [measurePoints, setMeasurePoints] = useState<[Coord, Coord]>()
+  const [measurementBounds, setMeasurementBounds] = useState(new Map<string, MeasurementBounds>())
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress>(() =>
     loadAssemblyProgress(p.id),
   )
@@ -774,6 +782,7 @@ export default function Editor({
       closeInspect()
       return
     }
+    if (measureMode) closeMeasurements()
     setAssemblyOpen(false)
     setInspectOpen(true)
     if (inspectTab === 'section') {
@@ -873,8 +882,10 @@ export default function Editor({
       closeAssembly()
       return
     }
+    if (measureMode) closeMeasurements()
     closeInspect()
     switchTool('select')
+    setPickMode('')
     setAssemblyOpen(true)
     if (!left && window.innerWidth > 1000) toggleLeft(true)
     const targetId = resolveCurrentStepId(assemblyPlan, assemblyProgress.currentId, assemblyDoneSet)
@@ -1067,6 +1078,10 @@ export default function Editor({
       const cleaned = sanitizePins(next.parts, next.pins)
       next.pins = cleaned.length ? cleaned : undefined
     }
+    if (next.measurements?.length) {
+      const alive = new Set([...byId.keys(), ...(next.objects ?? []).map((object) => object.id)])
+      next.measurements = next.measurements.filter((entry) => entry.kind === 'points' || alive.has(entry.itemId))
+    }
     if (next.links?.length) {
       const cleanedLinks = sanitizeObjectLinks(next.objects ?? [], next.parts, next.links)
       next.links = cleanedLinks.length ? cleanedLinks : undefined
@@ -1187,6 +1202,32 @@ export default function Editor({
     setContinueFromStart(false)
     setTool(t)
     if (t !== 'select') select(emptySets())
+  }
+  function closeMeasurements() {
+    setMeasureMode(null)
+    setMeasureItem(undefined)
+    setMeasurePoints(undefined)
+    reset()
+  }
+  function changeMeasurementMode(mode: MeasurementMode) {
+    if (mode === measureMode) return
+    switchTool(mode === 'points' ? 'measure' : 'select')
+    select(emptySets())
+    setMeasureItem(undefined)
+    setMeasurePoints(undefined)
+    setMeasureMode(mode)
+  }
+  function toggleMeasurements() {
+    if (measureMode) {
+      closeMeasurements()
+      return
+    }
+    closeAssembly()
+    closeInspect()
+    setPickMode('')
+    changeMeasurementMode('item')
+    toggleRight(true)
+    if (window.innerWidth <= 760) toggleLeft(false)
   }
   function addRouteNow(draft: RouteDraft, pos: Coord) {
     const preset = getRoutePreset(draft.kind)
@@ -2320,6 +2361,10 @@ export default function Editor({
     if (window.innerWidth <= 1000) toggleLeft(false)
   }
   function pick(e: React.MouseEvent, list: Part[], objList: SceneObject[] = []) {
+    if (measureMode) {
+      if (measureMode === 'item') setMeasureItem((list[0] ?? objList[0])?.id)
+      return
+    }
     const ids = e.shiftKey || e.ctrlKey ? new Set(sel) : emptySets()
     const allIds = [...list.map((x) => x.id), ...objList.map((o) => o.id)]
     const clear = allIds.length > 0 && allIds.every((id) => ids.has(id))
@@ -2356,6 +2401,34 @@ export default function Editor({
     })
     return cuts
   }, [kinematics.enabled, cad.cuts, inspectParts, p.parts])
+  const measurementPins = p.measurements ?? EMPTY_MEASUREMENTS
+  const activeMeasurement = useMemo<MeasurementPin | undefined>(() => {
+    if (measureMode === 'item' && measureItem) return { id: 'preview', kind: 'item', itemId: measureItem }
+    if (measureMode === 'points' && measurePoints) return { id: 'preview', kind: 'points', points: measurePoints }
+  }, [measureMode, measureItem, measurePoints])
+  const matchingMeasurementPin = activeMeasurement?.kind === 'item'
+    ? measurementPins.find((pin) => pin.kind === 'item' && pin.itemId === activeMeasurement.itemId)
+    : undefined
+  const currentReading = useMemo(
+    () => activeMeasurement && readMeasurement(activeMeasurement, measurementBounds, p.parts, objects),
+    [activeMeasurement, measurementBounds, p.parts, objects],
+  )
+  const savedReadings = useMemo(
+    () => measurementPins.flatMap((pin) => readMeasurement(pin, measurementBounds, p.parts, objects) ?? []),
+    [measurementPins, measurementBounds, p.parts, objects],
+  )
+  const measurementOverlays = useMemo(() => {
+    if (assemblyOpen || inspectOpen) return
+    const saved = savedReadings.flatMap(({ id, overlay }) =>
+      overlay && id !== matchingMeasurementPin?.id ? [{ ...overlay, bounds: undefined }] : [],
+    )
+    return currentReading?.overlay?.bounds ? [...saved, currentReading.overlay] : saved
+  }, [assemblyOpen, inspectOpen, savedReadings, matchingMeasurementPin, currentReading])
+  function pinMeasurement() {
+    if (!activeMeasurement || !currentReading?.overlay || matchingMeasurementPin) return
+    commit({ measurements: [...measurementPins, { ...activeMeasurement, id: uid() }] })
+    if (activeMeasurement.kind === 'points') viewport.current?.clear()
+  }
   const state = {
     ...settings,
     cuts: inspectCuts,
@@ -2375,6 +2448,9 @@ export default function Editor({
     constructionPoints: template?.points,
     section,
     assembly: assemblyVisual,
+    measurementOverlays,
+    onMeasureItem: measureMode === 'item' ? setMeasureItem : undefined,
+    onMeasurePoints: measureMode === 'points' ? setMeasurePoints : undefined,
     onSectionOffset: (offset: number) => setSection((prev) => ({ ...prev, offset })),
     inspectKinematics: inspectOpen && inspectTab === 'kinematics' && kinematics.enabled,
     onWheelBump: (wheelId: string, deltaZ: number, phase: 'start' | 'move' | 'end') => {
@@ -2600,11 +2676,30 @@ export default function Editor({
     }
   }, [])
   useLayoutEffect(() => viewport.current?.update(state))
+  useLayoutEffect(() => {
+    const ids = new Set(measurementPins.flatMap((pin) => pin.kind === 'item' ? [pin.itemId] : []))
+    if (measureMode === 'item' && measureItem) ids.add(measureItem)
+    const next = new Map<string, MeasurementBounds>()
+    for (const id of ids) {
+      const box = viewport.current?.measurementBounds(id)
+      if (box) next.set(id, box)
+    }
+    setMeasurementBounds((prev) => next.size || prev.size ? next : prev)
+  }, [measurementPins, measureMode, measureItem, inspectParts, inspectObjects, inspectCuts])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (modal || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
       const cmd = e.ctrlKey || e.metaKey,
         k = e.code
+      if (measureMode) {
+        if (k === 'Escape') {
+          closeMeasurements()
+          e.preventDefault()
+        } else if (measureMode === 'points' && !cmd && viewport.current?.key(e)) {
+          e.preventDefault()
+        }
+        return
+      }
       if (k === 'Escape' && pickMode) {
         setPickMode('')
         e.preventDefault()
@@ -2638,8 +2733,9 @@ export default function Editor({
           return
         }
       }
-      if (assemblyOpen && !modal && !rotation && !cmd && tool === 'select') {
+      if (assemblyOpen) {
         if (
+          !cmd &&
           k === 'Space' &&
           !(e.target instanceof HTMLButtonElement) &&
           !(e.target instanceof HTMLTextAreaElement)
@@ -2648,11 +2744,17 @@ export default function Editor({
           e.preventDefault()
           return
         }
-        if (k === 'ArrowLeft' || k === 'ArrowRight') {
+        if (!cmd && (k === 'ArrowLeft' || k === 'ArrowRight')) {
           stepAssemblyBy(k === 'ArrowRight' ? 1 : -1)
           e.preventDefault()
           return
         }
+        if (!cmd && k === 'KeyF') {
+          viewport.current?.frame(true)
+          e.preventDefault()
+          return
+        }
+        if (cmd || (k !== 'KeyH' && k !== 'KeyJ')) return
       }
       if (!cmd && k === 'KeyJ') {
         if (!e.repeat) axisSettings({ lines: !settings.lines })
@@ -3106,33 +3208,52 @@ export default function Editor({
           </button>
         )}
         <div className="ml-auto flex gap-1 items-center">
-          <button
-            className="icon history-btn"
-            aria-label="Назад"
-            disabled={tool === 'pen' ? !penCount : !hist.undo.length}
-            title={'Назад (' + hist.undo.length + '/' + MAX_HISTORY + ') · Ctrl Z'}
-            onClick={() => (tool === 'pen' ? viewport.current?.undoPen() : history())}
-          >
-            <Undo2 />
-            {tool !== 'pen' && hist.undo.length > 0 && <span>{hist.undo.length}</span>}
-          </button>
-          <button
-            className="icon history-btn"
-            aria-label="Вперёд"
-            disabled={tool === 'pen' ? !viewport.current?.canRedoPen() : !hist.redo.length}
-            title={'Вперёд (' + hist.redo.length + '/' + MAX_HISTORY + ') · Ctrl Y'}
-            onClick={() => (tool === 'pen' ? viewport.current?.redoPen() : history(true))}
-          >
-            <Redo2 />
-            {tool !== 'pen' && hist.redo.length > 0 && <span>{hist.redo.length}</span>}
-          </button>
-          <i />
+          {assemblyOpen || measureMode ? (
+            <button
+              type="button"
+              className={'icon ' + (left ? 'enabled' : '')}
+              title="Список деталей"
+              aria-pressed={left}
+              onClick={() => toggleLeft(!left)}
+            >
+              <PanelLeft />
+            </button>
+          ) : (
+            <>
+              <button
+                className="icon history-btn"
+                aria-label="Назад"
+                disabled={tool === 'pen' ? !penCount : !hist.undo.length}
+                title={'Назад (' + hist.undo.length + '/' + MAX_HISTORY + ') · Ctrl Z'}
+                onClick={() => (tool === 'pen' ? viewport.current?.undoPen() : history())}
+              >
+                <Undo2 />
+                {tool !== 'pen' && hist.undo.length > 0 && <span>{hist.undo.length}</span>}
+              </button>
+              <button
+                className="icon history-btn"
+                aria-label="Вперёд"
+                disabled={tool === 'pen' ? !viewport.current?.canRedoPen() : !hist.redo.length}
+                title={'Вперёд (' + hist.redo.length + '/' + MAX_HISTORY + ') · Ctrl Y'}
+                onClick={() => (tool === 'pen' ? viewport.current?.redoPen() : history(true))}
+              >
+                <Redo2 />
+                {tool !== 'pen' && hist.redo.length > 0 && <span>{hist.redo.length}</span>}
+              </button>
+              <i />
+            </>
+          )}
           <button title="Горячие клавиши" className="icon shortcuts" onClick={() => open('keys')}>
             <Keyboard />
           </button>
           <button title="Справка" className="icon" onClick={() => open('help')}>
             <CircleHelp />
           </button>
+          {!template && (
+            <button type="button" className={'btn' + (measureMode ? ' primary' : '')} aria-label="Замеры" aria-pressed={Boolean(measureMode)} onClick={toggleMeasurements}>
+              <Ruler /> <span className="measure-mode-label">Замеры</span>
+            </button>
+          )}
           <button
             type="button"
             className={'btn' + (assemblyOpen ? ' primary' : '')}
@@ -3170,7 +3291,7 @@ export default function Editor({
           </button>
         </div>
       </header>
-      <div className="toolbar flex items-center">
+      <div className={'toolbar items-center' + (assemblyOpen || measureMode ? '' : ' flex')} hidden={Boolean(assemblyOpen || measureMode)}>
         <button
           className={'icon ' + (left ? 'enabled' : '')}
           title="Дерево деталей"
@@ -3806,12 +3927,14 @@ export default function Editor({
                 <Grid2X2 />
               </button>
             </div>
-            <Num
-              label={axes[normal(settings.plane)]}
-              value={settings.height}
-              set={(height) => axisSettings({ height })}
-              unit="мм"
-            />
+            {!assemblyOpen && (
+              <Num
+                label={axes[normal(settings.plane)]}
+                value={settings.height}
+                set={(height) => axisSettings({ height })}
+                unit="мм"
+              />
+            )}
           </div>
           {pickMode === 'plateLines' && (
             <div className="symmetry-bar" role="group" aria-label="Выбор границ пластины">
@@ -3835,7 +3958,7 @@ export default function Editor({
               </button>
             </div>
           )}
-          {symmetry.enabled && (
+          {!assemblyOpen && symmetry.enabled && (
             <div className="symmetry-bar" role="group" aria-label="Настройки симметрии">
               <span className="bar-label">Ось</span>
               <div className="seg">
@@ -4455,7 +4578,7 @@ export default function Editor({
               )}
             </div>
           )}
-          {!!p.joints?.length && (
+          {!assemblyOpen && !!p.joints?.length && (
             <button
               className={'joint-state ' + (cad.warnings.length ? 'warning' : '')}
               onClick={() => open('joints')}
@@ -4556,7 +4679,7 @@ export default function Editor({
             </div>
           ) : (
             <>
-              {sel.size > 0 && tool === 'select' && !pickMode && (
+              {!assemblyOpen && sel.size > 0 && tool === 'select' && !pickMode && (
                 <div className="gizmo-bar" role="group" aria-label="Оси перемещения">
                   <button
                     className={gizmoSpace === 'world' ? 'on' : ''}
@@ -4698,7 +4821,7 @@ export default function Editor({
             </>
           )}
         </div>
-        {right && (
+        {(right || measureMode) && !assemblyOpen && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -4714,9 +4837,20 @@ export default function Editor({
             onKeyDown={(e) => handleResizerKey('right', e)}
           />
         )}
-        {right && (
+        {(right || measureMode) && !assemblyOpen && (
           <aside className="inspector">
-            {template?.showInspector ? template.inspector : <>
+            {measureMode ? (
+              <MeasurementsPanel
+                mode={measureMode}
+                changeMode={changeMeasurementMode}
+                current={currentReading}
+                saved={savedReadings}
+                canPin={Boolean(currentReading?.overlay && !matchingMeasurementPin)}
+                pin={pinMeasurement}
+                remove={(id) => commit({ measurements: measurementPins.filter((entry) => entry.id !== id) })}
+                close={closeMeasurements}
+              />
+            ) : template?.showInspector ? template.inspector : <>
             <header>
               <h2>
                 {tool === 'pen'
@@ -4999,7 +5133,7 @@ export default function Editor({
                             <span>Без провиса <b>{fmt(path.minimum)} мм</b></span>
                             <span>По контуру <b>{fmt(path.length)} мм</b></span>
                             <span>Звеньев ≈ <b>{path.count}</b></span>
-                            {coupled && <span>Передаточное число <b>{fmt((chainMates[1]!.params.teeth??chainMates[1]!.params.sprocketTeeth)/(chainMates[0]!.params.teeth??chainMates[0]!.params.sprocketTeeth),3)}</b></span>}
+                            {coupled && <span>Передаточное число <b>{fmt((chainMates[1]!.params.teeth??chainMates[1]!.params.sprocketTeeth)/(chainMates[0]!.params.teeth??chainMates[0]!.params.sprocketTeeth),1)}</b></span>}
                           </div>
                           <button type="button" className="btn wide" onClick={()=>patchObjects({params:{...normParams,length:normParams.length?0:evenLinks*normParams.pitch}})}>
                             {normParams.length ? 'Вернуть автоподбор длины' : <>Задать {evenLinks} зв. · {fmt(evenLinks*normParams.pitch)} мм</>}

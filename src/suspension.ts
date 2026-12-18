@@ -41,8 +41,14 @@ function around(axis: Vector3, angle: number, pivot: Vector3) {
 
 // Rotate the upright about the line through its ball joints until the tie rod
 // reaches the rack. Choose the root nearest the straight-ahead position.
-function steer(upright: Matrix4, low: Vector3, axis: Vector3, tip: Vector3, rack: Vector3) {
-  const targetSq = tip.distanceToSquared(rack)
+function steer(
+  upright: Matrix4,
+  low: Vector3,
+  axis: Vector3,
+  tip: Vector3,
+  rack: Vector3,
+  targetSq = tip.distanceToSquared(rack),
+) {
   const v = tip.clone().applyMatrix4(upright).sub(low)
   const radial = v.clone().addScaledVector(axis, -v.dot(axis))
   const center = low.clone().add(v).sub(radial)
@@ -60,42 +66,76 @@ function steer(upright: Matrix4, low: Vector3, axis: Vector3, tip: Vector3, rack
   return true
 }
 
-export function wishbonePose(p: Record<string, number>, bump: number, hub: Vector3, rack?: Vector3) {
+export function wishbonePoseAt(
+  p: Record<string, number>,
+  angle: number,
+  rack?: Vector3,
+  tieLengthSq?: number,
+): { lower: Matrix4; upper: Matrix4; upright: Matrix4 } | undefined {
   const sign = p.side === 1 ? -1 : 1
   const length = p.mode === 1 ? p.upperReach : p.reach
   const top = new Vector3(0, 0, p.armSpacing)
   const bottomPin = new Vector3(0, sign * length, 0)
   const spine = new Vector3(0, sign * (p.upperReach - length), p.armSpacing)
   const tip = steeringTip(p)
-  function at(angle: number) {
-    const lower = new Matrix4().makeRotationX(sign * angle)
-    if (p.mode !== 2) return { lower, upper: lower, upright: lower }
-    // Intersect the upper link circle with the upright circle, outer branch.
-    const low = bottomPin.clone().applyMatrix4(lower)
-    const dir = low.clone().sub(top)
-    const dist = dir.length()
-    if (dist < 1e-7) return
-    const along = (p.upperReach ** 2 + dist ** 2 - spine.lengthSq()) / (2 * dist)
-    const h2 = p.upperReach ** 2 - along ** 2
-    if (h2 < -1e-7) return
-    dir.divideScalar(dist)
-    const normal = new Vector3(0, -dir.z * sign, dir.y * sign)
-    const up = top.clone().addScaledVector(dir, along).addScaledVector(normal, Math.sqrt(Math.max(0, h2)))
-    const upper = around(xAxis, Math.atan2(up.z - top.z, sign * up.y) * sign, top)
-    const nextSpine = up.sub(low)
-    const camber = Math.atan2(spine.clone().cross(nextSpine).x, spine.dot(nextSpine))
-    const upright = around(xAxis, camber, bottomPin)
-    upright.premultiply(new Matrix4().makeTranslation(low.clone().sub(bottomPin)))
-    if (rack && steer(upright, low, nextSpine.normalize(), tip, rack) === false) return
-    return { lower, upper, upright }
+  const lower = new Matrix4().makeRotationX(sign * angle)
+  if (p.mode !== 2) return { lower, upper: lower.clone(), upright: lower.clone() }
+  // Intersect the upper link circle with the upright circle, outer branch.
+  const low = bottomPin.clone().applyMatrix4(lower)
+  const dir = low.clone().sub(top)
+  const dist = dir.length()
+  if (dist < 1e-7) return
+  const along = (p.upperReach ** 2 + dist ** 2 - spine.lengthSq()) / (2 * dist)
+  const h2 = p.upperReach ** 2 - along ** 2
+  if (h2 < -1e-7) return
+  dir.divideScalar(dist)
+  const normal = new Vector3(0, -dir.z * sign, dir.y * sign)
+  const up = top.clone().addScaledVector(dir, along).addScaledVector(normal, Math.sqrt(Math.max(0, h2)))
+  const upper = around(xAxis, Math.atan2(up.z - top.z, sign * up.y) * sign, top)
+  const nextSpine = up.sub(low)
+  const camber = Math.atan2(spine.clone().cross(nextSpine).x, spine.dot(nextSpine))
+  const upright = around(xAxis, camber, bottomPin)
+  upright.premultiply(new Matrix4().makeTranslation(low.clone().sub(bottomPin)))
+  if (rack && steer(upright, low, nextSpine.normalize(), tip, rack, tieLengthSq) === false) return
+  return { lower, upper, upright }
+}
+
+export function wishboneStaticPose(p: Record<string, number>): Pose | undefined {
+  const angle = ((p.armAngle ?? 0) * Math.PI) / 180
+  if (Math.abs(angle) < 1e-7) return undefined
+  return wishbonePoseAt(p, angle)
+}
+
+export function wishbonePose(p: Record<string, number>, bump: number, hub: Vector3, rack?: Vector3) {
+  const baseAngle = ((p.armAngle ?? 0) * Math.PI) / 180
+  const base =
+    (Math.abs(baseAngle) >= 1e-7 ? wishbonePoseAt(p, baseAngle) : undefined) ?? {
+      lower: new Matrix4(),
+      upper: new Matrix4(),
+      upright: new Matrix4(),
+    }
+  const tieLengthSq = rack ? steeringTip(p).applyMatrix4(base.upright).distanceToSquared(rack) : undefined
+  const baseInv = {
+    lower: base.lower.clone().invert(),
+    upper: base.upper.clone().invert(),
+    upright: base.upright.clone().invert(),
+  }
+  function at(deltaAngle: number) {
+    const target = wishbonePoseAt(p, baseAngle + deltaAngle, rack, tieLengthSq)
+    if (!target) return
+    return {
+      lower: target.lower.multiply(baseInv.lower),
+      upper: target.upper.multiply(baseInv.upper),
+      upright: target.upright.multiply(baseInv.upright),
+    }
   }
 
   // Solve vertical travel at the hub, stopping at the first unreachable position.
   let pose = { lower: new Matrix4(), upper: new Matrix4(), upright: new Matrix4() }
   let angle = 0
-  let limit = Math.PI * 0.48
   const direction = Math.sign(bump)
-  if (direction) {
+  let limit = Math.max(0, Math.PI * 0.48 - direction * baseAngle)
+  if (direction && limit > 0) {
     for (let i = 0; i < 24; i++) {
       const trial = (angle + limit) / 2
       const next = at(direction * trial)

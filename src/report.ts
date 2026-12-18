@@ -15,7 +15,8 @@ import {
   type Project,
   type RouteKind,
 } from './model'
-import { endDirection, planJoints } from './joints'
+import { endDirection, planJoints, type CutMesh } from './joints'
+import { cadCutContour, planarCutContour, type CutContour } from './cutContour'
 import { cornerCutPlane, type CornerCutPlane } from './pen'
 import { getRoutePreset, routeBendLimit, routeMinBendRadius } from './routes'
 
@@ -28,8 +29,9 @@ export type CutEnd = {
   bevelDeg: number
   /** Length adjustment along the longest outer edge in mm (positive = miter extension, negative = T-joint trim). */
   deltaLen: number
-  /** True when the mating host tube is round (saddle/fishmouth notch). */
-  roundHost?: boolean
+  /** Cylinder radius of a straight round cutting envelope, including clearance. */
+  saddleRadius?: number
+  contour?: CutContour
   /** Name of the host/peer part if this cut is at a part-to-part joint. */
   note?: string
   /** Outward unit normal of the cut plane (pointing away from this piece end). */
@@ -50,7 +52,7 @@ export type CutPiece = {
   profile: string
   qty: number
   centerLength: number
-  /** Exact blank length to cut (along the longest outer edge, accounting for miters and trimmed T-joints). */
+  /** Axial length of the blank enclosing both cut contours. */
   cutLength: number
   /** Total material trimmed away by intersecting host tubes (mm). */
   trimmedMm: number
@@ -254,18 +256,17 @@ function mirrorDir(c: Coord, axis: 0 | 1 | 2): Coord {
   return out
 }
 
-function mirrorCutEnd(end: CutEnd, axis: 0 | 1 | 2): CutEnd {
-  return end.plane ? { ...end, plane: mirrorDir(end.plane, axis) } : { ...end }
-}
-
 function sameProfile(a: Part, b: Part) {
   return a.round === b.round && a.w === b.w && a.t === b.t && (a.round || a.h === b.h)
 }
 
 function pieceMatchKey(pc: CutPiece): string {
-  const e1 = `${pc.start.roundHost ? 'r' : 's'}:${Math.round(pc.start.cutDeg * 2)}:${Math.round(pc.start.bevelDeg * 2)}`
-  const e2 = `${pc.end.roundHost ? 'r' : 's'}:${Math.round(pc.end.cutDeg * 2)}:${Math.round(pc.end.bevelDeg * 2)}`
-  const ends = e1 <= e2 ? `${e1}|${e2}` : `${e2}|${e1}`
+  const endKey = (end: CutEnd) => [
+    end.kind,
+    Math.round(end.cutDeg * 2),
+    (end.contour?.edges ?? []).map((d) => Math.round(d * 10)),
+  ]
+  const ends = JSON.stringify([endKey(pc.start), endKey(pc.end)])
   return `${pc.curved ? 'c' : 'l'}|${Math.round(pc.cutLength * 2)}|${ends}`
 }
 
@@ -404,7 +405,8 @@ function makeMiterCut(
   note?: string,
   tipCut?: CornerCutPlane | null,
 ): CutEnd {
-  const c = clamp(Math.abs(n.dot(dirInto)), 0.05, 1)
+  const contour = planarCutContour(part, { origin: new Vector3(), inward: dirInto, u, v }, n, gap, tipCut ?? undefined)
+  const c = clamp(Math.abs((contour?.normal ?? n).dot(dirInto)), 0, 1)
   const bevelDeg = (Math.acos(c) * 180) / Math.PI
   let deltaLen = miterExtension(part, n, dirInto, u, v, gap / 2)
   if (tipCut) {
@@ -423,8 +425,10 @@ function makeMiterCut(
     }
   }
   const plane = outwardPlane(n, dirInto)
+  if (contour) deltaLen = -contour.inset
+  if (contour && !contour.normal) return { kind: 'notch', cutDeg: 0, bevelDeg: 0, deltaLen, note, plane, gap, contour }
   if (bevelDeg < 0.5) {
-    return { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: tipCut ? deltaLen : -gap / 2, note, plane, gap }
+    return { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen, note, plane, gap, contour }
   }
   return {
     kind: 'miter',
@@ -434,6 +438,7 @@ function makeMiterCut(
     note,
     plane,
     gap,
+    contour,
   }
 }
 
@@ -447,10 +452,11 @@ function makeNotchCut(
   gap: number,
   byId: Map<string, Part>,
   allFrames: Map<string, SpanFrame[]>,
+  cutEdges: number[] | undefined,
+  straightLength: number,
 ): CutEnd {
   const samples = crossSectionSamples(part, origin, u, v)
   let bestHost: Part | undefined
-  let bestAxis: Vector3 | undefined
   let bestMaxExit = 0
 
   // Per sample point, find the maximum penetration across all cutters at this end.
@@ -471,52 +477,82 @@ function makeNotchCut(
       if (spanMax > bestMaxExit) {
         bestMaxExit = spanMax
         bestHost = host
-        bestAxis = sf.tStart
       }
     })
   }
 
   // The longest remaining fiber of the tube has the MINIMUM penetration cut away.
   const minTrim = Math.min(...perSampleExit)
-  const axisDot = bestAxis ? clamp(Math.abs(dirInto.dot(bestAxis)), 0, 1) : 0
-  const rawAngle = (Math.acos(axisDot) * 180) / Math.PI // 90° for perpendicular T-joint, ~0° for collinear head-on butt
-  const collinearButt = rawAngle < 5
-  const axisAngle = collinearButt ? 90 : rawAngle
-  const bevelDeg = collinearButt ? 0 : Math.max(0, 90 - axisAngle)
-  const roundHost = Boolean(bestHost?.round) && !collinearButt
-  const isSquare = !roundHost && bevelDeg < 0.5
+  const contour = cutEdges && straightLength > 0
+    ? cadCutContour(part, { origin, inward: dirInto, u, v }, cutEdges, straightLength)
+    : undefined
+  const saddleHost = cutterIds.length === 1 ? byId.get(cutterIds[0]) : undefined
+  const hostFrames = saddleHost ? allFrames.get(saddleHost.id) : undefined
+  const saddleRadius = saddleHost?.round && hostFrames?.length === 1 && !hostFrames[0].curved
+    ? saddleHost.w / 2 + gap
+    : undefined
+  const normal = contour?.normal
+  const bevelDeg = normal ? Math.acos(clamp(Math.abs(dirInto.dot(normal)), 0, 1)) * 180 / Math.PI : 0
+  const host = bestHost ?? saddleHost
 
   return {
-    kind: isSquare ? 'square' : roundHost ? 'notch' : 'miter',
-    cutDeg: Math.max(1, axisAngle),
+    kind: normal ? (bevelDeg < 0.5 ? 'square' : 'miter') : 'notch',
+    cutDeg: normal ? 90 - bevelDeg : 0,
     bevelDeg,
-    deltaLen: -minTrim,
-    roundHost,
-    note: bestHost ? 'в ' + cleanPartName(bestHost.name) : undefined,
+    deltaLen: -(contour?.inset ?? minTrim),
+    contour,
+    saddleRadius,
+    note: host ? 'в ' + cleanPartName(host.name) : undefined,
   }
+}
+
+function compoundEdgeOffsets(end: CutEnd): number[] | undefined {
+  const edges = end.contour?.edges
+  if (end.kind === 'miter' && edges && Math.abs(edges[0] - edges[1]) >= 0.1 && Math.abs(edges[1] - edges[2]) >= 0.1)
+    return edges
 }
 
 export function formatCutAngle(end: CutEnd): string {
   const cut = Math.round(end.cutDeg * 10) / 10
   const bevel = Math.round(end.bevelDeg * 10) / 10
-  if (end.roundHost) {
-    return bevel < 0.5 ? 'вырез 90°' : `вырез ${fmt(cut, 1)}°`
+  if (end.kind === 'notch') {
+    if (end.saddleRadius !== undefined) return `Врезка в круглую трубу · R${fmt(end.saddleRadius, 1)} мм`
+    return end.plane ? 'Фигурный срез' : 'Фигурная врезка'
   }
+  if (compoundEdgeOffsets(end)) return `Двойной скос · ${fmt(cut, 1)}° к оси`
   if (bevel < 0.5) return '90°'
   if (Math.abs(bevel - 45) < 0.5) return '45°'
   return `${fmt(cut, 1)}° (скос ${fmt(bevel, 1)}°)`
 }
 
-export function buildProjectReport(project: Project, wastePct = 10): ProjectReport {
+export function cutEdgeSizes(piece: CutPiece, side: 'start' | 'end'): number[] | undefined {
+  if (piece.curved) return
+  return compoundEdgeOffsets(piece[side])?.map((d) => side === 'start' ? d : piece.cutLength - d)
+}
+
+function formatCutMarking(piece: CutPiece, side: 'start' | 'end') {
+  const end = piece[side]
+  const label = formatCutAngle(end)
+  const edges = cutEdgeSizes(piece, side)
+  return edges
+    ? `${label} · рёбра 1–4 от начала: ${edges.map((size) => fmt(size, 1)).join(' / ')} мм`
+    : label
+}
+
+export function reportJointProject(project: Project): Project {
   const visible = project.parts.filter((p) => !p.hidden && !p.route)
-  const hiddenParts = project.parts.filter((p) => p.hidden && !p.route).length
   const userRules: JointRule[] = project.joints ?? []
   const hasGlobal = userRules.some((r) => !r.ids)
   const effectiveRules: JointRule[] = hasGlobal
     ? userRules
     : [{ mode: 'auto', gap: 0, caps: false }, ...userRules]
+  return { ...project, parts: visible, joints: effectiveRules }
+}
 
-  const plan = planJoints(visible, effectiveRules)
+export function buildProjectReport(project: Project, wastePct = 10, cuts?: Map<string, CutMesh>): ProjectReport {
+  const { parts: visible, joints } = reportJointProject(project)
+  const hiddenParts = project.parts.filter((p) => p.hidden && !p.route).length
+  const plan = planJoints(visible, joints ?? [])
   const byId = new Map(visible.map((p) => [p.id, p]))
   const allFrames = new Map(visible.map((p) => [p.id, buildFrames(p)]))
 
@@ -538,8 +574,10 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
       part.mirror && !part.closed
         ? byId.get(part.mirror.peer)
         : undefined
+    const hasNotch = (id: string) => plan.ends.get(id)?.some((e) => e.cutters?.length)
     const pairedPeer =
-      peer && !handled.has(peer.id) && !peer.closed && sameProfile(part, peer) ? peer : undefined
+      peer && !handled.has(peer.id) && !peer.closed && sameProfile(part, peer) && !hasNotch(part.id) && !hasNotch(peer.id)
+        ? peer : undefined
     if (pairedPeer) handled.add(pairedPeer.id)
 
     const rawFrames = allFrames.get(part.id)!
@@ -621,6 +659,8 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
             trim.gap ?? 0,
             byId,
             allFrames,
+            cuts?.get(part.id)?.cutEdges,
+            f.curved ? 0 : f.len,
           )
         } else {
           startCut = { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: 0 }
@@ -670,6 +710,8 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
             trim.gap ?? 0,
             byId,
             allFrames,
+            cuts?.get(part.id)?.cutEdges,
+            f.curved ? 0 : f.len,
           )
         } else {
           endCut = { kind: 'square', cutDeg: 90, bevelDeg: 0, deltaLen: 0 }
@@ -678,9 +720,11 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
 
       if (mirrorLink && i === 0 && mergeStartAcrossSym) {
         const fullCenter = f.len * 2
-        const symEnd: CutEnd = { ...endCut }
-        const cutLength = Math.max(1, fullCenter + symEnd.deltaLen * 2)
-        const trimmedMm = Math.max(0, -symEnd.deltaLen) * 2
+        const symStart = endCut.plane
+          ? makeMiterCut(part, vec(mirrorDir(endCut.plane, mirrorLink.axis)), dirFromStart, f.uStart, f.vStart, endCut.gap, endCut.note)
+          : { ...endCut }
+        const cutLength = Math.max(1, fullCenter + symStart.deltaLen + endCut.deltaLen)
+        const trimmedMm = Math.max(0, -symStart.deltaLen) + Math.max(0, -endCut.deltaLen)
         const farEnd = f.pts.at(-1)!
         pieces.push({
           index: i + 1,
@@ -694,17 +738,19 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
           curved: false,
           pts: [mirrorCoord(farEnd, mirrorLink.axis, mirrorLink.origin), farEnd],
           up: xyz(f.vStart),
-          start: mirrorCutEnd(symEnd, mirrorLink.axis),
-          end: symEnd,
+          start: symStart,
+          end: endCut,
         })
         continue
       }
 
       if (mirrorLink && i === piecesFrames.length - 1 && mergeEndAcrossSym) {
         const fullCenter = f.len * 2
-        const symStart: CutEnd = { ...startCut }
-        const cutLength = Math.max(1, fullCenter + symStart.deltaLen * 2)
-        const trimmedMm = Math.max(0, -symStart.deltaLen) * 2
+        const symEnd = startCut.plane
+          ? makeMiterCut(part, vec(mirrorDir(startCut.plane, mirrorLink.axis)), dirFromEnd, f.uEnd, f.vEnd, startCut.gap, startCut.note)
+          : { ...startCut }
+        const cutLength = Math.max(1, fullCenter + startCut.deltaLen + symEnd.deltaLen)
+        const trimmedMm = Math.max(0, -startCut.deltaLen) + Math.max(0, -symEnd.deltaLen)
         const farStart = f.pts[0]
         pieces.push({
           index: i + 1,
@@ -718,8 +764,8 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
           curved: false,
           pts: [farStart, mirrorCoord(farStart, mirrorLink.axis, mirrorLink.origin)],
           up: xyz(f.vStart),
-          start: symStart,
-          end: mirrorCutEnd(symStart, mirrorLink.axis),
+          start: startCut,
+          end: symEnd,
         })
         continue
       }
@@ -771,8 +817,8 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
     const partAngled = pieces.reduce(
       (s, x) =>
         s +
-        ((x.start.bevelDeg >= 0.5 || x.start.roundHost ? 1 : 0) +
-          (x.end.bevelDeg >= 0.5 || x.end.roundHost ? 1 : 0)) *
+        ((x.start.kind !== 'square' ? 1 : 0) +
+          (x.end.kind !== 'square' ? 1 : 0)) *
           x.qty,
       0,
     )
@@ -902,14 +948,14 @@ export function buildProjectReport(project: Project, wastePct = 10): ProjectRepo
 export function reportToText(project: Project, r: ProjectReport): string {
   const lines: string[] = []
   lines.push(`ОТЧЁТ ПО МАТЕРИАЛУ И РЕЗКЕ — ${project.name}`)
-  lines.push(`Всего материала (чисто): ${fmt(r.totalNetMm / 1000, 4)} м (${fmt(r.totalNetMm)} мм)`)
-  lines.push(`С запасом ${r.wastePct}%: ${fmt(r.totalWithWasteMm / 1000, 4)} м (~${r.totalBars6m} хлыст. по 6 м)`)
-  lines.push(`Деталей: ${r.totalParts} · Отрезков (частей): ${r.totalPieces} · Резов под углом: ${r.totalAngledCuts}`)
+  lines.push(`Всего материала (чисто): ${fmt(r.totalNetMm / 1000, 1)} м (${fmt(r.totalNetMm, 1)} мм)`)
+  lines.push(`С запасом ${r.wastePct}%: ${fmt(r.totalWithWasteMm / 1000, 1)} м (~${r.totalBars6m} хлыст. по 6 м)`)
+  lines.push(`Деталей: ${r.totalParts} · Отрезков (частей): ${r.totalPieces} · Угловых и фигурных резов: ${r.totalAngledCuts}`)
   lines.push('')
   lines.push('--- ПО ПРОФИЛЯМ ---')
   for (const p of r.profiles) {
     lines.push(
-      `${p.profile}: ${fmt(p.netMm / 1000, 4)} м (с запасом ${fmt(p.withWasteMm / 1000, 4)} м, ${p.bars6m}×6м) — ${p.parts} дет. / ${p.pieces} ч.`,
+      `${p.profile}: ${fmt(p.netMm / 1000, 1)} м (с запасом ${fmt(p.withWasteMm / 1000, 1)} м, ${p.bars6m}×6м) — ${p.parts} дет. / ${p.pieces} ч.`,
     )
   }
   lines.push('')
@@ -924,7 +970,7 @@ export function reportToText(project: Project, r: ProjectReport): string {
       const tag = pc.curved ? ' [гиб]' : ''
       const qtyTag = pc.qty > 1 ? ` ×${pc.qty} шт.` : ''
       lines.push(
-        `  #${pc.index}: ${fmt(pc.cutLength, 1)} мм${qtyTag} | рез 1: ${formatCutAngle(pc.start)} | рез 2: ${formatCutAngle(pc.end)}${tag}`,
+        `  #${pc.index}: ${fmt(pc.cutLength, 1)} мм${qtyTag} | рез 1: ${formatCutMarking(pc, 'start')} | рез 2: ${formatCutMarking(pc, 'end')}${tag}`,
       )
     }
   }
@@ -933,7 +979,7 @@ export function reportToText(project: Project, r: ProjectReport): string {
     lines.push('--- МАГИСТРАЛИ И ПРОВОДКА ---')
     for (const s of r.routeSummary) {
       lines.push(
-        `${s.label} Ø${fmt(s.diameter, 1)} мм: ${fmt(s.totalMm / 1000, 4)} м (с запасом ${fmt(s.withWasteMm / 1000, 4)} м) · ${s.count} тр. · ${s.fittingsCount}× ${s.fittingLabel}`,
+        `${s.label} Ø${fmt(s.diameter, 1)} мм: ${fmt(s.totalMm / 1000, 1)} м (с запасом ${fmt(s.withWasteMm / 1000, 1)} м) · ${s.count} тр. · ${s.fittingsCount}× ${s.fittingLabel}`,
       )
     }
     for (const rt of r.routes) {
@@ -961,8 +1007,8 @@ export function reportToCsv(r: ProjectReport): string {
         String(pc.index),
         String(pc.qty),
         (Math.round(pc.cutLength * 10) / 10).toFixed(1),
-        formatCutAngle(pc.start),
-        formatCutAngle(pc.end),
+        formatCutMarking(pc, 'start'),
+        formatCutMarking(pc, 'end'),
         pc.curved ? 'Гиб' : 'Прямой отрезок',
       ])
     }

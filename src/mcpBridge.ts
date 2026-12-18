@@ -82,7 +82,9 @@ import {
 } from './pen'
 import type { Plane } from './view'
 import { crossings } from './joints'
-import { buildProjectReport, reportToCsv, reportToText } from './report'
+import { buildProjectReport, cutEdgeSizes, formatCutAngle, reportJointProject, reportToCsv, reportToText } from './report'
+import { planJoints } from './joints'
+import { computeCad } from './cadClient'
 import {
   solveSuspensionKinematics,
   type CornerKey,
@@ -505,6 +507,14 @@ async function waitForEditor(app: McpAppApi, expectedId: string, timeoutMs = 400
   return app.getEditor()
 }
 
+async function materialReport(project: Project, wastePct: number) {
+  const { parts, joints = [] } = reportJointProject(project)
+  const plan = planJoints(parts, joints)
+  const notches = new Set([...plan.ends].filter(([, ends]) => ends.some((end) => end.cutters?.length)).map(([id]) => id))
+  const cuts = notches.size ? (await computeCad(parts, joints, false, undefined, undefined, notches, [], true)).meshes : undefined
+  return buildProjectReport(project, wastePct, cuts)
+}
+
 async function executeMcpMethod(
   app: McpAppApi,
   method: string,
@@ -750,7 +760,7 @@ async function executeMcpMethod(
   const p = editor.getProject()
 
   if (method === 'clear_project') {
-    editor.commit({ parts: [], objects: undefined, groups: {}, joints: undefined, pins: undefined })
+    editor.commit({ parts: [], objects: undefined, groups: {}, joints: undefined, pins: undefined, measurements: undefined })
     editor.select(new Set())
     editor.notify('MCP: проект очищен')
     return { ok: true, projectId: p.id, projectName: p.name }
@@ -764,6 +774,7 @@ async function executeMcpMethod(
       groups: p.groups,
       joints: p.joints ?? [],
       pins: p.pins ?? [],
+      measurements: p.measurements ?? [],
       links: p.links ?? [],
       parts: p.parts,
       objects: p.objects ?? [],
@@ -806,7 +817,7 @@ async function executeMcpMethod(
 
   if (method === 'get_report') {
     const wastePct = typeof params.wastePct === 'number' ? params.wastePct : 10
-    const r = buildProjectReport(p, wastePct)
+    const r = await materialReport(p, wastePct)
     return {
       totalNetMeters: Math.round((r.totalNetMm / 1000) * 100) / 100,
       totalWithWasteMeters: Math.round((r.totalWithWasteMm / 1000) * 100) / 100,
@@ -827,8 +838,12 @@ async function executeMcpMethod(
           qty: pc.qty,
           cutLengthMm: Math.round(pc.cutLength * 10) / 10,
           trimmedMm: Math.round(pc.trimmedMm * 10) / 10,
-          startCutDeg: Math.round(pc.start.cutDeg * 10) / 10,
-          endCutDeg: Math.round(pc.end.cutDeg * 10) / 10,
+          startCutDeg: pc.start.kind === 'notch' ? null : Math.round(pc.start.cutDeg * 10) / 10,
+          endCutDeg: pc.end.kind === 'notch' ? null : Math.round(pc.end.cutDeg * 10) / 10,
+          startCut: formatCutAngle(pc.start),
+          endCut: formatCutAngle(pc.end),
+          startEdgeSizesMm: cutEdgeSizes(pc, 'start')?.map((size) => Math.round(size * 10) / 10),
+          endEdgeSizesMm: cutEdgeSizes(pc, 'end')?.map((size) => Math.round(size * 10) / 10),
         })),
       })),
       ...(r.routes.length

@@ -16,6 +16,7 @@ self.onmessage = async ({
     step: boolean
     changed?: Set<string>
     customObjects?: CustomObjectDef[]
+    cutContours?: boolean
   }
 }) => {
   let current = ''
@@ -41,6 +42,9 @@ self.onmessage = async ({
           const { vertices, normals, triangles } = body.mesh({ tolerance: 0.025, angularTolerance: 0.12 })
           if (!triangles.length || !vertices.every(Number.isFinite)) throw Error('Пустая сетка')
           result.meshes.set(p.id, { vertices, normals, triangles })
+          if (data.cutContours && plan.ends.get(p.id)?.some((end) => end.cutters?.length)) {
+            result.meshes.get(p.id)!.cutEdges = body.meshEdges({ tolerance: 0.02, angularTolerance: 0.08 }).lines
+          }
         }
       } catch (e) {
         const reason =

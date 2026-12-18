@@ -1,4 +1,15 @@
-import { Vector2, Vector3, LineCurve3 } from 'three'
+import {
+  Box3,
+  BufferGeometry,
+  EdgesGeometry,
+  LineCurve3,
+  Matrix3,
+  Mesh,
+  Object3D,
+  Raycaster,
+  Vector2,
+  Vector3,
+} from 'three'
 import { anchors, bezier, segments, vec, type CustomSnapPoint, type Part, type SceneObject } from './model'
 import { objectSnapPoints } from './sceneObjects'
 
@@ -184,5 +195,210 @@ export function paintGuides(
     ctx.lineWidth = 1.6
     ctx.fill()
     ctx.stroke()
+  }
+}
+
+type EdgeSnapData = {
+  edges: Float32Array
+  corners: Float32Array
+}
+
+const edgeSnapCache = new WeakMap<BufferGeometry, EdgeSnapData>()
+
+function getEdgeSnapData(geom: BufferGeometry): EdgeSnapData {
+  const cached = edgeSnapCache.get(geom)
+  if (cached) return cached
+
+  const edgesGeo = new EdgesGeometry(geom, 24)
+  const posAttr = edgesGeo.getAttribute('position')
+  const edges = posAttr ? new Float32Array(posAttr.array as ArrayLike<number>) : new Float32Array(0)
+  edgesGeo.dispose()
+
+  const verts = new Map<string, { pos: [number, number, number]; dirs: Vector3[] }>()
+  const addVert = (x: number, y: number, z: number, dir: Vector3) => {
+    const key = `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`
+    let entry = verts.get(key)
+    if (!entry) {
+      entry = { pos: [x, y, z], dirs: [] }
+      verts.set(key, entry)
+    }
+    entry.dirs.push(dir)
+  }
+
+  for (let i = 0; i + 5 < edges.length; i += 6) {
+    const ax = edges[i], ay = edges[i + 1], az = edges[i + 2]
+    const bx = edges[i + 3], by = edges[i + 4], bz = edges[i + 5]
+    const dir = new Vector3(bx - ax, by - ay, bz - az)
+    if (dir.lengthSq() < 1e-10) continue
+    dir.normalize()
+    addVert(ax, ay, az, dir)
+    addVert(bx, by, bz, dir.clone().negate())
+  }
+
+  const cornerList: number[] = []
+  for (const { pos, dirs } of verts.values()) {
+    if (!dirs.length) continue
+    if (dirs.length !== 2 || dirs[0].dot(dirs[1]) > -0.94) {
+      cornerList.push(pos[0], pos[1], pos[2])
+    }
+  }
+
+  const data: EdgeSnapData = { edges, corners: new Float32Array(cornerList) }
+  edgeSnapCache.set(geom, data)
+  return data
+}
+
+export type MeasureSnapHit = {
+  point: Vector3
+  id: string
+  label: string
+  kind: 'corner' | 'edge' | 'face' | 'node'
+  normal?: Vector3
+}
+
+function screenBoxContainsCursor(box: Box3, matrixWorld: Mesh['matrixWorld'], project: ProjectPoint, cursor: Vector2, pad: number) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  const pt = new Vector3()
+  for (let ix = 0; ix < 2; ix++) {
+    for (let iy = 0; iy < 2; iy++) {
+      for (let iz = 0; iz < 2; iz++) {
+        pt.set(
+          ix ? box.max.x : box.min.x,
+          iy ? box.max.y : box.min.y,
+          iz ? box.max.z : box.min.z,
+        ).applyMatrix4(matrixWorld)
+        const s = project(pt)
+        if (s.x < minX) minX = s.x
+        if (s.x > maxX) maxX = s.x
+        if (s.y < minY) minY = s.y
+        if (s.y > maxY) maxY = s.y
+      }
+    }
+  }
+  return cursor.x >= minX - pad && cursor.x <= maxX + pad && cursor.y >= minY - pad && cursor.y <= maxY + pad
+}
+
+/**
+ * 3D measurement snap against visible mesh corners ("Угол"), sharp edges ("Грань"),
+ * faces ("Поверхность"), and centerline/object snap anchors.
+ */
+export function findMeasurementSnap(
+  raycaster: Raycaster,
+  objectRoot: Object3D,
+  parts: Part[],
+  project: ProjectPoint,
+  cursor: Vector2,
+  objects: SceneObject[] = [],
+  constructionPoints: CustomSnapPoint[] = [],
+): MeasureSnapHit | undefined {
+  const meshes: Mesh[] = []
+  objectRoot.traverse((child) => {
+    if (child instanceof Mesh && typeof child.userData.id === 'string') {
+      meshes.push(child)
+    }
+  })
+
+  const hits = meshes.length ? raycaster.intersectObjects(meshes, false) : []
+  const rayHit = hits[0]
+  const rayOrigin = raycaster.ray.origin
+  const rayDir = raycaster.ray.direction
+  const maxDepth = rayHit ? rayHit.distance + 18 : Infinity
+  const depthOf = (pt: Vector3) => pt.clone().sub(rayOrigin).dot(rayDir)
+
+  const candidates = new Set<Mesh>()
+  if (rayHit && rayHit.object instanceof Mesh) candidates.add(rayHit.object)
+  for (const mesh of meshes) {
+    const geom = mesh.geometry
+    if (!geom.boundingBox) geom.computeBoundingBox()
+    if (!geom.boundingBox) continue
+    mesh.updateWorldMatrix(true, false)
+    if (screenBoxContainsCursor(geom.boundingBox, mesh.matrixWorld, project, cursor, 16)) {
+      candidates.add(mesh)
+    }
+  }
+
+  let bestCorner: { hit: MeasureSnapHit; distSq: number; depth: number } | undefined
+  const cornerThreshSq = 12 * 12
+  const v = new Vector3()
+
+  for (const mesh of candidates) {
+    const id = String(mesh.userData.id)
+    const data = getEdgeSnapData(mesh.geometry)
+    for (let i = 0; i + 2 < data.corners.length; i += 3) {
+      v.set(data.corners[i], data.corners[i + 1], data.corners[i + 2]).applyMatrix4(mesh.matrixWorld)
+      const depth = depthOf(v)
+      if (depth > maxDepth) continue
+      const dSq = project(v).distanceToSquared(cursor)
+      if (dSq <= cornerThreshSq) {
+        if (!bestCorner || dSq < bestCorner.distSq - 4 || (Math.abs(dSq - bestCorner.distSq) <= 4 && depth < bestCorner.depth)) {
+          bestCorner = {
+            hit: { point: v.clone(), id, label: 'Угол', kind: 'corner' },
+            distSq: dSq,
+            depth,
+          }
+        }
+      }
+    }
+  }
+  if (bestCorner) return bestCorner.hit
+
+  const guideHit = findGuide(parts, project, cursor, undefined, objects, constructionPoints)
+  if (guideHit && depthOf(guideHit.point) <= maxDepth) {
+    return { point: guideHit.point, id: guideHit.id, label: guideHit.label, kind: 'node' }
+  }
+
+  let bestEdge: { hit: MeasureSnapHit; distSq: number; depth: number } | undefined
+  const edgeThreshSq = 10 * 10
+  const va = new Vector3()
+  const vb = new Vector3()
+  const ab2 = new Vector2()
+  const ac2 = new Vector2()
+
+  for (const mesh of candidates) {
+    const id = String(mesh.userData.id)
+    const data = getEdgeSnapData(mesh.geometry)
+    for (let i = 0; i + 5 < data.edges.length; i += 6) {
+      va.set(data.edges[i], data.edges[i + 1], data.edges[i + 2]).applyMatrix4(mesh.matrixWorld)
+      vb.set(data.edges[i + 3], data.edges[i + 4], data.edges[i + 5]).applyMatrix4(mesh.matrixWorld)
+      const sa = project(va)
+      const sb = project(vb)
+      ab2.copy(sb).sub(sa)
+      const len2 = ab2.lengthSq()
+      if (len2 < 1e-6) continue
+      ac2.copy(cursor).sub(sa)
+      const f = Math.max(0, Math.min(1, ac2.dot(ab2) / len2))
+      const projPt = sa.clone().addScaledVector(ab2, f)
+      const dSq = projPt.distanceToSquared(cursor)
+      if (dSq > edgeThreshSq) continue
+      const worldPt = va.clone().lerp(vb, f)
+      const depth = depthOf(worldPt)
+      if (depth > maxDepth) continue
+      const isMid = va.distanceToSquared(vb) > 64 && Math.abs(f - 0.5) < 0.08
+      const label = isMid ? 'Середина грани' : 'Грань'
+      if (!bestEdge || dSq < bestEdge.distSq - 3 || (Math.abs(dSq - bestEdge.distSq) <= 3 && depth < bestEdge.depth)) {
+        bestEdge = {
+          hit: { point: worldPt, id, label, kind: 'edge' },
+          distSq: dSq,
+          depth,
+        }
+      }
+    }
+  }
+  if (bestEdge) return bestEdge.hit
+
+  if (rayHit && rayHit.object instanceof Mesh) {
+    let normal: Vector3 | undefined
+    if (rayHit.face) {
+      const normalMat = new Matrix3().getNormalMatrix(rayHit.object.matrixWorld)
+      normal = rayHit.face.normal.clone().applyMatrix3(normalMat).normalize()
+      if (normal.dot(rayDir) > 0) normal.negate()
+    }
+    return {
+      point: rayHit.point.clone(),
+      id: String(rayHit.object.userData.id),
+      label: 'Поверхность',
+      kind: 'face',
+      normal,
+    }
   }
 }

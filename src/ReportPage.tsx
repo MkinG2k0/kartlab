@@ -15,7 +15,8 @@ import {
   X,
 } from 'lucide-react'
 import { fmt, download, type Project } from './model'
-import { buildProjectReport, formatCutAngle, reportToCsv, reportToText, type CutPiece, type PartReport } from './report'
+import { buildProjectReport, reportJointProject, reportToCsv, reportToText, type CutPiece, type PartReport } from './report'
+import { CutMarking, CutTemplatePreview, type CutTemplate } from './CutMarking'
 import { PartPreviewModal } from './PartPreviewModal'
 import { useJoints } from './useJoints'
 import type { McpStatusInfo } from './mcpBridge'
@@ -82,7 +83,8 @@ export default function ReportPage({
   mcpLogCount = 0,
   onOpenMcp,
 }: Props) {
-  const cad = useJoints(project)
+  const jointProject = useMemo(() => reportJointProject(project), [project])
+  const cad = useJoints(jointProject, true)
   const [wastePct, setWastePct] = useState(10)
   const [onlyMulti, setOnlyMulti] = useState(false)
   const [search, setSearch] = useState('')
@@ -91,6 +93,7 @@ export default function ReportPage({
   const [todoMode, setTodoMode] = useState(() => loadTodo(project.id).enabled)
   const [doneSet, setDoneSet] = useState<Set<string>>(() => new Set(loadTodo(project.id).done))
   const [preview, setPreview] = useState<{ part: PartReport; piece?: CutPiece } | null>(null)
+  const [cutTemplate, setCutTemplate] = useState<CutTemplate | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState('')
 
@@ -111,7 +114,7 @@ export default function ReportPage({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (preview || editingId) return
+      if (preview || cutTemplate || editingId || (e.target instanceof Element && e.target.closest('dialog[open]'))) return
       const target = e.target
       if (
         target instanceof HTMLInputElement ||
@@ -125,7 +128,7 @@ export default function ReportPage({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [preview, editingId, onBack])
+  }, [preview, cutTemplate, editingId, onBack])
 
   function commitRename() {
     if (!editingId) return
@@ -143,7 +146,10 @@ export default function ReportPage({
     })
   }
 
-  const report = useMemo(() => buildProjectReport(project, wastePct), [project, wastePct])
+  const report = useMemo(() => buildProjectReport(project, wastePct, cad.cuts), [project, wastePct, cad.cuts])
+  const waitingForMarking = cad.pending && cad.plan.notches > 0
+  const previewPart = preview && report.parts.find((part) => part.id === preview.part.id)
+  const previewPiece = preview?.piece && previewPart?.pieces.find((piece) => piece.index === preview.piece?.index)
 
   const totalDone = useMemo(() => {
     let n = 0
@@ -334,12 +340,10 @@ export default function ReportPage({
                       )}
                     </td>
                     <td>
-                      <span className={'cut-angle ' + pc.start.kind}>{formatCutAngle(pc.start)}</span>
-                      {pc.start.note && <small className="cut-note">{pc.start.note}</small>}
+                      <CutMarking piece={pc} side="start" pending={cad.pending} onPreview={setCutTemplate} />
                     </td>
                     <td>
-                      <span className={'cut-angle ' + pc.end.kind}>{formatCutAngle(pc.end)}</span>
-                      {pc.end.note && <small className="cut-note">{pc.end.note}</small>}
+                      <CutMarking piece={pc} side="end" pending={cad.pending} onPreview={setCutTemplate} />
                     </td>
                   </tr>
                 )
@@ -408,15 +412,15 @@ export default function ReportPage({
                 Сбросить
               </button>
             )}
-            <button type="button" className="btn" onClick={copyText}>
+            <button type="button" className="btn" onClick={copyText} disabled={waitingForMarking}>
               {copied ? <Check /> : <Copy />}
               {copied ? 'Скопировано' : 'Копировать текст'}
             </button>
-            <button type="button" className="btn" onClick={downloadCsv}>
+            <button type="button" className="btn" onClick={downloadCsv} disabled={waitingForMarking}>
               <Download />
               Скачать CSV
             </button>
-            <button type="button" className="btn primary" onClick={() => window.print()}>
+            <button type="button" className="btn primary" onClick={() => window.print()} disabled={waitingForMarking}>
               <Printer />
               Печать
             </button>
@@ -451,9 +455,9 @@ export default function ReportPage({
         <div className="report-cards">
           <div className="report-card accent">
             <span>Всего материала</span>
-            <strong>{fmt(report.totalNetMm / 1000, 4)} м</strong>
+            <strong>{fmt(report.totalNetMm / 1000, 1)} м</strong>
             <small>
-              С запасом {wastePct}%: {fmt(report.totalWithWasteMm / 1000, 4)} м ({report.totalBars6m}×6 м)
+              С запасом {wastePct}%: {fmt(report.totalWithWasteMm / 1000, 1)} м ({report.totalBars6m}×6 м)
             </small>
           </div>
           <div className="report-card">
@@ -466,7 +470,7 @@ export default function ReportPage({
             </small>
           </div>
           <div className="report-card">
-            <span>Резов под углом</span>
+            <span>Угловые и фигурные резы</span>
             <strong>{report.totalAngledCuts}</strong>
             <small>
               {report.totalTrimmedMm > 0.5
@@ -477,7 +481,7 @@ export default function ReportPage({
           {report.totalRoutes > 0 && (
             <div className="report-card">
               <span>Магистрали и проводка</span>
-              <strong>{fmt(report.totalRoutesMm / 1000, 4)} м</strong>
+              <strong>{fmt(report.totalRoutesMm / 1000, 1)} м</strong>
               <small>
                 Трасс: {report.totalRoutes} · Фитингов: {report.totalFittings} шт.
               </small>
@@ -568,8 +572,8 @@ export default function ReportPage({
                       </td>
                       <td>{prof.parts}</td>
                       <td>{prof.pieces}</td>
-                      <td>{fmt(prof.netMm / 1000, 4)}</td>
-                      <td>{fmt(prof.withWasteMm / 1000, 4)}</td>
+                      <td>{fmt(prof.netMm / 1000, 1)}</td>
+                      <td>{fmt(prof.withWasteMm / 1000, 1)}</td>
                       <td>{prof.bars6m}</td>
                     </tr>
                   ))}
@@ -609,7 +613,7 @@ export default function ReportPage({
               )}
               <label className="report-filter">
                 <input type="checkbox" checked={onlyMulti} onChange={(e) => setOnlyMulti(e.target.checked)} />
-                Только составные и угловые
+                Только составные и с подрезкой
               </label>
             </div>
           </div>
@@ -631,7 +635,7 @@ export default function ReportPage({
                       <small className="report-group-count">
                         {g.parts.length} дет. · {pluralPieces(g.pieces)}
                       </small>
-                      <span className="report-group-len">{fmt(g.totalLength / 1000, 4)} м</span>
+                      <span className="report-group-len">{fmt(g.totalLength / 1000, 1)} м</span>
                     </button>
                     {!isCollapsed && <div className="report-group-leaves">{g.parts.map(renderPart)}</div>}
                   </div>
@@ -647,18 +651,18 @@ export default function ReportPage({
         </section>
 
         <footer className="report-hint">
-          Длины указаны по внешней (длинной) грани заготовки с учётом подрезки врезок в соседние трубы (металл не
-          пересекается). Угол <b>90°</b> — прямой рез, <b>45°</b> — рез на ус, <b>X° (скос Y°)</b> — угол к оси трубы
-          и угол поворота пилы от прямого реза.
+          У двойного скоса отметки по рёбрам отсчитываются от начала заготовки. На схеме утолщена верхняя грань.
+          Развёртки печатайте в масштабе 100 % и проверьте контрольный отрезок 50 мм.
         </footer>
       </main>
 
-      {preview && (
+      {cutTemplate && <CutTemplatePreview {...cutTemplate} onClose={() => setCutTemplate(null)} />}
+      {previewPart && (
         <PartPreviewModal
           project={project}
           cuts={cad.cuts}
-          partReport={preview.part}
-          piece={preview.piece}
+          partReport={previewPart}
+          piece={previewPiece}
           close={() => setPreview(null)}
         />
       )}

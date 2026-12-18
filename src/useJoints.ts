@@ -19,7 +19,7 @@ function prepare(p: Project) {
   return { keys, plan, parts: p.parts, rules }
 }
 type CacheEntry = { key: string; mesh: CutMesh }
-export function useJoints(p: Project) {
+export function useJoints(p: Project, cutContours = false) {
   const signature = useMemo(() => geometryKey(p.parts, p.joints), [p.parts, p.joints])
   const prepared = useMemo(() => prepare(p), [signature])
   const cache = useRef(new Map<string, CacheEntry>())
@@ -55,6 +55,8 @@ export function useJoints(p: Project) {
           setProgress,
           abort.signal,
           changed,
+          [],
+          cutContours,
         )
         if (abort.signal.aborted) return
         const meshes = new Map([...available, ...result.meshes])
@@ -73,7 +75,7 @@ export function useJoints(p: Project) {
       clearTimeout(timer)
       abort.abort()
     }
-  }, [prepared, available, retry])
+  }, [prepared, available, retry, cutContours])
   const ready = completed?.data === prepared
   return {
     cuts: ready ? completed.meshes : available,

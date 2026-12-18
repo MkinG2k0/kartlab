@@ -451,6 +451,12 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.cut-marking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
 .cut-angle {
   font-weight: 550;
   color: #d7dce4;
@@ -460,11 +466,94 @@
 }
 .cut-angle.notch {
   color: #68f7ff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 .cut-note {
-  margin-left: 6px;
   color: var(--muted);
   font-size: 11px;
+}
+.cut-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.79rem;
+  font-variant-numeric: tabular-nums;
+}
+.cut-mark svg {
+  flex: none;
+}
+.cut-template {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+.cut-template:hover {
+  color: #ffcb29;
+}
+.cut-status {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+.cut-preview {
+  box-sizing: border-box;
+  width: min(840px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(12px, 2.5vw, 22px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #1a1d23;
+  color: #f3f5f8;
+}
+.cut-preview::backdrop {
+  background: #08090bd9;
+}
+.cut-preview-header,
+.cut-preview-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cut-preview-header h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+.cut-preview-image {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  margin-block: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #111317;
+}
+.cut-preview-image img {
+  display: block;
+  width: 100%;
+  max-height: 60dvh;
+  object-fit: contain;
+}
+.cut-preview-footer {
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.cut-preview-footer .btn {
+  margin-left: auto;
 }
 .report-tag {
   margin-left: 6px;
@@ -634,6 +723,13 @@
   }
 }
 @media print {
+  .cut-mark {
+    color: #111;
+  }
+  .cut-template,
+  .cut-preview {
+    display: none;
+  }
   :root {
     color-scheme: light;
   }

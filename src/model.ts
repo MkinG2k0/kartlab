@@ -222,6 +222,11 @@ export type ObjectLink = {
   a: ObjectLinkNode
   b: ObjectLinkNode
 }
+export type MeasurementPlane = 'auto' | 'XY' | 'XZ' | 'YZ'
+export type MeasurementPin =
+  | { id: string; kind: 'item'; itemId: string }
+  | { id: string; kind: 'points'; points: [Coord, Coord]; plane?: MeasurementPlane; offset?: number; name?: string }
+
 export type Project = {
   id: string
   name: string
@@ -232,6 +237,7 @@ export type Project = {
   groups: Record<string, string>
   joints?: JointRule[]
   pins?: PinGroup[]
+  measurements?: MeasurementPin[]
   links?: ObjectLink[]
   customDefs?: CustomObjectDef[]
 }
@@ -887,6 +893,20 @@ export function validProject(p: Project): boolean {
             (!r.ids || (Array.isArray(r.ids) && r.ids.every((id) => typeof id === 'string'))),
         ))) ||
     new Set(allIds).size !== allIds.length ||
+    (p.measurements !== undefined &&
+      (!Array.isArray(p.measurements) ||
+        !p.measurements.every((m) =>
+          m && typeof m.id === 'string' &&
+          (m.kind === 'item'
+            ? allIds.includes(m.itemId)
+            : m.kind === 'points' && Array.isArray(m.points) && m.points.length === 2 &&
+              m.points.every((pt) => Array.isArray(pt) && pt.length === 3 && pt.every(Number.isFinite)) &&
+              (m.plane === undefined || m.plane === 'auto' || m.plane === 'XY' || m.plane === 'XZ' || m.plane === 'YZ') &&
+              (m.offset === undefined || Number.isFinite(m.offset)) &&
+              (m.name === undefined || typeof m.name === 'string')
+          ),
+        ) ||
+        new Set(p.measurements.map((m) => m.id)).size !== p.measurements.length)) ||
     p.parts.some((part) => part.group && !Object.hasOwn(p.groups, part.group)) ||
     objs.some((o) => o.group && !Object.hasOwn(p.groups, o.group)) ||
     p.parts.some(

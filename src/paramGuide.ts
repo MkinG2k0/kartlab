@@ -5,7 +5,6 @@ import {
   buildSceneObjectMesh,
   getCatalogEntry,
   normalizeObjectParams,
-  objectQuaternion,
   sliderBounds,
   validateObjectParams,
 } from './sceneObjects'
@@ -19,6 +18,7 @@ type MeshSnapshot = {
   size: T.Vector3
   vertCount: number
   quat: T.Quaternion
+  localMatrix: T.Matrix4
 }
 
 function disposeMeshResources(mesh: T.Object3D) {
@@ -55,6 +55,7 @@ function snapshotMeshes(group: T.Group): MeshSnapshot[] {
       size,
       vertCount: posAttr ? posAttr.count : 0,
       quat,
+      localMatrix: child.matrixWorld.clone(),
     })
   })
   group.position.copy(savedPos)
@@ -72,7 +73,15 @@ function sameSnapshot(a: MeshSnapshot, b: MeshSnapshot, tol = 0.05): boolean {
   return Math.abs(a.quat.dot(b.quat)) > 1 - 1e-4
 }
 
-function addHighlightMesh(target: T.Group, src: T.Mesh, color: string, opacity: number, edgeOpacity: number, order: number) {
+function addHighlightMesh(
+  target: T.Group,
+  src: T.Mesh,
+  color: string,
+  opacity: number,
+  edgeOpacity: number,
+  order: number,
+  localMatrix?: T.Matrix4,
+) {
   const overlay = new T.Mesh(
     src.geometry,
     new T.MeshBasicMaterial({
@@ -87,7 +96,7 @@ function addHighlightMesh(target: T.Group, src: T.Mesh, color: string, opacity: 
   const pos = new T.Vector3()
   const quat = new T.Quaternion()
   const scl = new T.Vector3()
-  src.matrixWorld.decompose(pos, quat, scl)
+  ;(localMatrix ?? src.matrixWorld).decompose(pos, quat, scl)
   overlay.position.copy(pos)
   overlay.quaternion.copy(quat)
   overlay.scale.copy(scl)
@@ -150,6 +159,12 @@ function pickAlternateParams(obj: SceneObject, paramKey: string): Record<string,
   } else if (Math.abs(cur) < 1e-6) {
     const def = entry.defaults[paramKey] ?? 0
     if (def > 0 && def <= b.max) candidates.push(def)
+    if (b.min < 0 && b.max > 0) {
+      const span = Math.max(1, b.max - b.min)
+      const delta = Math.max(field.step ?? 1, span * 0.12)
+      if (delta <= b.max) candidates.push(delta)
+      if (-delta >= b.min) candidates.push(-delta)
+    }
     const mid = Math.round((b.min + b.max) * 0.45)
     const fallback = Math.min(b.max, Math.max(b.min, mid || (field.step ?? 10)))
     if (fallback > 0) candidates.push(fallback)
@@ -190,12 +205,12 @@ export function buildParamHoverGuide(
   const baseGroup = buildSceneObjectMesh(obj, false, { fine: false }, existingParts)
   const altGroup = buildSceneObjectMesh({ ...obj, params: altParams }, false, { fine: false }, existingParts)
 
+  const guide = new T.Group()
+  guide.position.copy(baseGroup.position)
+  guide.quaternion.copy(baseGroup.quaternion)
+
   const baseSnaps = snapshotMeshes(baseGroup)
   const altSnaps = snapshotMeshes(altGroup)
-
-  const guide = new T.Group()
-  guide.position.set(obj.pos[0], obj.pos[1], obj.pos[2])
-  guide.quaternion.copy(objectQuaternion(obj.rot))
 
   const focusSum = new T.Vector3()
   let focusCount = 0
@@ -207,8 +222,8 @@ export function buildParamHoverGuide(
       const a = baseSnaps[i]
       const b = altSnaps[i]
       if (sameSnapshot(a, b)) continue
-      addHighlightMesh(guide, a.mesh, '#63ecff', 0.32, 0.9, 20)
-      addHighlightMesh(guide, b.mesh, '#ffca28', 0.16, 0.65, 18)
+      addHighlightMesh(guide, a.mesh, '#63ecff', 0.32, 0.9, 20, a.localMatrix)
+      addHighlightMesh(guide, b.mesh, '#ffca28', 0.16, 0.65, 18, b.localMatrix)
       usedGeoms.add(a.mesh.geometry)
       usedGeoms.add(b.mesh.geometry)
       focusSum.add(a.center)
@@ -224,7 +239,7 @@ export function buildParamHoverGuide(
       const j = altSnaps.findIndex((b, idx) => !matchedAlt.has(idx) && sameSnapshot(a, b))
       if (j >= 0) matchedAlt.add(j)
       else {
-        addHighlightMesh(guide, a.mesh, '#63ecff', 0.32, 0.9, 20)
+        addHighlightMesh(guide, a.mesh, '#63ecff', 0.32, 0.9, 20, a.localMatrix)
         usedGeoms.add(a.mesh.geometry)
         focusSum.add(a.center)
         focusCount++
@@ -233,7 +248,7 @@ export function buildParamHoverGuide(
     for (let j = 0; j < altSnaps.length; j++) {
       if (matchedAlt.has(j)) continue
       const b = altSnaps[j]
-      addHighlightMesh(guide, b.mesh, '#63ecff', 0.34, 0.92, 20)
+      addHighlightMesh(guide, b.mesh, '#63ecff', 0.34, 0.92, 20, b.localMatrix)
       usedGeoms.add(b.mesh.geometry)
       focusSum.add(b.center)
       focusCount++

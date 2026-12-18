@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { driveCatalog, driveError, axleProfile, sprocketDisk, centers, chainMesh, sprocketMesh, outerFactor, chainPath } from './drive'
-import { lowerEye, steeringTip, type MovingGroup } from './suspension'
+import { lowerEye, snapGroup, steeringTip, wishbonePoseAt, wishboneStaticPose, type MovingGroup } from './suspension'
 import type { AssemblyType, Coord, ObjectCategory, SceneObjectType } from './model'
 import { buildSkidPlateSpecs, SKID_PLATE_DEFAULTS } from './skidPlate'
 
@@ -501,6 +501,7 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       upperReach: 165,
       pivotWidth: 185,
       armSpacing: 110,
+      armAngle: 0,
       tubeDiameter: 22,
       shockOffset: 105,
       withHub: 1,
@@ -523,6 +524,17 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       { key: 'upperReach', label: 'Вылет верхний', unit: 'мм', min: 70, max: 600, sliderMin: 90, sliderMax: 420, step: 5 },
       { key: 'pivotWidth', label: 'База на раме', unit: 'мм', min: 80, max: 500, sliderMin: 100, sliderMax: 350, step: 5 },
       { key: 'armSpacing', label: 'Разнос по высоте', unit: 'мм', min: 50, max: 300, sliderMin: 60, sliderMax: 220, step: 5 },
+      {
+        key: 'armAngle',
+        label: 'Угол рычагов',
+        unit: '°',
+        min: -45,
+        max: 45,
+        sliderMin: -35,
+        sliderMax: 35,
+        step: 1,
+        hint: '0° = горизонтально, >0° = вверх, <0° = вниз от рамы к ступице',
+      },
       { key: 'tubeDiameter', label: 'Диаметр трубы', unit: 'мм', min: 12, max: 50, sliderMin: 14, sliderMax: 38, step: 1 },
       {
         key: 'shockOffset',
@@ -750,11 +762,12 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
     orientation: {
       front: [-1, 0, 0],
       up: [0, 0, 1],
-      summary: 'Шарнирные втулки к раме в X=0 (±pivotSpan/2), усилитель и уши амортов на +shockOffset, подшипники оси снизу балок на +axleOffset (-bearingDrop по Z), задняя замыкающая балка в +length',
+      summary: 'Шарнирные втулки к раме в X=0, Y=±(pivotSpan/2 − bushingInset), усилитель и уши амортов на +shockOffset, подшипники оси снизу балок на +axleOffset (-bearingDrop по Z), задняя замыкающая балка в +length',
     },
     defaults: {
       length: 520,
       pivotSpan: 420,
+      bushingInset: 0,
       rearWidth: 460,
       tubeSize: 30,
       dropZ: 0,
@@ -784,14 +797,23 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       },
       {
         key: 'pivotSpan',
-        label: 'База втулок на раме Y',
+        label: 'Исходная база втулок Y',
         unit: 'мм',
         min: 180,
         max: 900,
         sliderMin: 220,
         sliderMax: 760,
         step: 10,
-        hint: 'Расстояние между сайлентблоками крепления к раме',
+        hint: 'Расстояние между центрами втулок при нулевом смещении',
+      },
+      {
+        key: 'bushingInset',
+        label: 'Смещение втулок к центру Y',
+        unit: 'мм',
+        min: 0,
+        max: 450,
+        step: 1,
+        hint: 'Сдвиг каждой втулки и её крепления к центру маятника. 20 мм с каждой стороны уменьшает расстояние между втулками на 40 мм.',
       },
       { key: 'rearWidth', label: 'Ширина под ось Y', unit: 'мм', min: 180, max: 1000, sliderMin: 220, sliderMax: 820, step: 10 },
       { key: 'tubeSize', label: 'Профиль рычага', unit: 'мм', min: 18, max: 55, sliderMin: 20, sliderMax: 45, step: 2 },
@@ -1248,6 +1270,8 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
       return 'База на раме слишком узкая для заданного диаметра трубы'
     if (p.mode === 2 && Math.abs(p.reach - p.upperReach) > p.armSpacing * 1.2)
       return 'Слишком большая разница между верхним и нижним рычагом для заданного разноса'
+    if (p.mode === 2 && !wishbonePoseAt(p, (p.armAngle ?? 0) * DEG))
+      return 'Угол рычагов недостижим для заданных вылетов и разноса'
   } else if (type === 'skid_plate') {
     if (p.cornerRadius > Math.min(p.w, p.d) / 2 - 0.1)
       return 'Радиус скругления слишком велик для габаритов пластины'
@@ -1271,6 +1295,8 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
       return 'Положение оси не может превышать длину маятника'
     if (p.bushingLength > p.pivotSpan * 0.45)
       return 'Длина втулки слишком велика для заданной базы на раме'
+    if ((p.bushingInset ?? 0) > rearSwingarmBushingSpacing(p).maxInset)
+      return 'Уменьшите смещение втулок, чтобы их крепления не пересекались'
     if (p.tubeSize > p.bushingLength - 8)
       return 'Профиль рычага должен помещаться на длине обоймы втулки'
   } else if (type === 'pivot_bushing') {
@@ -1337,9 +1363,10 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
           : p.mode === 1
             ? p.upperReach
             : Math.max(p.reach, p.upperReach) + (p.withHub >= 1 ? p.hubLength + 12 : 18)
-      const h = p.mode === 2 ? p.armSpacing + p.tubeDiameter * 2.5 : p.tubeDiameter * 2.5
+      const rad = Math.abs(p.armAngle ?? 0) * DEG
+      const h = (p.mode === 2 ? p.armSpacing : 0) + maxReach * Math.sin(rad) + p.tubeDiameter * 2.5
       const mountPad = p.frameMounts >= 1 ? p.mountDepth : 0
-      return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach + p.tubeDiameter + mountPad, h]
+      return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach * Math.cos(rad) + p.tubeDiameter + mountPad, h]
     }
     case 'skid_plate': {
       const ribPad = p.ribStyle > 0 ? p.ribHeight * 2 : 0
@@ -1355,7 +1382,7 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
     }
     case 'rear_swingarm': {
       const l = rearSwingarmLayout(p)
-      const maxW = Math.max(p.pivotSpan + l.m.innerSpan + l.m.earThick * 2 + 24, p.rearWidth + p.tubeSize + 40)
+      const maxW = Math.max(2 * l.halfBushing + l.m.innerSpan + l.m.earThick * 2 + 24, l.frontCrossHalfY * 2, p.pivotSpan + p.tubeSize, p.rearWidth + p.tubeSize + 40)
       const trussDrop = p.trussStyle >= 1 ? p.tubeSize * 2.1 : 0
       const bearExtent = l.bearingDrop + l.bearR + 12
       const spanZ = Math.abs(p.dropZ) + Math.max(l.m.flangeR, l.m.earHalfH) * 2 + Math.max(trussDrop, bearExtent) + 30
@@ -1518,6 +1545,16 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
     case 'a_arm': {
       const sign = p.side === 1 ? -1 : 1
       const base = (upper: boolean) => -sign * (armMountDepth(p, upper) + (p.frameMounts >= 2 ? 6 : 0))
+      const pose = wishboneStaticPose(p)
+      const withPose = (pts: { offset: T.Vector3; label: string }[]) => {
+        if (!pose) return pts
+        for (const pt of pts) {
+          const g = snapGroup(pt.label)
+          const m = g && pose[g]
+          if (m) pt.offset.applyMatrix4(m)
+        }
+        return pts
+      }
       if (p.mode === 0) {
         const pts: { offset: T.Vector3; label: string }[] = [
           { offset: new T.Vector3(0, 0, 0), label: 'Ось к раме' },
@@ -1529,7 +1566,7 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
         if (p.shockOffset > 0) {
           pts.push({ offset: lowerEye(p), label: 'Ухо аморта' })
         }
-        return pts
+        return withPose(pts)
       }
       if (p.mode === 1) {
         const pts: { offset: T.Vector3; label: string }[] = [
@@ -1539,7 +1576,7 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
         if (p.frameMounts >= 1) {
           pts.push({ offset: new T.Vector3(0, base(true), 0), label: 'База к раме верх' })
         }
-        return pts
+        return withPose(pts)
       }
       const pts: { offset: T.Vector3; label: string }[] = [
         { offset: new T.Vector3(0, 0, 0), label: 'Крепление низ' },
@@ -1567,7 +1604,7 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
           label: 'Ступица 4×110',
         })
       }
-      return pts
+      return withPose(pts)
     }
     case 'skid_plate':
       return [
@@ -1602,8 +1639,8 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       const deckPt = l.beamAtX(deckX)
       const pts: { offset: T.Vector3; label: string }[] = [
         { offset: new T.Vector3(0, 0, 0), label: 'Ось шарнира (к раме)' },
-        { offset: new T.Vector3(0, -l.halfPivot, 0), label: 'Втулка рамы лев.' },
-        { offset: new T.Vector3(0, l.halfPivot, 0), label: 'Втулка рамы прав.' },
+        { offset: new T.Vector3(0, -l.halfBushing, 0), label: 'Втулка рамы лев.' },
+        { offset: new T.Vector3(0, l.halfBushing, 0), label: 'Втулка рамы прав.' },
         ...(p.frameMounts >= 1 ? [{ offset: new T.Vector3(-l.m.earDepth - (p.frameMounts >= 2 ? l.m.plateThick : 0), 0, 0), label: 'База к раме' }] : []),
         { offset: new T.Vector3(deckX + l.upX * l.tubeR, 0, deckPt.z + l.upZ * l.tubeR), label: 'Площадка (верх)' },
         { offset: new T.Vector3(l.axlePosX, 0, l.axleZ), label: 'Ось заднего вала' },
@@ -1764,9 +1801,19 @@ function makeRoundedEarGeo(depth: number, halfH: number, holeR: number, thick: n
   return geo
 }
 
+export function rearSwingarmBushingSpacing(p: Record<string, number>) {
+  // The sleeve, ears and fasteners share the same centre spacing on both sides.
+  const hardwareExtra = p.frameMounts >= 1 ? 52 : 10
+  const minSpan = Math.max(p.bushingLength / 0.45, p.bushingLength + hardwareExtra)
+  const maxInset = Math.max(0, (p.pivotSpan - minSpan) / 2)
+  return { hardwareExtra, minSpan, maxInset }
+}
+
 export function rearSwingarmLayout(p: Record<string, number>) {
   const m = pivotBushingMetrics(p.bushingDiameter, p.bushingLength, p.mountDepth)
   const halfPivot = p.pivotSpan / 2
+  const halfBushing = halfPivot - (p.bushingInset ?? 0)
+  const separateBushingBlocks = halfBushing !== halfPivot
   const halfRear = p.rearWidth / 2
   const tubeR = p.tubeSize / 2
   const a0x = m.bushR * 0.9
@@ -1802,9 +1849,32 @@ export function rearSwingarmLayout(p: Record<string, number>) {
     const t = Math.max(0, Math.min(1, (x - a0x) / runX))
     return {
       t,
-      y: halfPivot * (1 - t) + halfRear * t,
+      y: separateBushingBlocks && x < frontCrossX ? halfBushing : halfPivot * (1 - t) + halfRear * t,
       z: p.dropZ * t,
     }
+  }
+
+  const frontCross = beamAtX(frontCrossX)
+  const frontCrossHalfY = separateBushingBlocks ? Math.max(frontCross.y + tubeR, halfBushing + tubeR) : frontCross.y
+  const bushingBlockPath = (side: number): [Coord, Coord] | undefined => {
+    if (!separateBushingBlocks) return
+    const y = side * halfBushing
+    return [
+      [a0x, y, 0],
+      [frontCrossX - tubeR * cosP, y, frontCross.z - tubeR * sinP],
+    ]
+  }
+
+  const sideArmPath = (side: number): Coord[] => {
+    const path: Coord[] = separateBushingBlocks
+      ? [[frontCrossX, side * frontCross.y, frontCross.z]]
+      : [[a0x, side * halfPivot, 0]]
+    if (hasTaperBumper) {
+      const bend = beamAtX(bendX)
+      path.push([bendX, side * bend.y, bend.z])
+    }
+    path.push([p.length, side * (hasTaperBumper ? rearTipHalf : halfRear), p.dropZ])
+    return path
   }
 
   const rawExtraX = p.extraCrossOffset ?? 0
@@ -1825,11 +1895,11 @@ export function rearSwingarmLayout(p: Record<string, number>) {
   const axleZ = axPt.z - cosP * bearingDrop
   return {
     m,
-    halfPivot,
-    halfRear,
+    halfBushing,
     tubeR,
     a0x,
     frontCrossX,
+    frontCrossHalfY,
     axleX,
     axlePosX,
     bearR,
@@ -1840,9 +1910,8 @@ export function rearSwingarmLayout(p: Record<string, number>) {
     extraCrossX,
     hasExtraCross,
     extraCrossPt,
-    bendX,
-    hasTaperBumper,
-    rearTipHalf,
+    sideArmPath,
+    bushingBlockPath,
     pitchRad,
     pitchDeg,
     cosP,
@@ -2372,11 +2441,10 @@ export function buildAssemblyParts(
     const parts: PartMeshSpec[] = []
     const l = rearSwingarmLayout(p)
     const {
-      halfPivot,
-      halfRear,
+      halfBushing,
       tubeR,
-      a0x,
       frontCrossX,
+      frontCrossHalfY,
       axleX,
       axlePosX,
       bearR,
@@ -2387,9 +2455,8 @@ export function buildAssemblyParts(
       extraCrossX,
       hasExtraCross,
       extraCrossPt,
-      bendX,
-      hasTaperBumper,
-      rearTipHalf,
+      sideArmPath,
+      bushingBlockPath,
       pitchDeg,
       cosP,
       sinP,
@@ -2505,7 +2572,7 @@ export function buildAssemblyParts(
     // 1. Frame pivot bushings + weld-on frame clevises + bolts & nuts on left & right
     for (const sy of [-1, 1]) {
       appendPivotBushingParts(parts, {
-        center: [0, sy * halfPivot, 0],
+        center: [0, sy * halfBushing, 0],
         bushingDiameter: p.bushingDiameter,
         bushingLength: p.bushingLength,
         mountStyle: p.frameMounts,
@@ -2519,7 +2586,11 @@ export function buildAssemblyParts(
 
     // 2. Front crossmember (behind bushings) + shock-level reinforcement crossmember ("усилитель")
     const fPt = beamAtX(frontCrossX)
-    pushTube([[frontCrossX, -fPt.y, fPt.z], [frontCrossX, fPt.y, fPt.z]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+    pushTube([[frontCrossX, -frontCrossHalfY, fPt.z], [frontCrossX, frontCrossHalfY, fPt.z]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+    for (const side of [-1, 1]) {
+      const path = bushingBlockPath(side)
+      if (path) pushTube(path, p.tubeSize, p.tubeSize, 'accent', planeNormal)
+    }
     const rcPt = beamAtX(reinfCrossX)
     if (hasReinfCross) {
       pushTube([[reinfCrossX, -rcPt.y, rcPt.z], [reinfCrossX, rcPt.y, rcPt.z]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
@@ -2535,51 +2606,11 @@ export function buildAssemblyParts(
     }
 
     // 3. Continuous mitered perimeter frame (side beams + rear closing beam / protective bumper)
-    const bPt = beamAtX(bendX)
-    if (rearClose === 1) {
-      pushTube(
-        [
-          [a0x, -halfPivot, 0],
-          [p.length, -halfRear, p.dropZ],
-          [p.length, halfRear, p.dropZ],
-          [a0x, halfPivot, 0],
-        ],
-        p.tubeSize,
-        p.tubeSize,
-        'accent',
-        planeNormal,
-      )
-    } else if (rearClose === 2 && hasTaperBumper) {
-      pushTube(
-        [
-          [a0x, -halfPivot, 0],
-          [bendX, -bPt.y, bPt.z],
-          [p.length, -rearTipHalf, p.dropZ],
-          [p.length, rearTipHalf, p.dropZ],
-          [bendX, bPt.y, bPt.z],
-          [a0x, halfPivot, 0],
-        ],
-        p.tubeSize,
-        p.tubeSize,
-        'accent',
-        planeNormal,
-      )
-    } else if (rearClose === 2) {
-      pushTube(
-        [
-          [a0x, -halfPivot, 0],
-          [p.length, -halfRear, p.dropZ],
-          [p.length, halfRear, p.dropZ],
-          [a0x, halfPivot, 0],
-        ],
-        p.tubeSize,
-        p.tubeSize,
-        'accent',
-        planeNormal,
-      )
+    if (rearClose >= 1) {
+      pushTube([...sideArmPath(-1), ...sideArmPath(1).reverse()], p.tubeSize, p.tubeSize, 'accent', planeNormal)
     } else {
       for (const sy of [-1, 1]) {
-        pushTube([[a0x, sy * halfPivot, 0], [p.length, sy * halfRear, p.dropZ]], p.tubeSize, p.tubeSize, 'accent', planeNormal)
+        pushTube(sideArmPath(sy), p.tubeSize, p.tubeSize, 'accent', planeNormal)
       }
     }
 
@@ -4622,6 +4653,29 @@ export function buildAssemblyParts(
 
     for (let i = lowerStart; i < parts.length; i++) {
       parts[i].motion = i < upperStart ? 'lower' : i < uprightStart ? 'upper' : 'upright'
+    }
+    const staticPose = wishboneStaticPose(p)
+    if (staticPose) {
+      const pos = new T.Vector3()
+      const quat = new T.Quaternion()
+      const scl = new T.Vector3()
+      const euler = new T.Euler()
+      for (let i = lowerStart; i < parts.length; i++) {
+        const spec = parts[i]
+        const mat = spec.motion && staticPose[spec.motion]
+        if (!mat) continue
+        const p0 = spec.position ? new T.Vector3(...spec.position) : new T.Vector3()
+        const q0 = spec.rotation
+          ? new T.Quaternion().setFromEuler(
+              new T.Euler(spec.rotation[0] * DEG, spec.rotation[1] * DEG, spec.rotation[2] * DEG, 'XYZ'),
+            )
+          : new T.Quaternion()
+        const m = mat.clone().multiply(new T.Matrix4().compose(p0, q0, new T.Vector3(1, 1, 1)))
+        m.decompose(pos, quat, scl)
+        euler.setFromQuaternion(quat, 'XYZ')
+        spec.position = [pos.x, pos.y, pos.z]
+        spec.rotation = [euler.x / DEG, euler.y / DEG, euler.z / DEG]
+      }
     }
     // Keep bushR referenced cleanly
     void bushR
