@@ -73,6 +73,7 @@ import {
   unbindPins,
   type Knot,
   type MeasurementPin,
+  type MeasurementPlane,
   type ObjectLink,
   type ObjectLinkNode,
   type PinGroup,
@@ -145,7 +146,7 @@ import {
 } from './inspection'
 import { InspectTimeline, type TimelineSpeed } from './InspectTimeline'
 import { AssemblyPanel } from './AssemblyPanel'
-import { MeasurementsPanel } from './MeasurementsPanel'
+import { MeasurementsPanel, MeasurementValues } from './MeasurementsPanel'
 import { readMeasurement, type MeasurementBounds, type MeasurementMode } from './measurements'
 import {
   buildAssemblyPlan,
@@ -592,10 +593,16 @@ export default function Editor({
   const [filletDraft, setFilletDraft] = useState<FilletDraft | null>(null)
   const [foldSections, setFoldSections] = useState<Set<string>>(() => new Set())
   const [assemblyOpen, setAssemblyOpen] = useState(false)
+  const [leftTab, setLeftTab] = useState<'parts' | 'measurements'>('parts')
   const [measureMode, setMeasureMode] = useState<MeasurementMode | null>(null)
+  const [measurePlane, setMeasurePlane] = useState<MeasurementPlane>('auto')
+  const [measureOffset, setMeasureOffset] = useState<number | undefined>(undefined)
   const [measureItem, setMeasureItem] = useState<string>()
   const [measurePoints, setMeasurePoints] = useState<[Coord, Coord]>()
+  const [selectedMeasurementId, setSelectedMeasurementId] = useState<string>()
   const [measurementBounds, setMeasurementBounds] = useState(new Map<string, MeasurementBounds>())
+  const [sceneBoxes, setSceneBoxes] = useState<MeasurementBounds[]>([])
+  const [measureViewDir, setMeasureViewDir] = useState<Coord | undefined>(undefined)
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress>(() =>
     loadAssemblyProgress(p.id),
   )
@@ -1133,6 +1140,7 @@ export default function Editor({
     setHist(nextHist)
     persistHistory(nextHist)
     reset()
+    if (measureMode === 'points') setTool('measure')
     save({ ...target, date: Date.now() })
   }
   function selectNode(i: number, focus = true, mode: boolean | 'toggle' = false) {
@@ -1207,6 +1215,9 @@ export default function Editor({
     setMeasureMode(null)
     setMeasureItem(undefined)
     setMeasurePoints(undefined)
+    setMeasureOffset(undefined)
+    setSelectedMeasurementId(undefined)
+    setLeftTab('parts')
     reset()
   }
   function changeMeasurementMode(mode: MeasurementMode) {
@@ -1215,6 +1226,8 @@ export default function Editor({
     select(emptySets())
     setMeasureItem(undefined)
     setMeasurePoints(undefined)
+    setMeasureOffset(undefined)
+    setMeasureViewDir(viewport.current?.viewDirection())
     setMeasureMode(mode)
   }
   function toggleMeasurements() {
@@ -1228,6 +1241,10 @@ export default function Editor({
     changeMeasurementMode('item')
     toggleRight(true)
     if (window.innerWidth <= 760) toggleLeft(false)
+    else {
+      toggleLeft(true)
+      setLeftTab('measurements')
+    }
   }
   function addRouteNow(draft: RouteDraft, pos: Coord) {
     const preset = getRoutePreset(draft.kind)
@@ -1936,6 +1953,25 @@ export default function Editor({
     })
     select(new Set([...sel].filter((id) => !ids.has(id))))
   }
+  function hideSelected() {
+    if (!selected.length && !selectedObjs.length) {
+      message('Выберите деталь или объект')
+      return
+    }
+    const ids = new Set([...selected.map((x) => x.id), ...selectedObjs.map((o) => o.id)])
+    commit({
+      parts: p.parts.map((x) => (ids.has(x.id) ? { ...x, hidden: true } : x)),
+      objects: objects.map((o) => (ids.has(o.id) ? { ...o, hidden: true } : o)),
+    })
+    select(new Set([...sel].filter((id) => !ids.has(id))))
+  }
+  function showAllElements() {
+    if (!p.parts.some((x) => x.hidden) && !objects.some((o) => o.hidden)) return
+    commit({
+      parts: p.parts.map((x) => (x.hidden ? { ...x, hidden: undefined } : x)),
+      objects: objects.map((o) => (o.hidden ? { ...o, hidden: undefined } : o)),
+    })
+  }
   function buildCornerProject(
     draft: Pick<
       FilletDraft,
@@ -2404,30 +2440,98 @@ export default function Editor({
   const measurementPins = p.measurements ?? EMPTY_MEASUREMENTS
   const activeMeasurement = useMemo<MeasurementPin | undefined>(() => {
     if (measureMode === 'item' && measureItem) return { id: 'preview', kind: 'item', itemId: measureItem }
-    if (measureMode === 'points' && measurePoints) return { id: 'preview', kind: 'points', points: measurePoints }
-  }, [measureMode, measureItem, measurePoints])
+    if (measureMode === 'points' && measurePoints) {
+      return {
+        id: 'preview',
+        kind: 'points',
+        points: measurePoints,
+        plane: measurePlane,
+        ...(measureOffset !== undefined ? { offset: measureOffset } : {}),
+      }
+    }
+  }, [measureMode, measureItem, measurePoints, measurePlane, measureOffset])
   const matchingMeasurementPin = activeMeasurement?.kind === 'item'
     ? measurementPins.find((pin) => pin.kind === 'item' && pin.itemId === activeMeasurement.itemId)
     : undefined
   const currentReading = useMemo(
-    () => activeMeasurement && readMeasurement(activeMeasurement, measurementBounds, p.parts, objects),
-    [activeMeasurement, measurementBounds, p.parts, objects],
+    () => activeMeasurement && readMeasurement(activeMeasurement, measurementBounds, p.parts, objects, sceneBoxes, measureViewDir),
+    [activeMeasurement, measurementBounds, p.parts, objects, sceneBoxes, measureViewDir],
   )
   const savedReadings = useMemo(
-    () => measurementPins.flatMap((pin) => readMeasurement(pin, measurementBounds, p.parts, objects) ?? []),
-    [measurementPins, measurementBounds, p.parts, objects],
+    () => measurementPins.flatMap((pin) => readMeasurement(pin, measurementBounds, p.parts, objects, sceneBoxes, measureViewDir) ?? []),
+    [measurementPins, measurementBounds, p.parts, objects, sceneBoxes, measureViewDir],
+  )
+  const selectedPin = useMemo(
+    () => measurementPins.find((pin) => pin.id === selectedMeasurementId),
+    [measurementPins, selectedMeasurementId],
+  )
+  const selectedReading = useMemo(
+    () => savedReadings.find((r) => r.id === selectedMeasurementId),
+    [savedReadings, selectedMeasurementId],
   )
   const measurementOverlays = useMemo(() => {
-    if (assemblyOpen || inspectOpen) return
+    if (!measureMode || assemblyOpen || inspectOpen) return
     const saved = savedReadings.flatMap(({ id, overlay }) =>
       overlay && id !== matchingMeasurementPin?.id ? [{ ...overlay, bounds: undefined }] : [],
     )
-    return currentReading?.overlay?.bounds ? [...saved, currentReading.overlay] : saved
-  }, [assemblyOpen, inspectOpen, savedReadings, matchingMeasurementPin, currentReading])
+    return currentReading?.overlay ? [...saved, currentReading.overlay] : saved
+  }, [measureMode, assemblyOpen, inspectOpen, savedReadings, matchingMeasurementPin, currentReading])
   function pinMeasurement() {
     if (!activeMeasurement || !currentReading?.overlay || matchingMeasurementPin) return
-    commit({ measurements: [...measurementPins, { ...activeMeasurement, id: uid() }] })
+    const id = uid()
+    commit({ measurements: [...measurementPins, { ...activeMeasurement, id }] })
+    setSelectedMeasurementId(id)
+    setMeasureOffset(undefined)
     if (activeMeasurement.kind === 'points') viewport.current?.clear()
+  }
+  function updateSavedMeasurement(id: string, patch: { plane?: MeasurementPlane; offset?: number | undefined }) {
+    commit({
+      measurements: measurementPins.map((entry) => {
+        if (entry.id !== id || entry.kind !== 'points') return entry
+        const next: MeasurementPin = { ...entry }
+        if (patch.plane !== undefined) next.plane = patch.plane
+        if ('offset' in patch) {
+          if (patch.offset === undefined) delete next.offset
+          else next.offset = patch.offset
+        }
+        return next
+      }),
+    })
+  }
+  function updateMeasurementPlane(next: MeasurementPlane) {
+    setMeasureViewDir(viewport.current?.viewDirection())
+    if (!activeMeasurement && selectedPin?.kind === 'points') {
+      updateSavedMeasurement(selectedPin.id, { plane: next, offset: undefined })
+      return
+    }
+    setMeasurePlane(next)
+    setMeasureOffset(undefined)
+  }
+  function updateMeasurementOffset(next: number | undefined) {
+    if (!activeMeasurement && selectedPin?.kind === 'points') {
+      updateSavedMeasurement(selectedPin.id, { offset: next })
+      return
+    }
+    setMeasureOffset(next)
+  }
+  function selectSavedMeasurement(pin: MeasurementPin) {
+    setSelectedMeasurementId(pin.id)
+    if (!measureMode) {
+      closeAssembly()
+      closeInspect()
+      setPickMode('')
+      setMeasureViewDir(viewport.current?.viewDirection())
+      setMeasureMode(pin.kind === 'points' ? 'points' : 'item')
+      switchTool(pin.kind === 'points' ? 'measure' : 'select')
+      toggleRight(true)
+    }
+    if (pin.kind === 'points') {
+      setMeasurePoints(undefined)
+      setMeasurePlane(pin.plane ?? 'auto')
+      setMeasureOffset(undefined)
+    } else {
+      setMeasureItem(pin.itemId)
+    }
   }
   const state = {
     ...settings,
@@ -2449,8 +2553,20 @@ export default function Editor({
     section,
     assembly: assemblyVisual,
     measurementOverlays,
-    onMeasureItem: measureMode === 'item' ? setMeasureItem : undefined,
-    onMeasurePoints: measureMode === 'points' ? setMeasurePoints : undefined,
+    measurePlane,
+    measureNavigate: measureMode === 'navigate',
+    selectedMeasurementId,
+    onMeasureItem: measureMode === 'item' ? (id: string) => { setMeasureItem(id); setSelectedMeasurementId(undefined) } : undefined,
+    onMeasurePoints: measureMode === 'points'
+      ? (pts?: [Coord, Coord]) => {
+          setMeasurePoints(pts)
+          setMeasureOffset(undefined)
+          if (pts) {
+            setSelectedMeasurementId(undefined)
+            setMeasureViewDir(viewport.current?.viewDirection())
+          }
+        }
+      : undefined,
     onSectionOffset: (offset: number) => setSection((prev) => ({ ...prev, offset })),
     inspectKinematics: inspectOpen && inspectTab === 'kinematics' && kinematics.enabled,
     onWheelBump: (wheelId: string, deltaZ: number, phase: 'start' | 'move' | 'end') => {
@@ -2677,15 +2793,11 @@ export default function Editor({
   }, [])
   useLayoutEffect(() => viewport.current?.update(state))
   useLayoutEffect(() => {
-    const ids = new Set(measurementPins.flatMap((pin) => pin.kind === 'item' ? [pin.itemId] : []))
-    if (measureMode === 'item' && measureItem) ids.add(measureItem)
-    const next = new Map<string, MeasurementBounds>()
-    for (const id of ids) {
-      const box = viewport.current?.measurementBounds(id)
-      if (box) next.set(id, box)
-    }
-    setMeasurementBounds((prev) => next.size || prev.size ? next : prev)
-  }, [measurementPins, measureMode, measureItem, inspectParts, inspectObjects, inspectCuts])
+    const all = viewport.current?.allMeasurementBounds()
+    if (!all) return
+    setMeasurementBounds((prev) => (all.map.size || prev.size ? all.map : prev))
+    setSceneBoxes((prev) => (all.boxes.length || prev.length ? all.boxes : prev))
+  }, [measurementPins, measureMode, measureItem, measurePoints, inspectParts, inspectObjects, inspectCuts])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (modal || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
@@ -2694,6 +2806,25 @@ export default function Editor({
       if (measureMode) {
         if (k === 'Escape') {
           closeMeasurements()
+          e.preventDefault()
+        } else if (cmd && k === 'KeyZ') {
+          history(e.shiftKey)
+          e.preventDefault()
+        } else if (cmd && k === 'KeyY') {
+          history(true)
+          e.preventDefault()
+        } else if (!cmd && k === 'KeyF') {
+          viewport.current?.frame(true)
+          e.preventDefault()
+        } else if (!cmd && !e.shiftKey && k === 'KeyH') {
+          if (e.altKey) showAllElements()
+          else if (sel.size) hideSelected()
+          e.preventDefault()
+        } else if (!cmd && k === 'KeyJ') {
+          if (!e.repeat) axisSettings({ lines: !settings.lines })
+          e.preventDefault()
+        } else if (!cmd && k === 'KeyS') {
+          axisSettings({ snap: !settings.snap })
           e.preventDefault()
         } else if (measureMode === 'points' && !cmd && viewport.current?.key(e)) {
           e.preventDefault()
@@ -2754,15 +2885,18 @@ export default function Editor({
           e.preventDefault()
           return
         }
-        if (cmd || (k !== 'KeyH' && k !== 'KeyJ')) return
+        if (cmd || k !== 'KeyJ') return
       }
       if (!cmd && k === 'KeyJ') {
         if (!e.repeat) axisSettings({ lines: !settings.lines })
         e.preventDefault()
         return
       }
-      if (!cmd && k === 'KeyH') {
-        if (!e.repeat) axisSettings({ grid: !settings.grid })
+      if (!cmd && !e.shiftKey && k === 'KeyH') {
+        if (!e.repeat) {
+          if (e.altKey) showAllElements()
+          else hideSelected()
+        }
         e.preventDefault()
         return
       }
@@ -3208,7 +3342,7 @@ export default function Editor({
           </button>
         )}
         <div className="ml-auto flex gap-1 items-center">
-          {assemblyOpen || measureMode ? (
+          {(assemblyOpen || measureMode) && (
             <button
               type="button"
               className={'icon ' + (left ? 'enabled' : '')}
@@ -3218,7 +3352,8 @@ export default function Editor({
             >
               <PanelLeft />
             </button>
-          ) : (
+          )}
+          {!assemblyOpen && (
             <>
               <button
                 className="icon history-btn"
@@ -3250,7 +3385,7 @@ export default function Editor({
             <CircleHelp />
           </button>
           {!template && (
-            <button type="button" className={'btn' + (measureMode ? ' primary' : '')} aria-label="Замеры" aria-pressed={Boolean(measureMode)} onClick={toggleMeasurements}>
+            <button type="button" className={'btn' + (measureMode ? ' primary' : '')} aria-label="Замеры" aria-pressed={Boolean(measureMode)} onClick={() => toggleMeasurements()}>
               <Ruler /> <span className="measure-mode-label">Замеры</span>
             </button>
           )}
@@ -3354,7 +3489,7 @@ export default function Editor({
           <Tools>
             <button
               className={settings.grid ? 'chosen' : ''}
-              title={settings.grid ? 'Скрыть сетку · H' : 'Показать сетку · H'}
+              title={settings.grid ? 'Скрыть сетку' : 'Показать сетку'}
               aria-label="Сетка"
               aria-pressed={settings.grid}
               onClick={() => axisSettings({ grid: !settings.grid })}
@@ -3666,6 +3801,153 @@ export default function Editor({
               </>
             ) : (
               <>
+            <div
+              className="tree-tabs"
+              role="tablist"
+              aria-label="Раздел левой панели"
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  const next = leftTab === 'parts' ? 'measurements' : 'parts'
+                  setLeftTab(next)
+                }
+              }}
+            >
+              <button
+                type="button"
+                id="left-tab-parts"
+                role="tab"
+                className="tree-tab"
+                aria-selected={leftTab === 'parts'}
+                tabIndex={leftTab === 'parts' ? 0 : -1}
+                onClick={() => setLeftTab('parts')}
+              >
+                Детали <small>{p.parts.length + objects.length}</small>
+              </button>
+              <button
+                type="button"
+                id="left-tab-measurements"
+                role="tab"
+                className="tree-tab"
+                aria-selected={leftTab === 'measurements'}
+                tabIndex={leftTab === 'measurements' ? 0 : -1}
+                onClick={() => setLeftTab('measurements')}
+              >
+                Замеры <small>{savedReadings.length}</small>
+              </button>
+            </div>
+            {leftTab === 'measurements' ? (
+              <div
+                className="tree-tabpanel"
+                role="tabpanel"
+                aria-labelledby="left-tab-measurements"
+              >
+                <header>
+                  <h2>
+                    Замеры <small>{savedReadings.length}</small>
+                  </h2>
+                  {!measureMode ? (
+                    <button
+                      type="button"
+                      className="btn tree-measure-toggle"
+                      onClick={() => toggleMeasurements()}
+                    >
+                      <Ruler size={14} /> Включить
+                    </button>
+                  ) : (
+                    savedReadings.length > 0 && (
+                      <button
+                        type="button"
+                        className="icon"
+                        title="Удалить все замеры"
+                        aria-label="Удалить все замеры"
+                        onClick={() => {
+                          setSelectedMeasurementId(undefined)
+                          commit({ measurements: [] })
+                        }}
+                      >
+                        <Trash2 />
+                      </button>
+                    )
+                  )}
+                </header>
+                <div className="tree-list tree-measures">
+                  {!measureMode && savedReadings.length > 0 && (
+                    <p className="tree-measure-note">
+                      В обычном режиме замеры скрыты. Нажмите «Включить» или выберите замер, чтобы показать их на 3D-сцене.
+                    </p>
+                  )}
+                  {savedReadings.length === 0 ? (
+                    <div className="empty-tree">
+                      <Ruler />
+                      <p>Нет закреплённых замеров</p>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          if (!measureMode) toggleMeasurements()
+                          changeMeasurementMode('item')
+                        }}
+                      >
+                        Измерить деталь
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => {
+                          if (!measureMode) toggleMeasurements()
+                          changeMeasurementMode('points')
+                        }}
+                      >
+                        Две точки
+                      </button>
+                    </div>
+                  ) : (
+                    savedReadings.map((reading) => {
+                      const pin = measurementPins.find((item) => item.id === reading.id)
+                      const isSelected = reading.id === selectedMeasurementId
+                      const planeBadge = reading.plane ? (reading.plane === 'auto' ? '3D' : reading.plane) : 'Бокс'
+                      return (
+                        <div
+                          key={reading.id}
+                          className={'measure-saved-item tree-measure-item' + (isSelected ? ' is-selected' : '')}
+                        >
+                          <div className="measure-saved-heading">
+                            <button
+                              type="button"
+                              className="tree-measure-select"
+                              onClick={() => pin && selectSavedMeasurement(pin)}
+                            >
+                              <span className="measure-plane-badge">{planeBadge}</span>
+                              <strong>{reading.name}</strong>
+                              {reading.summary && <small className="measure-summary">{reading.summary}</small>}
+                            </button>
+                            <button
+                              type="button"
+                              className="icon"
+                              aria-label={`Снять замер «${reading.name}»`}
+                              onClick={() => {
+                                if (selectedMeasurementId === reading.id) setSelectedMeasurementId(undefined)
+                                commit({ measurements: measurementPins.filter((entry) => entry.id !== reading.id) })
+                              }}
+                            >
+                              <X size={15} />
+                            </button>
+                          </div>
+                          <MeasurementValues reading={reading} />
+                          {!reading.overlay && <small>Деталь скрыта на сцене</small>}
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div
+                className="tree-tabpanel"
+                role="tabpanel"
+                aria-labelledby="left-tab-parts"
+              >
             <header>
               <h2>
                 Детали <small>{p.parts.length + objects.length}</small>
@@ -3871,6 +4153,8 @@ export default function Editor({
                 </b>
               )}
             </div>
+              </div>
+            )}
               </>
             )}
             {template?.leftFooter}
@@ -3920,7 +4204,7 @@ export default function Editor({
               </button>
               <button
                 className={settings.grid ? 'enabled' : ''}
-                title={settings.grid ? 'Скрыть сетку · H' : 'Показать сетку · H'}
+                title={settings.grid ? 'Скрыть сетку' : 'Показать сетку'}
                 aria-pressed={settings.grid}
                 onClick={() => axisSettings({ grid: !settings.grid })}
               >
@@ -4843,12 +5127,31 @@ export default function Editor({
               <MeasurementsPanel
                 mode={measureMode}
                 changeMode={changeMeasurementMode}
+                plane={measurePlane}
+                changePlane={updateMeasurementPlane}
+                offset={
+                  activeMeasurement?.kind === 'points'
+                    ? measureOffset
+                    : selectedPin?.kind === 'points'
+                      ? selectedPin.offset
+                      : undefined
+                }
+                changeOffset={updateMeasurementOffset}
                 current={currentReading}
+                selected={selectedReading}
                 saved={savedReadings}
+                showSaved={!left}
                 canPin={Boolean(currentReading?.overlay && !matchingMeasurementPin)}
                 pin={pinMeasurement}
-                remove={(id) => commit({ measurements: measurementPins.filter((entry) => entry.id !== id) })}
+                remove={(id) => {
+                  if (selectedMeasurementId === id) setSelectedMeasurementId(undefined)
+                  commit({ measurements: measurementPins.filter((entry) => entry.id !== id) })
+                }}
                 close={closeMeasurements}
+                onOpenLeftList={() => {
+                  toggleLeft(true)
+                  setLeftTab('measurements')
+                }}
               />
             ) : template?.showInspector ? template.inspector : <>
             <header>

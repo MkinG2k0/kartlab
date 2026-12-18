@@ -12,7 +12,8 @@ import {
   type SceneObject,
 } from './model'
 
-export type MeasurementMode = 'item' | 'points'
+export type MeasurementMode = 'navigate' | 'item' | 'points'
+export type { MeasurementPlane }
 export type MeasurementBounds = { min: Coord; max: Coord }
 export type MeasurementOverlay = {
   id: string

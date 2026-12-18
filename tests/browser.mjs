@@ -1873,6 +1873,14 @@ try {
   const afterAssemblyJson = JSON.parse(await file('JSON'))
   assert.deepEqual(afterAssemblyJson.parts, beforeInspectJson.parts, 'Assembly mode must not mutate saved parts')
 
+  // Hide selected with H and show all with Alt+H
+  const hiddenRow = page.locator('.tree .tree-item').first()
+  await hiddenRow.click()
+  await key('h')
+  assert.equal(await page.locator('.tree .invisible-part').count(), 1, 'Pressing H should hide selected item')
+  await page.keyboard.press('Alt+KeyH')
+  assert.equal(await page.locator('.tree .invisible-part').count(), 0, 'Pressing Alt+H should show all hidden items')
+
   await page.getByText('Отчёт', { exact: true }).click()
   await page.locator('.report-page').waitFor()
   assert.ok((await page.evaluate(() => location.hash)).endsWith('/report'))

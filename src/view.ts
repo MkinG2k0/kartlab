@@ -4,7 +4,7 @@ import { driveError } from './drive'
 import type { CutMesh } from './joints'
 import { fit, iso, lighting, member, release } from './mesh'
 import { mirrored, near, reversePath, toPath } from './pen'
-import { findGuide, paintGuides } from './guides'
+import { findGuide, findMeasurementSnap, paintGuides } from './guides'
 import { buildParamHoverGuide, buildPartParamHoverGuide, type PartHoverParam } from './paramGuide'
 import {
   controls,
@@ -70,7 +70,7 @@ import {
   type SectionConfig,
 } from './inspection'
 
-import type { MeasurementBounds, MeasurementOverlay } from './measurements'
+import { layoutPointDimension, type MeasurementBounds, type MeasurementOverlay, type MeasurementPlane } from './measurements'
 
 export type Tool = 'select' | 'line' | 'curve' | 'measure' | 'pen' | 'place'
 export type GizmoSpace = 'world' | 'local' | 'ref'
@@ -115,6 +115,9 @@ type State = Settings & {
   section?: SectionConfig
   assembly?: AssemblyVisualState
   measurementOverlays?: MeasurementOverlay[]
+  measurePlane?: MeasurementPlane
+  measureNavigate?: boolean
+  selectedMeasurementId?: string
   onMeasureItem?: (id: string) => void
   onMeasurePoints?: (points?: [Coord, Coord]) => void
   onSectionOffset?: (offset: number) => void
@@ -410,11 +413,21 @@ export class View {
         this.drawPen()
       }
     }
-    if (prev.tool !== s.tool || prev.pickMode !== s.pickMode || Boolean(prev.onMeasureItem) !== Boolean(s.onMeasureItem)) {
-      this.canvas.style.cursor = s.pickMode || s.onMeasureItem || s.tool !== 'select' ? 'crosshair' : 'default'
+    if (prev.tool !== s.tool || prev.pickMode !== s.pickMode || Boolean(prev.onMeasureItem) !== Boolean(s.onMeasureItem) || Boolean(prev.measureNavigate) !== Boolean(s.measureNavigate)) {
+      this.canvas.style.cursor = s.measureNavigate ? 'grab' : s.pickMode || s.onMeasureItem || s.tool !== 'select' ? 'crosshair' : 'default'
+      if (s.measureNavigate) {
+        this.marker.hidden = true
+        release(this.snapGuide)
+        release(this.drawGuide)
+      }
       this.updateGizmo3d()
     }
-    if (prev.measurementOverlays !== s.measurementOverlays) this.updateMeasurements()
+    if (
+      prev.measurementOverlays !== s.measurementOverlays ||
+      prev.selectedMeasurementId !== s.selectedMeasurementId
+    ) {
+      this.updateMeasurements()
+    }
     if (
       prev.parts !== s.parts ||
       prev.objects !== s.objects ||
@@ -516,21 +529,120 @@ export class View {
     const box = new T.Box3().setFromObject(item, true)
     if (!box.isEmpty()) return { min: xyz(box.min), max: xyz(box.max) }
   }
+  allMeasurementBounds(): { map: Map<string, MeasurementBounds>; boxes: MeasurementBounds[] } {
+    const map = new Map<string, MeasurementBounds>()
+    const boxes: MeasurementBounds[] = []
+    for (const [id, entry] of this.cached) {
+      if (entry.part.hidden) continue
+      entry.mesh.updateWorldMatrix(true, true)
+      const box = new T.Box3().setFromObject(entry.mesh, true)
+      if (!box.isEmpty()) {
+        const b = { min: xyz(box.min), max: xyz(box.max) }
+        map.set(id, b)
+        boxes.push(b)
+      }
+    }
+    for (const [id, entry] of this.cachedObjects) {
+      if (entry.obj.hidden) continue
+      entry.group.updateWorldMatrix(true, true)
+      const box = new T.Box3().setFromObject(entry.group, true)
+      if (!box.isEmpty()) {
+        const b = { min: xyz(box.min), max: xyz(box.max) }
+        map.set(id, b)
+        boxes.push(b)
+      }
+    }
+    return { map, boxes }
+  }
+  viewDirection(): Coord {
+    return xyz(this.camera.getWorldDirection(new T.Vector3()))
+  }
+  private drawDimensionAnnotation(
+    group: T.Group,
+    p1: T.Vector3,
+    p2: T.Vector3,
+    q1: T.Vector3,
+    q2: T.Vector3,
+    color: string,
+    highlight = false,
+  ) {
+    this.dot(p1, group, color, -1)
+    this.dot(p2, group, color, -1)
+
+    const dimVec = q2.clone().sub(q1)
+    const dimLen = dimVec.length()
+
+    for (const [p, q] of [
+      [p1, q1],
+      [p2, q2],
+    ] as const) {
+      const ext = q.clone().sub(p)
+      const extLen = ext.length()
+      if (extLen > 0.5) {
+        const over = q.clone().addScaledVector(ext.normalize(), Math.min(8, Math.max(4, extLen * 0.12)))
+        const witness = new T.Line(
+          new T.BufferGeometry().setFromPoints([p, over]),
+          new T.LineBasicMaterial({ color, transparent: true, opacity: highlight ? 0.88 : 0.62, depthTest: true }),
+        )
+        witness.renderOrder = 14
+        group.add(witness)
+      }
+    }
+
+    if (dimLen > 0.5) {
+      const dimLine = line([q1, q2], color, false)
+      dimLine.renderOrder = 15
+      group.add(dimLine)
+
+      const dir = dimVec.clone().divideScalar(dimLen)
+      const ext1 = q1.clone().sub(p1)
+      const ext2 = q2.clone().sub(p2)
+      let tickNormal =
+        ext1.lengthSq() > 0.25 ? ext1.normalize() : ext2.lengthSq() > 0.25 ? ext2.normalize() : new T.Vector3(0, 0, 1)
+      if (Math.abs(tickNormal.dot(dir)) > 0.95) {
+        tickNormal = new T.Vector3(0, 0, 1).cross(dir)
+        if (tickNormal.lengthSq() < 1e-4) tickNormal = new T.Vector3(1, 0, 0)
+        else tickNormal.normalize()
+      }
+      const arrowLen = Math.min(14, Math.max(5, dimLen * 0.09))
+      const arrowHalfW = arrowLen * 0.35
+      for (const [tip, inward] of [
+        [q1, dir],
+        [q2, dir.clone().negate()],
+      ] as const) {
+        const base = tip.clone().addScaledVector(inward, arrowLen)
+        const arrow = line(
+          [
+            base.clone().addScaledVector(tickNormal, arrowHalfW),
+            tip,
+            base.clone().addScaledVector(tickNormal, -arrowHalfW),
+          ],
+          color,
+          false,
+        )
+        arrow.renderOrder = 15
+        group.add(arrow)
+      }
+    }
+  }
   private updateMeasurements() {
     release(this.measurementLines)
     this.measurementLabels.replaceChildren()
-    for (const { bounds, points, label } of this.state.measurementOverlays ?? []) {
+    for (const { id, bounds, points, qPoints, label } of this.state.measurementOverlays ?? []) {
+      const selected = id === this.state.selectedMeasurementId
+      const color = selected ? '#ffca28' : '#72deef'
       if (bounds) {
-        const outline = new T.Box3Helper(new T.Box3(vec(bounds.min), vec(bounds.max)), '#72deef')
-        if (!Array.isArray(outline.material)) outline.material.depthTest = false
+        const outline = new T.Box3Helper(new T.Box3(vec(bounds.min), vec(bounds.max)), color)
+        if (!Array.isArray(outline.material)) outline.material.depthTest = true
         outline.renderOrder = 16
         this.measurementLines.add(outline)
       } else if (points) {
-        const ends = points.map(vec)
-        this.measurementLines.add(line(ends, '#72deef', true))
-        ends.forEach((point) => this.dot(point, this.measurementLines, '#72deef', -1))
+        const [p1, p2] = points.map(vec)
+        const [q1, q2] = (qPoints ?? points).map(vec)
+        this.drawDimensionAnnotation(this.measurementLines, p1, p2, q1, q2, color, selected)
       }
       const element = document.createElement('span')
+      if (selected) element.className = 'is-selected'
       element.textContent = label
       this.measurementLabels.appendChild(element)
     }
@@ -1478,10 +1590,31 @@ export class View {
     }
     const snap = this.state.snap && !free
     const step = this.moveStep()
-    const hit = snap
-      ? findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
-          this.state.objects, this.state.constructionPoints)
-      : undefined
+    let hit: { point: T.Vector3; id: string; label: string } | undefined
+    if (snap && this.state.tool === 'measure' && this.width > 0 && this.height > 0) {
+      this.ray.setFromCamera(
+        new T.Vector2((2 * this.pos.x) / this.width - 1, 1 - (2 * this.pos.y) / this.height),
+        this.camera,
+      )
+      const mHit = findMeasurementSnap(
+        this.ray,
+        this.objects,
+        this.state.parts,
+        this.project,
+        this.pos,
+        this.state.objects,
+        this.state.constructionPoints,
+      )
+      if (mHit) {
+        hit = mHit
+        if (mHit.kind === 'corner' || mHit.kind === 'edge') {
+          this.ring(mHit.point, this.snapGuide, mHit.kind === 'corner' ? '#ffca28' : '#72deef')
+        }
+      }
+    } else if (snap) {
+      hit = findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
+        this.state.objects, this.state.constructionPoints)
+    }
     if (ref && this.drawAxis >= 0) {
       const axisDir = vectors[this.drawAxis]
       let t = hit ? hit.point.clone().sub(ref).dot(axisDir) : this.projectOnRay(ref, axisDir)
@@ -1827,8 +1960,18 @@ export class View {
     if (this.draft.length) {
       const p = { ...s.profile, id: 'preview', name: '', pts }
       if (s.tool === 'measure') {
-        this.ghost.add(line(pts.map(vec), '#ffca28', true))
-        label = ' · ' + fmt(lengthOf(pts)) + ' мм'
+        const { boxes } = this.allMeasurementBounds()
+        const layout = layoutPointDimension(
+          this.draft[0],
+          xyz(v),
+          s.measurePlane ?? 'auto',
+          undefined,
+          boxes,
+          this.viewDirection(),
+        )
+        this.drawDimensionAnnotation(this.ghost, vec(layout.p1), vec(layout.p2), vec(layout.q1), vec(layout.q2), '#ffca28', true)
+        const dVal = (s.measurePlane ?? 'auto') === 'auto' ? layout.distance3D : layout.planeDistance
+        label = ' · ' + fmt(dVal) + ' мм'
       } else if (validPart(p)) {
         this.ghost.add(member(p))
         this.addGhostTwin(p)
@@ -2013,6 +2156,10 @@ export class View {
       this.ray
         .intersectObjects(this.objects.children, true)
         .find((h) => h.object instanceof T.Mesh && typeof h.object.userData.id === 'string')
+    if (this.state.measureNavigate && e.button === 0) {
+      this.down = { from: this.pos.clone(), last: this.pos.clone(), mode: e.shiftKey ? 1 : 2, point: -1, gizmoAxis: -1, shift: false }
+      return
+    }
     if (this.state.onMeasureItem && e.button === 0 && !e.altKey) {
       this.planeAt(this.pos)
       const hit = hitItem()
@@ -2316,7 +2463,7 @@ export class View {
       this.apply(e.shiftKey, true)
       return
     }
-    if (!d && s.tool === 'select' && !s.pickMode && !s.onMeasureItem) {
+    if (!d && s.tool === 'select' && !s.pickMode && !s.onMeasureItem && !s.measureNavigate) {
       const hg = this.hitGizmo(this.pos)
       if (hg !== this.hoveredGizmo) {
         this.hoveredGizmo = hg
@@ -2325,6 +2472,7 @@ export class View {
         this.render()
       }
     }
+    if (s.measureNavigate) return
     const v = this.snapped(e.shiftKey)
     if (v) {
       this.pointer = v
@@ -2362,6 +2510,7 @@ export class View {
     this.down = undefined
     if (!d || d.mode !== 0) return
     this.locate(e)
+    if (s.measureNavigate) return
     if (s.onMeasureItem) {
       if (d.id && this.pos.distanceTo(d.from) <= 4) s.onMeasureItem(d.id)
       return

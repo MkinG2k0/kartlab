@@ -181,7 +181,7 @@ export function Help({ close, keys = false }: { close: () => void; keys?: boolea
           ['Панорама', 'СКМ'],
           ['Масштаб', 'Колесо'],
           ['Привязка', 'S'],
-          ['Показать / скрыть сетку', 'H'],
+          ['Скрыть выбранное / показать всё', 'H / Alt + H'],
           ['Все линии', 'J'],
         ].map(([label, key]) => (
           <div key={label} className="flex justify-between gap-2">
