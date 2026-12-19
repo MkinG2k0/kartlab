@@ -11,15 +11,13 @@ import {
   PenTool,
   Rotate3d,
   Ruler,
-  Scissors,
   Shapes,
   Slash,
   Spline,
   Trash2,
-  Waypoints,
 } from 'lucide-react'
 import type { Settings, Tool } from '../lib/view'
-import { Num } from './EditorFields'
+import { EditorToolbarSettings } from './EditorToolbarSettings'
 
 const drawingTools = [
   { key: 'select', label: 'Выбор', shortcut: 'V', Icon: MousePointer2 },
@@ -57,8 +55,15 @@ type Props = {
   openJoints: () => void
 }
 
-function Tools({ children }: { children: ReactNode }) {
-  return <div className="tools flex items-center">{children}</div>
+function Tools({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="tools grid shrink-0" role="group" aria-label={label}>
+      <div className="toolbar-group-label px-2" aria-hidden="true">
+        {label}
+      </div>
+      <div className="flex items-center gap-1">{children}</div>
+    </div>
+  )
 }
 
 export function EditorToolbar({
@@ -87,17 +92,24 @@ export function EditorToolbar({
   openJoints,
 }: Props) {
   return (
-    <div className={'toolbar items-center' + (hidden ? '' : ' flex')} hidden={hidden}>
-      <button className={'icon ' + (left ? 'enabled' : '')} title="Дерево деталей" onClick={toggleLeft}>
+    <div className={'toolbar relative items-center' + (hidden ? '' : ' flex')} hidden={hidden}>
+      <button
+        className={'icon ' + (left ? 'enabled' : '')}
+        title="Дерево деталей"
+        aria-pressed={left}
+        onClick={toggleLeft}
+      >
         <PanelLeft />
       </button>
-      <div className="scrollbar flex items-center">
-        <Tools>
+      <div className="scrollbar flex flex-1 items-center gap-3">
+        <Tools label="Построение">
           {drawingTools.map(({ key, label, shortcut, Icon }) => (
             <button
               key={key}
               className={tool === key ? 'chosen' : ''}
               title={label + ' · ' + shortcut}
+              aria-label={label}
+              aria-pressed={tool === key}
               onClick={() => switchTool(key)}
             >
               <Icon />
@@ -107,93 +119,91 @@ export function EditorToolbar({
           <button
             className={addingObject ? 'chosen' : ''}
             title="Добавить примитив, объект или магистраль · O"
+            aria-label="Добавить"
             onClick={addObject}
           >
             <Shapes />
             <span>Добавить</span>
           </button>
-        </Tools>
-        <Tools>
-          <button disabled={!hasSelection} title="Переместить · G" onClick={moveSelection}>
-            <Move />
-            <span>Сдвиг</span>
-          </button>
-          <button
-            disabled={!hasSelection}
-            title="Вращать · R"
-            className={rotating ? 'chosen' : ''}
-            onClick={rotateSelection}
-          >
-            <Rotate3d />
-            <span>Поворот</span>
-          </button>
-          <button disabled={!hasSelection} title="Дублировать · Shift D" onClick={duplicateSelection}>
-            <Copy />
-          </button>
-          <button disabled={!hasSelection} title="Удалить · Delete" onClick={removeSelection}>
-            <Trash2 />
-          </button>
-        </Tools>
-        <Tools>
-          <button
-            className={settings.grid ? 'chosen' : ''}
-            title={settings.grid ? 'Скрыть сетку' : 'Показать сетку'}
-            aria-label="Сетка"
-            aria-pressed={settings.grid}
-            onClick={() => axisSettings({ grid: !settings.grid })}
-          >
-            <Grid2X2 />
-            <span>Сетка</span>
-          </button>
-          <button
-            className={settings.lines ? 'chosen' : ''}
-            title="Все линии · J"
-            aria-label="Все линии"
-            aria-pressed={settings.lines}
-            onClick={() => axisSettings({ lines: !settings.lines })}
-          >
-            <Waypoints />
-            <span>Все линии</span>
-          </button>
-          <button
-            className={settings.snap ? 'chosen' : ''}
-            title="Привязка · S"
-            onClick={() => axisSettings({ snap: !settings.snap })}
-          >
-            <Magnet />
-            <span>Привязка</span>
-          </button>
-          <Num label="Шаг" unit="мм" value={settings.step} set={(step) => axisSettings({ step })} />
           <button
             className={symmetric ? 'chosen' : ''}
             title="Симметричное построение"
+            aria-label="Симметрия"
             aria-pressed={symmetric}
             onClick={toggleSymmetry}
           >
             <FlipHorizontal2 />
             <span>Симметрия</span>
           </button>
-          <button
-            className={hasAutoJoint ? 'chosen' : ''}
-            title="Автоматическая подрезка врезок труб"
-            aria-pressed={hasAutoJoint}
-            onClick={toggleAutoJoint}
-          >
-            <Scissors />
-            <span>Авто-врез</span>
+        </Tools>
+        <Tools label="Правка">
+          <button disabled={!hasSelection} title="Переместить · G" aria-label="Сдвиг" onClick={moveSelection}>
+            <Move />
+            <span>Сдвиг</span>
           </button>
           <button
-            title="Обработка стыков"
-            aria-label="Стыки"
-            className={hasJoints ? 'enabled' : ''}
-            onClick={openJoints}
+            disabled={!hasSelection}
+            title="Вращать · R"
+            aria-label="Поворот"
+            aria-pressed={rotating}
+            className={rotating ? 'chosen' : ''}
+            onClick={rotateSelection}
           >
-            <Scissors />
-            <span>Стыки</span>
+            <Rotate3d />
+            <span>Поворот</span>
+          </button>
+          <button
+            disabled={!hasSelection}
+            title="Дублировать · Shift D"
+            aria-label="Дублировать"
+            onClick={duplicateSelection}
+          >
+            <Copy />
+          </button>
+          <button disabled={!hasSelection} title="Удалить · Delete" aria-label="Удалить" onClick={removeSelection}>
+            <Trash2 />
           </button>
         </Tools>
       </div>
-      <button className={'icon ml-auto ' + (right ? 'enabled' : '')} title="Свойства" onClick={toggleRight}>
+      <Tools label="Вид">
+        <button
+          className={settings.grid ? 'chosen' : ''}
+          title={settings.grid ? 'Скрыть сетку' : 'Показать сетку'}
+          aria-label="Сетка"
+          aria-pressed={settings.grid}
+          onClick={() => axisSettings({ grid: !settings.grid })}
+        >
+          <Grid2X2 />
+          <span>Сетка</span>
+        </button>
+        <button
+          className={settings.snap ? 'chosen' : ''}
+          title="Привязка · S"
+          aria-label="Привязка"
+          aria-pressed={settings.snap}
+          onClick={() => axisSettings({ snap: !settings.snap })}
+        >
+          <Magnet />
+          <span>Привязка</span>
+        </button>
+        {!hidden && (
+          <EditorToolbarSettings
+            settings={settings}
+            setLines={(lines) => axisSettings({ lines })}
+            setStep={(step) => axisSettings({ step })}
+            hasAutoJoint={hasAutoJoint}
+            hasJoints={hasJoints}
+            toggleAutoJoint={toggleAutoJoint}
+            openJoints={openJoints}
+          />
+        )}
+      </Tools>
+      <button
+        className={'icon ' + (right ? 'enabled' : '')}
+        title="Свойства"
+        aria-pressed={right}
+        onClick={toggleRight}
+      >
         <PanelRight />
       </button>
     </div>

@@ -22,9 +22,27 @@ try {
   await page.goto(server.resolvedUrls.local[0] + '?mcpPort=0')
   const click = (t) => page.getByText(t, { exact: true }).first().click()
   const key = (k) => page.keyboard.press(k)
+  const toolbar = page.locator('.toolbar')
+  const toolSettings = toolbar.getByRole('button', { name: 'Настройки инструментов', exact: true })
+  const selectToolSetting = async (label, closesPanel = false) => {
+    await toolSettings.click()
+    await toolbar.getByRole('button', { name: label, exact: true }).click()
+    if (!closesPanel) await toolSettings.click()
+  }
+  const showParameterGroups = async (scope) => {
+    const search = scope.getByRole('textbox', { name: 'Найти параметр', exact: true })
+    if (!await search.isVisible()) return
+    const groups = search.locator('xpath=../..')
+    const collapsed = groups.locator('button[aria-expanded="false"][aria-controls]')
+    while (await collapsed.count()) await collapsed.first().click()
+  }
   const field = (label, i = 0) => page.getByLabel(label, { exact: true }).nth(i)
   const set = async (label, val, i = 0) => {
     const l = field(label, i)
+    if (!await l.isVisible()) {
+      const modal = page.locator('.modal:visible')
+      await showParameterGroups(await modal.count() ? modal.last() : page.locator('.inspector'))
+    }
     await l.fill(String(val))
     await l.press('Enter')
   }
@@ -263,8 +281,7 @@ try {
   await page.getByTitle('К проектам').click()
   await click('Создать карт')
   await click('Создать')
-  const guides = page.getByRole('button', { name: 'Все линии', exact: true })
-  await guides.click()
+  await selectToolSetting('Все линии')
   await key('l')
   await point(480, 460)
   await point(830, 460)
@@ -278,7 +295,7 @@ try {
   assert.deepEqual((await points()).slice(3), ['-105', '70', '0'])
   const original = JSON.parse(await file('JSON')).parts
   await key('Control+a')
-  await click('Стыки')
+  await selectToolSetting('Стыки', true)
   await field('Зазор, мм').fill('0,5')
   await click('Закрыть свободные торцы')
   await page.locator('.joint-dialog .primary').click()
@@ -326,7 +343,7 @@ try {
   // H/Alt+H control item visibility (covered below), not the drawing grid.
   await gridBtn.click()
   assert.equal(await gridBtn.getAttribute('aria-pressed'), 'true')
-  await click('Стыки')
+  await selectToolSetting('Стыки', true)
   await click('Вся рама · 2')
   await click('Обработать все стыки')
   await ready()
@@ -339,7 +356,7 @@ try {
   )
   assert.ok(Math.abs(measureVolume(mitre) - 224 * (lengths[0] + lengths[1])) < 0.001)
   await key('Control+a')
-  await click('Стыки')
+  await selectToolSetting('Стыки', true)
   await page.locator('.joint-dialog select').selectOption('butt')
   await page.getByTitle('Повысить приоритет').last().click()
   await page.locator('.joint-dialog .primary').click()
@@ -374,7 +391,7 @@ try {
   await placeXYZ(200, -200, 0)
   await placeXYZ(200, 200, 0)
   await key('Control+a')
-  await click('Стыки')
+  await selectToolSetting('Стыки', true)
   await click('Пересечения без торцов · 1')
   assert.match(await page.locator('.crossings').innerText(), /Линия 1 × Линия 2/)
   await key('Escape')
@@ -599,7 +616,9 @@ try {
   await placeXYZ(400, 0, 0)
   await key('f')
   // With "Все линии" OFF, hover midpoint of Линия 1 -> snap marker must appear.
-  assert.equal(await guides.getAttribute('aria-pressed'), 'false')
+  await toolSettings.click()
+  assert.equal(await toolbar.getByRole('button', { name: 'Все линии', exact: true }).getAttribute('aria-pressed'), 'false')
+  await toolSettings.click()
   await key('l')
   await page.mouse.move(cx, cy)
   assert.equal(await marker.getAttribute('data-label'), 'Середина')
@@ -608,7 +627,7 @@ try {
   await key('l')
   await placeXYZ(200, 200, 0)
   await placeXYZ(200, 5, 0)
-  await click('Авто-врез')
+  await selectToolSetting('Авто-врез')
   await ready()
   const penTee = await importSTEP(new Blob([await file('STEP')]))
   assert.equal(penTee.solids.length, 2)
@@ -617,7 +636,7 @@ try {
   // Feature 6: Open closed contour at selected node & split open contour at selected node.
   await key('Control+a')
   await key('Delete')
-  await click('Авто-врез')
+  await selectToolSetting('Авто-врез')
   await key('p')
   await placeXYZ(0, 0, 0)
   await placeXYZ(200, 0, 0)
@@ -854,6 +873,7 @@ try {
     await key('o')
     const modal = page.locator('.modal')
     await modal.locator('.catalog-card').getByText(label, { exact: true }).click()
+    await showParameterGroups(modal)
     for (const [k, v] of fields) {
       const inp = modal.getByLabel(k, { exact: true })
       await inp.fill(String(v))
@@ -927,6 +947,7 @@ try {
   await wheelModal.getByLabel('Диаметр шины', { exact: true }).press('Enter')
   await wheelModal.getByLabel('Ширина', { exact: true }).fill('240')
   await wheelModal.getByLabel('Ширина', { exact: true }).press('Enter')
+  await showParameterGroups(wheelModal)
   await wheelModal.getByLabel('Диаметр диска', { exact: true }).fill('200')
   await wheelModal.getByLabel('Диаметр диска', { exact: true }).press('Enter')
   await wheelModal.getByText('Добавить в центр', { exact: true }).click()
@@ -991,6 +1012,7 @@ try {
     await page.getByRole('tab', { name: /Объекты/ }).click()
     const modal = page.locator('.modal')
     await modal.locator('.catalog-card').getByText(label, { exact: true }).click()
+    await showParameterGroups(modal)
     for (const [k, v] of fields) {
       const inp = modal.getByLabel(k, { exact: true })
       await inp.fill(String(v))
@@ -1039,6 +1061,7 @@ try {
   const sliderModal = page.locator('.modal')
   await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
   await sliderModal.locator('.catalog-card').getByText('Амортизатор', { exact: true }).click()
+  await showParameterGroups(sliderModal)
   assert.equal(await sliderModal.locator('.param-range').count(), 9)
   await sliderModal.locator('.catalog-preview').waitFor()
   await sliderModal.getByLabel('Длина по осям ползунок', { exact: true }).fill('400')
@@ -1051,6 +1074,7 @@ try {
 
   await page.locator('.tree-list').getByText(/^Амортизатор/).first().click()
   const insp = page.locator('.inspector')
+  await showParameterGroups(insp)
   assert.equal(await insp.locator('.param-range').count(), 9)
   const inspRange = insp.getByLabel('Длина по осям ползунок', { exact: true })
   await inspRange.fill('380')
