@@ -86,7 +86,7 @@ export function useEditorEditing(
     objects,
     single,
     active,
-    selectedNodes: activeNodeList,
+    selectedNodes: [...activeNodeSet],
     tool,
     moveTarget,
     pickMode,
