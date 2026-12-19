@@ -88,8 +88,23 @@ export function straightenBetweenSegments(
     throw Error('Между выбранными участками должен быть хотя бы один промежуточный узел')
   }
 
-  const start = lo + 1
-  const end = hi
+  return straightenBetweenNodes(project, objects, partId, lo + 1, hi)
+}
+
+export function straightenBetweenNodes(
+  project: Project,
+  objects: SceneObject[],
+  partId: string,
+  first: number,
+  second: number,
+): Partial<Project> | null {
+  const part = project.parts.find(({ id }) => id === partId)
+  if (!part?.knots || part.hidden || part.route) throw Error('Выберите два узла одного контура')
+  const start = Math.min(first, second)
+  const end = Math.max(first, second)
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end >= part.pts.length || end - start < 2) {
+    throw Error('Выберите два узла, между которыми есть хотя бы один промежуточный узел')
+  }
   const anchors = new Set(nodeAlignmentAnchors(part))
   const span = part.pts.slice(start, end + 1)
   if (span.some((_, i) => !anchors.has(start + i))) {

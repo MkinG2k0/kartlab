@@ -10,12 +10,18 @@ type Props = {
   allowAxis?: boolean
   partKey?: string
   span?: { count: number; totalNodes: number; apply: (first: number, second: number) => void }
+  nodeSpan?: { range: readonly [number, number]; apply: () => void }
 }
 
-export function NodeAlignmentControl({ allowAxis = true, span, partKey, ...axisProps }: Props) {
+export function NodeAlignmentControl({ allowAxis = true, span, partKey, nodeSpan, ...axisProps }: Props) {
   return (
     <>
       {allowAxis && <AxisAlignment {...axisProps} />}
+      {nodeSpan && (
+        <button type="button" className="btn wide mt-2" onClick={nodeSpan.apply}>
+          Выпрямить между узлами {nodeSpan.range[0] + 1} и {nodeSpan.range[1] + 1}
+        </button>
+      )}
       {span && <SpanAlignment key={partKey} {...span} />}
     </>
   )

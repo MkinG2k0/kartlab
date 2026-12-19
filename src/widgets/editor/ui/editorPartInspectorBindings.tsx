@@ -92,7 +92,7 @@ export function editorPartInspectorBindings({
     },
     alignment: {
       canAlignNode, canAlignSelection, selectionReference, activeAlignment,
-      startAlignment, cancelAlignment, segmentCount, applyStraightening,
+      startAlignment, cancelAlignment, segmentCount, applyStraightening, nodeSpan, applyNodeStraightening,
     },
   } = editing
   const cornerActions = filletTarget && (
@@ -205,6 +205,7 @@ export function editorPartInspectorBindings({
                 allowAxis: canAlignNode || canAlignSelection,
                 span: segmentCount >= 4 ? { count: segmentCount, totalNodes: single.pts.length, apply: applyStraightening } : undefined,
                 partKey: single.id,
+                nodeSpan: nodeSpan ? { range: nodeSpan, apply: applyNodeStraightening } : undefined,
               }
             : undefined,
           cornerActions,
