@@ -79,6 +79,7 @@ import { layoutPointDimension, type MeasurementBounds, type MeasurementOverlay, 
 import { nodeAlignmentAnchors } from '@/features/edit-project'
 
 import { axes, normal, type CameraView, type Plane, type Projection3d } from '@/shared/lib/viewport'
+import { ViewportGrid } from './viewportGrid'
 import { ViewModelLayer, type AssemblyVisualState } from './viewModelLayer'
 import { ViewSectionLayer, type SectionHandle } from './viewSectionLayer'
 import { ViewSelectionLayer } from './viewSelectionLayer'
@@ -258,7 +259,7 @@ export class View {
   private objects = new T.Group()
   private modelLayer = new ViewModelLayer(this.objects)
   private selectionLayer = new ViewSelectionLayer()
-  private lattice = new T.Group()
+  private lattice = new ViewportGrid()
   private ghost = new T.Group()
   private penHover = new T.Group()
   private rotationGuide = new T.Group()
@@ -343,7 +344,6 @@ export class View {
     canvas.parentElement!.appendChild(this.measurementLabels)
     this.renderer.localClippingEnabled = true
     lighting(this.scene)
-    this.lattice.renderOrder = -2
     this.scene.add(
       this.objects,
       this.selectionLayer.handles,
@@ -370,6 +370,8 @@ export class View {
     this.canvas.addEventListener('pointercancel', this.abortPointer)
     this.canvas.addEventListener('pointerleave', this.leave)
     this.canvas.addEventListener('wheel', this.wheel, { passive: false })
+    window.addEventListener('keydown', this.endpointAlt)
+    window.addEventListener('keyup', this.endpointAlt)
     this.axesOverlay = new AxesOverlay(
       canvas.parentElement!.querySelector<HTMLDivElement>('.axes-cube')!,
       () => this.camera.quaternion,
@@ -393,6 +395,8 @@ export class View {
     this.canvas.removeEventListener('pointercancel', this.abortPointer)
     this.canvas.removeEventListener('pointerleave', this.leave)
     this.canvas.removeEventListener('wheel', this.wheel)
+    window.removeEventListener('keydown', this.endpointAlt)
+    window.removeEventListener('keyup', this.endpointAlt)
     this.axesOverlay.destroy()
     this.modelLayer.dispose()
     release(this.scene)
@@ -727,55 +731,10 @@ export class View {
     this.render()
   }
   private grid() {
-    release(this.lattice)
-    if (!this.state.grid) {
-      this.render()
-      return
-    }
-    const { step, plane, height } = this.state
-    let size = step
-    const downFactors = [0.5, 0.4, 0.5]
-    let d = 0
-    const scale = this.rig.pixelsPerUnit()
-    while (size * scale > 72 && size > 0.01 && d < 12) {
-      size *= downFactors[d % 3]
-      d++
-    }
-    while (size * scale < 13) size *= 2
-    const indices = [0, 1, 2].filter((i) => i !== normal(plane))
-    const target = this.target()
-    for (let i = 0; i < 2; i++) {
-      const a = indices[i],
-        b = indices[1 - i]
-      const mid = Math.round(target.getComponent(a) / size)
-      const colors = ['#943d45', '#367552', '#365c97']
-      const points: T.Vector3[][] = [[], [], []]
-      const range = Math.max(80, Math.ceil(Math.max(this.width, this.height) / (scale * size)))
-      for (let j = mid - range; j <= mid + range; j++) {
-        const start = vectors[normal(plane)]
-          .clone()
-          .multiplyScalar(height)
-          .setComponent(a, j * size)
-        const offset = target.getComponent(b)
-        points[j === 0 ? 2 : j % 5 === 0 ? 1 : 0].push(
-          start.clone().setComponent(b, offset - range * size),
-          start.setComponent(b, offset + range * size),
-        )
-      }
-      points.forEach((pts, k) => {
-        if (!pts.length) return
-        this.lattice.add(
-          new T.LineSegments(
-            new T.BufferGeometry().setFromPoints(pts),
-            new T.LineBasicMaterial({ color: [0x282b32, 0x353942, colors[b]][k], depthWrite: false }),
-          ),
-        )
-      })
-    }
+    const { grid, plane, height, step } = this.state
+    this.lattice.visible = grid
+    if (grid) this.lattice.update(plane, height, step, this.rig.pixelsPerUnit())
     this.render()
-  }
-  private target() {
-    return this.rig.target()
   }
   // Mask render and snap candidates only; transformations still need the complete model.
   private get sceneObjectCandidates() {
@@ -1963,8 +1922,8 @@ export class View {
     }
     if (this.motion) {
       if (this.motion.dragOnly && !this.motion.drag) return
-      if (e.altKey) this.motion.split = true
-      this.apply(e.shiftKey, true)
+      if (e.altKey && !this.endpointAngleAnchor(this.motion)) this.motion.split = true
+      this.apply(e.shiftKey, true, e.altKey)
       return
     }
     if (s.pickMode === 'alignNode') {
@@ -2034,6 +1993,7 @@ export class View {
       return
     }
     if (this.motion) {
+      if (this.endpointAngleAnchor(this.motion)) this.apply(e.shiftKey, true, e.altKey)
       this.finish()
       return
     }
@@ -2292,7 +2252,25 @@ export class View {
     this.dot(pivot, g, color, -1)
     this.dot(at((m.angle * Math.PI) / 180), g, '#ffffff', -1)
   }
-  private apply(free = false, pointer = false) {
+  private endpointAngleAnchor(m: Motion) {
+    const s = this.state
+    if (!m.drag || m.rotate || m.axis >= 0 || m.customAxis || m.value || m.points?.size ||
+        s.moveTarget !== 'node' || s.selected.size !== 1 || (m.point !== 0 && m.point !== 1)) return
+
+    const part = s.parts.find((p) => s.selected.has(p.id))
+    if (!part || part.pts.length !== 2 || part.closed || part.knots?.some((k) => k?.in || k?.out)) return
+
+    const n = normal(s.plane)
+    const [a, b] = part.pts
+    if (Math.abs(a[n] - b[n]) > 1e-6) return
+    return vec(part.pts[1 - m.point])
+  }
+  private endpointAlt = (e: KeyboardEvent) => {
+    if (e.key !== 'Alt' || !this.down || !this.motion || !this.endpointAngleAnchor(this.motion)) return
+    e.preventDefault()
+    if (!e.repeat) this.apply(e.shiftKey, true, e.altKey)
+  }
+  private apply(free = false, pointer = false, alt = false) {
     this.marker.hidden = true
     release(this.snapGuide)
     release(this.moveGuide)
@@ -2303,7 +2281,8 @@ export class View {
     const selectedObjects = s.objects.filter((o) => s.selected.has(o.id))
     const pivot = itemsCenter(selectedParts, selectedObjects)
     const n = normal(s.plane)
-    const snap = s.snap && !free
+    const angleAnchor = alt ? this.endpointAngleAnchor(m) : undefined
+    const snap = s.snap && !free && !angleAnchor
     const step = this.moveStep()
     const degStep = this.angleStep()
     let axis = m.axis
@@ -2367,6 +2346,7 @@ export class View {
         const label = m.axisLabel ?? axes[axis]
         text = 'Сдвиг ' + label + '   ' + fmt(m.delta.dot(dirVec)) + ' мм'
       } else {
+        let projected = false
         const chainAxis = shockEyeObj?.type === 'chain' ? objectBasis(shockEyeObj)[1] : undefined
         const paramPlaneNormal =
           paramHandle && paramHandle.axes.length === 2
@@ -2411,9 +2391,26 @@ export class View {
           const z = (shockBaseEye ?? paramNodeOrigin ?? nodesOrigin ?? pivot).getComponent(n),
             a = this.planeAt(m.start, z),
             b = this.planeAt(this.pos, z)
-          if (a && b) m.delta.copy(b).sub(a)
+          if (a && b) {
+            m.delta.copy(b).sub(a)
+            projected = true
+          } else if (angleAnchor) m.delta.set(0, 0, 0)
           if (snap) for (let i = 0; i < 3; i++) m.delta.setComponent(i, round(m.delta.getComponent(i), step))
           if (paramHandle) m.delta.copy(projectDeltaOntoHandle(paramHandle, m.delta))
+        }
+        if (angleAnchor && nodesOrigin && projected) {
+          const u = (n + 1) % 3
+          const v = (n + 2) % 3
+          const target = nodesOrigin.clone().add(m.delta)
+          const du = target.getComponent(u) - angleAnchor.getComponent(u)
+          const dv = target.getComponent(v) - angleAnchor.getComponent(v)
+          const length = Math.hypot(du, dv)
+          const angle = round(Math.atan2(dv, du), Math.PI / 4)
+          target.setComponent(u, angleAnchor.getComponent(u) + length * Math.cos(angle))
+          target.setComponent(v, angleAnchor.getComponent(v) + length * Math.sin(angle))
+          target.setComponent(n, nodesOrigin.getComponent(n))
+          m.delta.copy(target).sub(nodesOrigin)
+          s.coords(xyz(target))
         }
         if (m.point >= 0 && snap && selectedParts.length) {
           const current = s.parts.find((p) => s.selected.has(p.id))!
@@ -2483,7 +2480,7 @@ export class View {
         }
       }
     }
-    if (!m.rotate) s.status(text + '   ·   X Y Z E   ·   Enter / Esc')
+    if (!m.rotate) s.status(text + (angleAnchor ? '   ·   Alt: 45°' : '') + '   ·   X Y Z E   ·   Enter / Esc')
     const { parts, objects } = this.transformed()
     if (m.rotate) {
       const one = s.selected.size === 1 ? parts.find((p) => s.selected.has(p.id)) : undefined
