@@ -35,8 +35,9 @@ export function useEditorNodeAlignment({
   const canAlign = tool === 'select' && moveTarget === 'node' && anchors.includes(active) &&
     !assemblyOpen && !inspectOpen && !measuring && !hasPreview && !rotating && !noGL
   const canAlignNode = canAlign && selectedNodes.length === 1
+  const selectionReference = selectedNodes[0]
   const canAlignSelection = canAlign && selectedNodes.length > 1 &&
-    selectedNodes.includes(active) && selectedNodes.every((index) => anchors.includes(index))
+    selectionReference !== undefined && selectedNodes.every((index) => anchors.includes(index))
   const activeAlignment =
     pickMode === 'alignNode' && canAlignNode && nodeAlignment &&
       nodeAlignment.source.part === single?.id && nodeAlignment.source.index === active &&
@@ -50,8 +51,8 @@ export function useEditorNodeAlignment({
   function startAlignment(plane: Plane) {
     if (single && canAlignSelection) {
       const axis = axes[normal(plane)]
-      const source = { part: single.id, index: active }
-      const targets = selectedNodes.filter((index) => index !== active).map((index) => ({ part: single.id, index }))
+      const source = { part: single.id, index: selectionReference }
+      const targets = selectedNodes.filter((index) => index !== selectionReference).map((index) => ({ part: single.id, index }))
       try {
         const change = alignPartNodes(p, objects, source, targets, plane)
         if (change) commit(change)
@@ -81,5 +82,5 @@ export function useEditorNodeAlignment({
       message(error instanceof Error ? error.message : 'Не удалось выровнять узел')
     }
   }
-  return { canAlignNode, canAlignSelection, activeAlignment, scenePickMode, startAlignment, cancelAlignment, applyAlignment }
+  return { canAlignNode, canAlignSelection, selectionReference, activeAlignment, scenePickMode, startAlignment, cancelAlignment, applyAlignment }
 }
