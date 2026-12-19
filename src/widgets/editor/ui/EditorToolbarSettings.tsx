@@ -3,6 +3,7 @@ import { LoaderCircle, Scissors, SlidersHorizontal, TriangleAlert, Waypoints } f
 import { axes, normal, type Projection3d } from '@/shared/lib/viewport'
 import type { Settings } from '../lib/view'
 import { Num } from './EditorFields'
+import { EditorViewPresets, type EditorViewPresetsOptions } from './EditorViewPresets'
 
 type PlaneSettings = Pick<Settings, 'plane' | 'height'>
 
@@ -129,6 +130,7 @@ type Props = {
   setProjection3d: (value: Projection3d) => void
   iconsOnly: boolean
   setIconsOnly: (value: boolean) => void
+  viewPresets?: EditorViewPresetsOptions
   hasAutoJoint: boolean
   jointStatus?: EditorJointStatus
   toggleAutoJoint: () => void
@@ -144,6 +146,7 @@ export function EditorToolbarSettings({
   setProjection3d,
   iconsOnly,
   setIconsOnly,
+  viewPresets,
   hasAutoJoint,
   jointStatus,
   toggleAutoJoint,
@@ -198,6 +201,19 @@ export function EditorToolbarSettings({
               Только иконки в панели
             </label>
           </fieldset>
+          {viewPresets && (
+            <EditorViewPresets
+              {...viewPresets}
+              setObjectsHidden={(hidden) => {
+                viewPresets.setObjectsHidden(hidden)
+                close()
+              }}
+              openCutReview={viewPresets.openCutReview && (() => {
+                close()
+                viewPresets.openCutReview?.()
+              })}
+            />
+          )}
           <fieldset className="mt-2 grid gap-1">
             <legend className="toolbar-group-label px-2 py-1">Стыки труб</legend>
             <button

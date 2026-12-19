@@ -19,6 +19,7 @@ import {
 import type { Projection3d } from '@/shared/lib/viewport'
 import type { Settings, Tool } from '../lib/view'
 import { EditorToolbarSettings, type EditorJointStatus } from './EditorToolbarSettings'
+import type { EditorViewPresetsOptions } from './EditorViewPresets'
 
 const drawingTools = [
   { key: 'select', label: 'Выбор', shortcut: 'V', Icon: MousePointer2 },
@@ -52,6 +53,7 @@ type Props = {
   setProjection3d: (value: Projection3d) => void
   iconsOnly: boolean
   setIconsOnly: (value: boolean) => void
+  viewPresets?: EditorViewPresetsOptions
   symmetric: boolean
   toggleSymmetry: () => void
   hasAutoJoint: boolean
@@ -90,6 +92,7 @@ export function EditorToolbar({
   setProjection3d,
   iconsOnly,
   setIconsOnly,
+  viewPresets,
   symmetric,
   toggleSymmetry,
   hasAutoJoint,
@@ -207,6 +210,7 @@ export function EditorToolbar({
             setProjection3d={setProjection3d}
             iconsOnly={iconsOnly}
             setIconsOnly={setIconsOnly}
+            viewPresets={viewPresets}
             hasAutoJoint={hasAutoJoint}
             jointStatus={jointStatus}
             toggleAutoJoint={toggleAutoJoint}

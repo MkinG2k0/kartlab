@@ -1061,8 +1061,11 @@ export default function Editor({
   const filletTarget = filletDraft ? null : findCornerTarget({
     parts: p.parts, single, selected, hasSelectedObjects: selectedObjs.length > 0, active, nodeMode: moveTarget === 'node',
   })
-  function toggleSceneObjects() {
-    if (!hideSceneObjects) {
+  const sceneVisibilityDisabled =
+    (!objects.length && !hideSceneObjects) || Boolean(tx.kind || rotation || pickMode) || tool === 'place'
+  function setSceneObjectsHidden(hidden: boolean) {
+    if (hideSceneObjects === hidden) return
+    if (hidden) {
       // Keep structural selection, but an object hidden by this view cannot remain selected.
       if (selectedObjs.length) {
         select(new Set(selected.map((part) => part.id)))
@@ -1071,7 +1074,7 @@ export default function Editor({
       }
       setHoveredParam(null)
     }
-    setHideSceneObjects(!hideSceneObjects)
+    setHideSceneObjects(hidden)
   }
   function setSelection(ids: Set<string>) {
     if (hideSceneObjects && objects.some((object) => ids.has(object.id))) setHideSceneObjects(false)
@@ -1601,6 +1604,17 @@ export default function Editor({
         setProjection3d={changeProjection3d}
         iconsOnly={toolbarIconsOnly}
         setIconsOnly={setToolbarIconsOnly}
+        viewPresets={
+          !inspectOpen && !template
+            ? {
+                objectsHidden: hideSceneObjects,
+                visibilityDisabled: sceneVisibilityDisabled,
+                setObjectsHidden: setSceneObjectsHidden,
+                cutsDisabled: Boolean(tx.kind || rotation || pickMode) || tool !== 'select',
+                openCutReview: openReport,
+              }
+            : undefined
+        }
         symmetric={symmetry.enabled}
         toggleSymmetry={() => {
           setPickMode('')
@@ -1739,8 +1753,8 @@ export default function Editor({
               !assemblyOpen && !measureMode && !inspectOpen && !template
                 ? {
                     hidden: hideSceneObjects,
-                    disabled: (!objects.length && !hideSceneObjects) || Boolean(tx.kind || rotation || pickMode) || tool === 'place',
-                    toggle: toggleSceneObjects,
+                    disabled: sceneVisibilityDisabled,
+                    toggle: () => setSceneObjectsHidden(!hideSceneObjects),
                   }
                 : undefined
             }
