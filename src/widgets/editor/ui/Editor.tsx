@@ -549,6 +549,10 @@ export default function Editor({
     ) ||
       p.links?.some((l) => sel.has(l.a.id) || sel.has(l.b.id)),
   )
+  const sceneParts = useMemo(
+    () => hideSceneObjects ? p.parts.filter((part) => !part.route) : p.parts,
+    [hideSceneObjects, p.parts],
+  )
   const visible = p.parts.filter((x) => !x.hidden)
   const visibleObjects = objects.filter((o) => !o.hidden)
   const groupId = selected[0]?.group ?? selectedObjs[0]?.group
@@ -707,6 +711,7 @@ export default function Editor({
     }
   }
   function addRouteNow(draft: RouteDraft, pos: Coord) {
+    setHideSceneObjects(false)
     const { parts, id } = createRoutePart(p, symmetry, draft, pos)
     commit({ parts })
     setPendingRoute(null)
@@ -1064,13 +1069,14 @@ export default function Editor({
     parts: p.parts, single, selected, hasSelectedObjects: selectedObjs.length > 0, active, nodeMode: moveTarget === 'node',
   })
   const sceneVisibilityDisabled =
-    (!objects.length && !hideSceneObjects) || Boolean(tx.kind || rotation || pickMode) || tool === 'place'
+    (!objects.length && !p.parts.some((part) => part.route) && !hideSceneObjects) ||
+    Boolean(tx.kind || rotation || pickMode || pendingRoute) || tool === 'place'
   function setSceneObjectsHidden(hidden: boolean) {
     if (hideSceneObjects === hidden) return
     if (hidden) {
-      // Keep structural selection, but an object hidden by this view cannot remain selected.
-      if (selectedObjs.length) {
-        select(new Set(selected.map((part) => part.id)))
+      // Keep the frame selected, but deselect anything hidden by this view.
+      if (selectedObjs.length || selected.some((part) => part.route)) {
+        select(new Set(selected.filter((part) => !part.route).map((part) => part.id)))
         setNode(0)
         setMoveTarget('part')
       }
@@ -1079,7 +1085,8 @@ export default function Editor({
     setHideSceneObjects(hidden)
   }
   function setSelection(ids: Set<string>) {
-    if (hideSceneObjects && objects.some((object) => ids.has(object.id))) setHideSceneObjects(false)
+    if (hideSceneObjects && (objects.some((object) => ids.has(object.id)) ||
+      p.parts.some((part) => part.route && ids.has(part.id)))) setHideSceneObjects(false)
     switchTool('select')
     setNode(0)
     setMoveTarget('part')
@@ -1284,7 +1291,7 @@ export default function Editor({
     completeAssemblyStep: completeAndAdvanceAssembly,
     stepAssembly: stepAssemblyBy,
     selectVisible: () => setSelection(new Set([
-      ...visible.map((part) => part.id),
+      ...sceneParts.filter((part) => !part.hidden).map((part) => part.id),
       ...(hideSceneObjects ? [] : visibleObjects.map((object) => object.id)),
     ])),
     ungroup: ungroupSelection,
@@ -1371,6 +1378,7 @@ export default function Editor({
     if (twoPoint) setPlacingTwoPoint(true)
   }
   function startCatalogRoute(draft: RouteDraft) {
+    setHideSceneObjects(false)
     close()
     if (tool === 'pen') {
       viewport.current?.clear()
@@ -1699,7 +1707,7 @@ export default function Editor({
                   />
                 ) : (
                   <EditorPartsTree
-                    parts={p.parts}
+                    parts={sceneParts}
                     groups={p.groups}
                     objects={hideSceneObjects ? EMPTY_OBJECTS : objects}
                     selected={sel}

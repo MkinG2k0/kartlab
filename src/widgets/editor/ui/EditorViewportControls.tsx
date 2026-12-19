@@ -61,7 +61,7 @@ export function EditorViewportControls({
           <button
             type="button"
             className={objectVisibility.hidden ? 'enabled' : ''}
-            title={objectVisibility.hidden ? 'Показать объекты' : 'Скрыть объекты'}
+            title={objectVisibility.hidden ? 'Показать объекты и трассы' : 'Скрыть объекты и трассы'}
             aria-label="Скрыть объекты"
             aria-pressed={objectVisibility.hidden}
             disabled={objectVisibility.disabled}
