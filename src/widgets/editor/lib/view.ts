@@ -77,7 +77,7 @@ import {
 import { layoutPointDimension, type MeasurementBounds, type MeasurementOverlay, type MeasurementPlane } from '@/features/inspect-project'
 import { nodeAlignmentAnchors } from '@/features/edit-project'
 
-import { axes, normal, type CameraView, type Plane } from '@/shared/lib/viewport'
+import { axes, normal, type CameraView, type Plane, type Projection3d } from '@/shared/lib/viewport'
 import { ViewModelLayer, type AssemblyVisualState } from './viewModelLayer'
 import { ViewSectionLayer, type SectionHandle } from './viewSectionLayer'
 import { ViewSelectionLayer } from './viewSelectionLayer'
@@ -102,6 +102,7 @@ export type Settings = {
 const NO_SCENE_OBJECTS: SceneObject[] = []
 
 type State = Settings & {
+  projection3d?: Projection3d
   cuts: Map<string, CutMesh>
   parts: Part[]
   objects: SceneObject[]
@@ -248,7 +249,7 @@ export class View {
   private renderer: T.WebGLRenderer
   private scene = new T.Scene()
   private readonly rig = new CameraRig()
-  private readonly camera = this.rig.camera
+  private get camera() { return this.rig.camera }
   private objects = new T.Group()
   private modelLayer = new ViewModelLayer(this.objects)
   private selectionLayer = new ViewSelectionLayer()
@@ -364,7 +365,7 @@ export class View {
     this.canvas.addEventListener('wheel', this.wheel, { passive: false })
     this.axesOverlay = new AxesOverlay(
       canvas.parentElement!.querySelector('canvas.axes')!,
-      this.camera.quaternion,
+      () => this.camera.quaternion,
       { orbit: (delta) => this.orbit(delta), orientAxis: (axis, sign) => this.orientAxis(axis, sign) },
     )
     this.observer = new ResizeObserver(this.resize)
@@ -393,6 +394,17 @@ export class View {
   update(s: State) {
     const prev = this.state
     this.state = s
+    if (this.cameraView === '3D' && prev.projection3d !== s.projection3d &&
+        this.rig.setProjection(s.projection3d ?? 'orthographic')) {
+      this.marker.hidden = true
+      release(this.snapGuide)
+      this.pendingMagneticSnap = undefined
+      this.grid()
+      this.notifyZoomSteps()
+      this.updateGizmo3d()
+      this.axesWidget()
+      this.render()
+    }
     const objectVisibilityChanged = Boolean(prev.hideSceneObjects) !== Boolean(s.hideSceneObjects)
     if (objectVisibilityChanged || prev.lines !== s.lines || prev.snap !== s.snap || prev.parts !== s.parts || prev.objects !== s.objects) {
       this.marker.hidden = true
@@ -628,6 +640,7 @@ export class View {
     this.render()
   }
   orientAxis(axis: number, sign: 1 | -1 = 1) {
+    this.rig.setProjection('orthographic')
     this.rig.orientAxis(this.orbitPivot(), axis, sign)
     this.grid()
     this.notifyZoomSteps()
@@ -640,10 +653,10 @@ export class View {
     this.axesOverlay.draw()
   }
   private moveStep() {
-    return adaptiveMoveStep(this.state.step, this.camera?.zoom ?? 1)
+    return adaptiveMoveStep(this.state.step, this.rig.pixelsPerUnit())
   }
   private angleStep() {
-    return adaptiveAngleStep(this.camera?.zoom ?? 1)
+    return adaptiveAngleStep(this.rig.pixelsPerUnit())
   }
   private notifyZoomSteps() {
     if (!this.state.onZoomSteps) return
@@ -695,11 +708,12 @@ export class View {
     let size = step
     const downFactors = [0.5, 0.4, 0.5]
     let d = 0
-    while (size * this.camera.zoom > 72 && size > 0.01 && d < 12) {
+    const scale = this.rig.pixelsPerUnit()
+    while (size * scale > 72 && size > 0.01 && d < 12) {
       size *= downFactors[d % 3]
       d++
     }
-    while (size * this.camera.zoom < 13) size *= 2
+    while (size * scale < 13) size *= 2
     const indices = [0, 1, 2].filter((i) => i !== normal(plane))
     const target = this.target()
     for (let i = 0; i < 2; i++) {
@@ -708,7 +722,7 @@ export class View {
       const mid = Math.round(target.getComponent(a) / size)
       const colors = ['#943d45', '#367552', '#365c97']
       const points: T.Vector3[][] = [[], [], []]
-      const range = Math.max(80, Math.ceil(Math.max(this.width, this.height) / (this.camera.zoom * size)))
+      const range = Math.max(80, Math.ceil(Math.max(this.width, this.height) / (scale * size)))
       for (let j = mid - range; j <= mid + range; j++) {
         const start = vectors[normal(plane)]
           .clone()
@@ -753,6 +767,7 @@ export class View {
     this.state.onCameraView(view)
   }
   orient(view: CameraView) {
+    this.rig.setProjection(view === '3D' ? (this.state.projection3d ?? 'orthographic') : 'orthographic')
     this.rig.orient(view)
     this.frame(false)
     this.reportCameraView(view)
@@ -932,7 +947,7 @@ export class View {
     const origin = this.gizmoOrigin()
     if (!origin) return
     const { axes: dirs, colors } = this.moveAxes()
-    const zoom = Math.max(this.camera.zoom, 0.005)
+    const zoom = Math.max(this.rig.pixelsPerUnit(origin), 0.005)
     const shaftStart = 14 / zoom
     const shaftEnd = 72 / zoom
     const headLen = 16 / zoom
@@ -974,7 +989,7 @@ export class View {
     const origin = this.gizmoOrigin()
     if (!origin) return -1
     const { axes: dirs } = this.moveAxes()
-    const zoom = Math.max(this.camera.zoom, 0.005)
+    const zoom = Math.max(this.rig.pixelsPerUnit(origin), 0.005)
     let best = -1
     let minD = 10
     dirs.forEach((dir, i) => {
@@ -1814,8 +1829,14 @@ export class View {
     if (!delta.lengthSq()) return
     this.marker.hidden = true
     release(this.snapGuide)
+    const fromPlane = this.cameraView !== '3D'
+    if (fromPlane) this.rig.setProjection(this.state.projection3d ?? 'orthographic')
     this.rig.orbit(this.orbitPivot(), delta)
-    if (this.cameraView !== '3D') this.reportCameraView('3D')
+    if (fromPlane) {
+      this.reportCameraView('3D')
+      this.grid()
+      this.notifyZoomSteps()
+    }
     this.updateGizmo3d()
     this.render()
   }
@@ -1841,7 +1862,7 @@ export class View {
       const sd = this.sectionDrag
       const sDir = this.screen(sd.origin.clone().add(sd.normal)).sub(this.screen(sd.origin))
       const pxDelta = this.pos.clone().sub(sd.startPos)
-      const units = sDir.lengthSq() > 1e-6 ? pxDelta.dot(sDir) / sDir.lengthSq() : -pxDelta.y / Math.max(this.camera.zoom, 0.005)
+      const units = sDir.lengthSq() > 1e-6 ? pxDelta.dot(sDir) / sDir.lengthSq() : -pxDelta.y / Math.max(this.rig.pixelsPerUnit(), 0.005)
       this.state.onSectionOffset?.(Math.round(sd.startOffset + units))
       return
     }
@@ -1849,7 +1870,7 @@ export class View {
       const wd = this.wheelDrag
       const sZ = this.screen(wd.origin.clone().add(vectors[2])).sub(this.screen(wd.origin))
       const pxDelta = this.pos.clone().sub(wd.startPos)
-      const deltaZ = sZ.lengthSq() > 1e-6 ? pxDelta.dot(sZ) / sZ.lengthSq() : -pxDelta.y / Math.max(this.camera.zoom, 0.005)
+      const deltaZ = sZ.lengthSq() > 1e-6 ? pxDelta.dot(sZ) / sZ.lengthSq() : -pxDelta.y / Math.max(this.rig.pixelsPerUnit(), 0.005)
       this.state.onWheelBump?.(wd.wheelId, deltaZ, 'move')
       return
     }
@@ -2191,7 +2212,12 @@ export class View {
       return new T.Vector3(delta.x, -delta.y, 0).applyQuaternion(this.camera.quaternion).dot(tangent) * 0.5
     }
     if (m.start.distanceTo(mid) < 18) return (this.pos.x - m.start.x) * 0.5
+    const plane = new T.Plane().setFromNormalAndCoplanarPoint(axis, pivot)
     const radial = (point: T.Vector2) => {
+      if (this.camera instanceof T.PerspectiveCamera) {
+        const hit = this.rig.intersectPlane(this.ray, point, plane)
+        if (hit && hit.distanceToSquared(pivot) > 1e-10) return hit.sub(pivot).normalize()
+      }
       const d = new T.Vector3(point.x - mid.x, mid.y - point.y, 0).applyQuaternion(this.camera.quaternion)
       return d.addScaledVector(normal, -d.dot(axis) / dot)
     }
@@ -2201,7 +2227,7 @@ export class View {
   }
   private drawRotationGuide(m: Motion) {
     const { pivot, axis, reference } = this.rotationFrame(m)
-    const radius = 78 / this.camera.zoom
+    const radius = 78 / this.rig.pixelsPerUnit(pivot)
     const at = (angle: number) =>
       reference.clone().applyAxisAngle(axis, angle).multiplyScalar(radius).add(pivot)
     const color = ['#ef7372', '#61cf94', '#73aaff', '#ffca28'][m.axis]
@@ -2284,7 +2310,7 @@ export class View {
       if (dirVec) {
         const originForAxis = shockBaseEye ?? paramNodeOrigin ?? nodesOrigin ?? pivot
         const dir = this.screen(originForAxis.clone().add(dirVec)).sub(this.screen(originForAxis))
-        const units = dir.lengthSq() > 1e-8 ? diff.dot(dir) / dir.lengthSq() : -diff.y / this.camera.zoom
+        const units = dir.lengthSq() > 1e-8 ? diff.dot(dir) / dir.lengthSq() : -diff.y / Math.max(this.rig.pixelsPerUnit(pivot), 0.005)
         m.delta.copy(dirVec).multiplyScalar(m.value ? numeric : snap ? round(units, step) : units)
         if (paramHandle) m.delta.copy(projectDeltaOntoHandle(paramHandle, m.delta))
         const baseOrigin = shockBaseEye ?? paramNodeOrigin ?? nodesOrigin ?? itemsCenter(selectedParts, selectedObjects)
