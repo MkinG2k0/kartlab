@@ -437,10 +437,9 @@ try {
     [200, 0, 500],
     [200, 0, 700],
   ])
-  // Interactive axes gizmo: orient to XY, then click +X bubble at right of axes canvas -> YZ plane.
+  // Navigation cube: orient to XY, then click its right face to open the YZ plane.
   await click('XY')
-  const axesBox = await page.locator('canvas.axes').boundingBox()
-  await page.mouse.click(axesBox.x + (152 / 180) * axesBox.width, axesBox.y + (90 / 180) * axesBox.height)
+  await page.getByRole('group', { name: 'Куб навигации' }).getByRole('button', { name: 'Справа (+X)' }).click()
   assert.match(await page.locator('.ed-foot').innerText(), /Плоскость YZ/)
   await click('XY')
 
