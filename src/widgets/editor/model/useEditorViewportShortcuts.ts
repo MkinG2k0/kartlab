@@ -2,6 +2,7 @@ import type { EditorProps } from './editorProps'
 import type { EditorDrawing } from './useEditorDrawing'
 import type { EditorEditing } from './useEditorEditing'
 import type { EditorSession } from './useEditorSession'
+import { useEditorObjectClipboard } from './useEditorObjectClipboard'
 import { useEditorShortcuts } from './useEditorShortcuts'
 import type { EditorWorkspaceModes } from './useEditorWorkspaceModes'
 
@@ -15,6 +16,7 @@ export function useEditorViewportShortcuts(
   const {
     preferences: { axisSettings, settings },
     modal,
+    tool,
     tx,
     filletDraft,
     rotation,
@@ -29,11 +31,12 @@ export function useEditorViewportShortcuts(
   } = session
   const {
     switchTool,
+    reset,
     selection: { wholeGroup, single, singleObj },
   } = drawing
   const {
     assembly: { assemblyOpen, completeAndAdvanceAssembly, stepAssemblyBy },
-    inspection: { inspectOpen, toggleTimelinePlay, stepTimeline },
+    inspection: { inspectOpen, kinematics, toggleTimelinePlay, stepTimeline },
     measurements: { measureMode, closeMeasurements },
   } = modes
   const {
@@ -45,6 +48,7 @@ export function useEditorViewportShortcuts(
     cornerCommands: { applyFillet, cancelFillet },
     topologyCommands: { removeNode },
   } = editing
+  const objectClipboard = useEditorObjectClipboard(session, reset)
   useEditorShortcuts(
     {
       modalOpen: Boolean(modal),
@@ -58,6 +62,7 @@ export function useEditorViewportShortcuts(
       hasSelection: sel.size > 0,
       renameTarget: wholeGroup ? 'groupName' : single ? 'partName' : singleObj ? 'objectName' : undefined,
       canRemoveNode: Boolean(single && moveTarget === 'node'),
+      canUseObjectClipboard: tool === 'select' && moveTarget === 'part' && !kinematics.enabled,
     },
     {
       history,
@@ -93,6 +98,7 @@ export function useEditorViewportShortcuts(
         else message('Выберите деталь или группу')
       },
       copy,
+      objectClipboard,
       removeNode,
       remove,
     },

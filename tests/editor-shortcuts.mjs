@@ -23,6 +23,7 @@ try {
     hasSelection: false,
     renameTarget: undefined,
     canRemoveNode: false,
+    canUseObjectClipboard: true,
   }
   function test(
     label,
@@ -42,6 +43,7 @@ try {
           (...args) => {
             calls.push([name, ...args])
             if (name === 'handleViewportKey') return viewportConsumes
+            if (name === 'objectClipboard') return true
           },
       },
     )
@@ -234,6 +236,19 @@ try {
     ['ArrowRight', { target: 'textarea' }],
   ]) {
     test('text editing owns ' + code, code, input, { inspectOpen: true }, false, [])
+  }
+  for (const [code, action] of [['KeyC', 'copy'], ['KeyX', 'cut'], ['KeyV', 'paste']]) {
+    const input = { command: true }
+    test('detail clipboard: ' + action, code, input, {}, true,
+      [['handleViewportKey'], ['objectClipboard', action]])
+    test('text owns ' + action, code, { ...input, target: 'input' }, {}, false, [])
+    test('hold does not repeat ' + action, code, { ...input, repeat: true }, {}, true,
+      [['handleViewportKey']])
+    test('preview blocks ' + action, code, input, { draftKind: 'corner' }, false,
+      [['handleViewportKey']])
+    test('node mode blocks ' + action, code, input, { canUseObjectClipboard: false }, false,
+      [['handleViewportKey']])
+    test('transform owns ' + action, code, input, {}, true, [['handleViewportKey']], true)
   }
   console.log(
     'Горячие клавиши редактора: приоритет черновика, фокус, замеры, сборка и View проверены',

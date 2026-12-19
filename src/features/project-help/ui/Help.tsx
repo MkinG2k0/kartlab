@@ -77,6 +77,7 @@ export function Help({ close, keys = false }: { close: () => void; keys?: boolea
           ['Выделить видимые', 'Ctrl + A'],
           ['Группа, разгруппировать', 'Ctrl + G / Ctrl + Shift + G'],
           ['Копия со сдвигом', 'Shift + D'],
+          ['Копировать / вставить / вырезать детали', 'Ctrl + C / V / X'],
           ['Удалить', 'Delete'],
           ['Отмена, повтор', 'Ctrl + Z / Ctrl + Y'],
           ['Вписать выделенное / всё', 'F'],

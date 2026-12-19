@@ -23,6 +23,7 @@ type ShortcutState = {
   hasSelection: boolean
   renameTarget: 'groupName' | 'partName' | 'objectName' | undefined
   canRemoveNode: boolean
+  canUseObjectClipboard: boolean
 }
 
 type ShortcutActions = {
@@ -49,6 +50,7 @@ type ShortcutActions = {
   switchTool: (tool: Tool) => void
   beginTransform: (rotate: boolean) => void
   copy: () => void
+  objectClipboard: (operation: 'copy' | 'cut' | 'paste') => boolean
   removeNode: () => void
   remove: () => void
 }
@@ -150,6 +152,11 @@ export function dispatchEditorShortcut(
     return true
   }
   if (actions.handleViewportKey()) return true
+  if (command && !alt && !shift && (code === 'KeyC' || code === 'KeyX' || code === 'KeyV')) {
+    if (!state.canUseObjectClipboard || state.draftKind || state.hasPickMode || state.rotating) return false
+    if (repeat) return true
+    return actions.objectClipboard(code === 'KeyC' ? 'copy' : code === 'KeyX' ? 'cut' : 'paste')
+  }
   if (command && code === 'KeyZ') actions.history(shift)
   else if (command && code === 'KeyY') actions.history(true)
   else if (command && code === 'KeyA') actions.selectVisible()
