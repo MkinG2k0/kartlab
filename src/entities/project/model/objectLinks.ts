@@ -278,6 +278,23 @@ export function addObjectLink(
   return [...kept, { id: uid(), a, b }]
 }
 
+/** Mirror endpoint ownership without reinterpreting a display label as a node ID. */
+export function addMirroredObjectLink(
+  links: ObjectLink[],
+  { from, to }: { from: ObjectLinkNode; to: ObjectLinkNode },
+  objects: SceneObject[],
+  parts: Part[],
+): ObjectLink[] {
+  const peer = (end: ObjectLinkNode) => (end.kind === 'object' ? objects : parts)
+    .find(item => item.id === end.id)?.mirror?.peer
+  const fromPeer = peer(from)
+  if (!fromPeer) return links
+  const toPeer = peer(to)
+  return toPeer
+    ? addObjectLink(links, { ...from, id: fromPeer }, { ...to, id: toPeer })
+    : links
+}
+
 export function removeObjectLink(links: ObjectLink[] | undefined, linkId: string): ObjectLink[] {
   if (!links?.length) return []
   return links.filter((l) => l.id !== linkId)
@@ -968,6 +985,8 @@ export function snapAndLinkObjects(
 ): {
   delta: T.Vector3
   links: ObjectLink[]
+  from: ObjectLinkNode
+  to: ObjectLinkNode
   fromLabel: string
   toLabel: string
   targetName: string
@@ -1064,6 +1083,8 @@ export function snapAndLinkObjects(
   return {
     delta: best.delta,
     links,
+    from,
+    to: best.toNode,
     fromLabel: best.from.label,
     toLabel: best.toLabel,
     targetName: best.targetName,

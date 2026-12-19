@@ -78,6 +78,7 @@ export type {
 } from './model/model'
 export {
   activeObjectLinks,
+  addMirroredObjectLink,
   addObjectLink,
   autoBindObjectLinks,
   connectedObjectIds,

@@ -745,6 +745,36 @@ try {
   assert.equal(info.objectLinks.links[0].a.unavailable, true)
   await callTool('kartlab_update_object', { id: first.id, pos: [200, 0, 0] })
   assert.deepEqual((await currentObject(sink.id)).pos, [100, 84, 0])
+  // The wire response is for display, but both persisted target endpoints are numeric.
+  await callTool('kartlab_create_project', { name: 'Зеркальные точки привязки' })
+  const rail = await callTool('kartlab_add_line', {
+    name: 'Парная балка', start: [0, 200, 0], end: [300, 200, 0], mirrorAxis: 1,
+  })
+  const block = await callTool('kartlab_add_object', {
+    type: 'box', name: 'Парный блок', pos: [390, 260, 0], mirrorAxis: 1,
+  })
+  const checkPair = async () => {
+    const { links } = await callTool('kartlab_get_project')
+    assert.equal(links.length, 2)
+    for (const [source, target] of [[block.id, rail.id], [block.twinId, rail.twinId]])
+      assert.deepEqual(links.find(l => l.a.id === source).b, { kind: 'part', id: target, node: 1 })
+  }
+  const picked = await callTool('kartlab_link_objects', {
+    sourceId: block.id, targetKind: 'part', targetId: rail.id, snap: false,
+  })
+  assert.equal(picked.target.node, 'Узел 2')
+  await checkPair()
+  await callTool('kartlab_unlink_objects', { all: true })
+
+  // Drive the same operation through the inspector and an actual canvas hit.
+  await page.getByTitle('Сверху', { exact: true }).click()
+  await callTool('kartlab_set_workspace', { selection: [rail.id] })
+  await page.getByTitle('Вписать модель · F').click()
+  await callTool('kartlab_set_workspace', { selection: [block.id] })
+  await page.getByRole('button', { name: 'Привязать без сдвига…' }).click()
+  await page.getByLabel('Рабочая область 3D').click()
+  await page.getByText(/Закреплено без сдвига: Парный блок/).waitFor()
+  await checkPair()
   assert.deepEqual(errors, [])
   console.log('MCP tests passed (56 tools and a shared parametric library verified)')
 } finally {
