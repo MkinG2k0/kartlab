@@ -90,7 +90,7 @@ export function editorPartInspectorBindings({
       restoreExistingCorner,
       editExistingCorner,
     },
-    alignment: { canAlignNode, canAlignSelection, activeAlignment, startAlignment, cancelAlignment },
+    alignment: { canAlignNode, canAlignSelection, selectionReference, activeAlignment, startAlignment, cancelAlignment },
   } = editing
   const cornerActions = filletTarget && (
     <CornerActionsInspector target={filletTarget} startFillet={startFillet} clearCornerCut={clearCornerCut} />
@@ -198,7 +198,7 @@ export function editorPartInspectorBindings({
                 plane: activeAlignment?.plane,
                 start: startAlignment,
                 cancel: cancelAlignment,
-                referenceIndex: canAlignSelection ? active : undefined,
+                referenceIndex: canAlignSelection ? selectionReference : undefined,
               }
             : undefined,
           cornerActions,
