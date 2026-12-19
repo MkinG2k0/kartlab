@@ -97,10 +97,13 @@ export type Settings = {
   grid: boolean
   lines: boolean
 }
+const NO_SCENE_OBJECTS: SceneObject[] = []
+
 type State = Settings & {
   cuts: Map<string, CutMesh>
   parts: Part[]
   objects: SceneObject[]
+  hideSceneObjects?: boolean
   selected: Set<string>
   tool: Tool
   profile: Profile
@@ -384,9 +387,11 @@ export class View {
   update(s: State) {
     const prev = this.state
     this.state = s
-    if (prev.lines !== s.lines || prev.snap !== s.snap || prev.parts !== s.parts || prev.objects !== s.objects) {
+    const objectVisibilityChanged = Boolean(prev.hideSceneObjects) !== Boolean(s.hideSceneObjects)
+    if (objectVisibilityChanged || prev.lines !== s.lines || prev.snap !== s.snap || prev.parts !== s.parts || prev.objects !== s.objects) {
       this.marker.hidden = true
       release(this.snapGuide)
+      if (objectVisibilityChanged) this.pendingMagneticSnap = undefined
     }
     if (prev.height !== s.height && this.draft.length > 0) this.drawHeightOverride = s.height
     if (prev.plane !== s.plane && this.draft.length > 0) this.drawHeightOverride = undefined
@@ -429,6 +434,7 @@ export class View {
       if (this.motion) this.clear()
       this.rebuild(s.parts, s.objects)
     } else if (
+      objectVisibilityChanged ||
       prev.lines !== s.lines ||
       prev.cuts !== s.cuts ||
       prev.pins !== s.pins ||
@@ -449,6 +455,7 @@ export class View {
       this.notifyZoomSteps()
     }
     if (
+      objectVisibilityChanged ||
       prev.hoveredParam !== s.hoveredParam ||
       prev.hoveredPartParam !== s.hoveredPartParam ||
       (s.hoveredParam && (prev.objects !== s.objects || prev.parts !== s.parts || prev.inspectKinematics !== s.inspectKinematics)) ||
@@ -463,7 +470,7 @@ export class View {
     const profileChanged = !sameProfile(prev.profile, s.profile)
     if ((profileChanged || prev.symmetry !== s.symmetry) && s.tool === 'pen') this.drawPen()
     else if (
-      (profileChanged || prev.symmetry !== s.symmetry || prev.placing !== s.placing) &&
+      (profileChanged || objectVisibilityChanged || prev.symmetry !== s.symmetry || prev.placing !== s.placing) &&
       this.pointer
     )
       this.drawPreview(this.pointer)
@@ -716,12 +723,17 @@ export class View {
   private target() {
     return this.rig.target()
   }
+  // Mask render and snap candidates only; transformations still need the complete model.
+  private get sceneObjectCandidates() {
+    return this.state.hideSceneObjects ? NO_SCENE_OBJECTS : this.state.objects
+  }
+
   private orbitPivot() {
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
-    const selectedObjects = this.state.objects.filter((o) => this.state.selected.has(o.id))
+    const selectedObjects = this.sceneObjectCandidates.filter((o) => this.state.selected.has(o.id))
     if (selectedParts.length || selectedObjects.length) return itemsCenter(selectedParts, selectedObjects)
     const visibleParts = this.state.parts.filter((p) => !p.hidden)
-    const visibleObjects = this.state.objects.filter((o) => !o.hidden)
+    const visibleObjects = this.sceneObjectCandidates.filter((o) => !o.hidden)
     return itemsCenter(visibleParts, visibleObjects)
   }
   orient(plane: Plane | '3D') {
@@ -733,7 +745,7 @@ export class View {
     release(this.snapGuide)
     release(this.rotationGuide)
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id) && !p.hidden)
-    const selectedObjects = this.state.objects.filter((o) => this.state.selected.has(o.id) && !o.hidden)
+    const selectedObjects = this.sceneObjectCandidates.filter((o) => this.state.selected.has(o.id) && !o.hidden)
     if (focusSelected && (selectedParts.length || selectedObjects.length) && !this.focusedSelected) {
       const box = new T.Group()
       for (const p of selectedParts) {
@@ -760,7 +772,7 @@ export class View {
   }
   private rebuild(parts: Part[], objects: SceneObject[] = this.state.objects) {
     const state = this.state
-    this.modelLayer.rebuild(parts, objects, state, Boolean(this.motion), {
+    this.modelLayer.rebuild(parts, state.hideSceneObjects ? NO_SCENE_OBJECTS : objects, state, Boolean(this.motion), {
       reset: () => this.selectionLayer.reset(state.constructionPoints),
       part: (part) =>
         this.selectionLayer.showPart(part, state, (path, group, active, selectedNodes) =>
@@ -776,7 +788,7 @@ export class View {
     this.sectionHandleHit = this.sectionLayer.update(
       this.objects,
       this.state.parts,
-      this.state.objects,
+      this.sceneObjectCandidates,
       this.state.section,
     )
     this.render()
@@ -1086,10 +1098,10 @@ export class View {
             this.camera,
           )
           return findMeasurementSnap(this.ray, this.objects, this.state.parts, this.project,
-            this.pos, this.state.objects, this.state.constructionPoints)
+            this.pos, this.sceneObjectCandidates, this.state.constructionPoints)
         }
         return findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
-          this.state.objects, this.state.constructionPoints)
+          this.sceneObjectCandidates, this.state.constructionPoints)
       },
       screen: (point) => this.screen(point),
       cameraDirection: () => this.camera.getWorldDirection(new T.Vector3()),
@@ -1307,7 +1319,7 @@ export class View {
             eyeLabel,
             v,
             new Set(['preview']),
-            s.objects,
+            this.sceneObjectCandidates,
             s.parts,
             this.project,
             undefined,
@@ -1356,7 +1368,7 @@ export class View {
         const match = findMagneticObjectSnap(
           [previewObj],
           new Set(['preview']),
-          s.objects,
+          this.sceneObjectCandidates,
           s.parts,
           this.project,
         )
@@ -1458,7 +1470,7 @@ export class View {
             eyeLabel,
             vec(a),
             new Set(['preview']),
-            this.state.objects,
+            this.sceneObjectCandidates,
             this.state.parts,
             this.project,
             undefined,
@@ -1928,7 +1940,7 @@ export class View {
               eyeLabel,
               v,
               new Set(['preview']),
-              s.objects,
+              this.sceneObjectCandidates,
               s.parts,
               this.project,
               undefined,
@@ -1953,7 +1965,7 @@ export class View {
           const match = findMagneticObjectSnap(
             [previewObj],
             new Set(['preview']),
-            s.objects,
+            this.sceneObjectCandidates,
             s.parts,
             this.project,
           )
@@ -2300,7 +2312,7 @@ export class View {
             eyeLabel,
             shockBaseEye.clone().add(m.delta),
             new Set([shockEyeObj.id, shockEyeObj.mirror?.peer ?? '']),
-            s.objects,
+            this.sceneObjectCandidates,
             s.parts,
             this.project,
             dirVec,
@@ -2325,7 +2337,7 @@ export class View {
         const match = findMagneticObjectSnap(
           tentativeMoving,
           movingSet,
-          s.objects,
+          this.sceneObjectCandidates,
           s.parts,
           this.project,
           dirVec,
