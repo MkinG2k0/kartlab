@@ -1,12 +1,18 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { defaultRightWidth, RIGHT_PANEL_MAX, RIGHT_PANEL_MIN, type useEditorPanels } from '../model/useEditorPanels'
 import { EditorInspectionControls } from './EditorInspectionOverlays'
 import { EditorToolInspector } from './EditorToolInspector'
 import { MeasurementsPanel } from './MeasurementsPanel'
+import {
+  objectInspectorMemory,
+  ObjectInspectorMemoryContext,
+  restoreObjectInspector,
+} from './inspector/objectInspectorMemory'
 
 type Panels = ReturnType<typeof useEditorPanels>
 type Props = {
   panel: Pick<Panels, 'right' | 'rightWidth' | 'setRightWidth' | 'resizingPanel' | 'startPanelResize' | 'handleResizerKey'>
+  projectId: string
   assemblyOpen: boolean
   workspace?: ComponentProps<typeof EditorInspectionControls>['inspection']
   measurements?: ComponentProps<typeof MeasurementsPanel>
@@ -14,7 +20,17 @@ type Props = {
   tools: ComponentProps<typeof EditorToolInspector>
 }
 
-export function EditorRightSidebar({ panel, assemblyOpen, workspace, measurements, templateInspector, tools }: Props) {
+export function EditorRightSidebar({ panel, projectId, assemblyOpen, workspace, measurements, templateInspector, tools }: Props) {
+  const sidebar = useRef<HTMLElement>(null)
+  const object = !workspace && panel.right && !assemblyOpen && !measurements && !templateInspector &&
+    tools.tool !== 'measure' && !(tools.tool === 'place' && tools.placement) ? tools.object?.object : undefined
+  const objectKey = object ? JSON.stringify([projectId, object.id, object.type]) : undefined
+  const memory = object ? objectInspectorMemory(projectId, object.id) : undefined
+
+  useLayoutEffect(() => {
+    if (sidebar.current && memory) restoreObjectInspector(sidebar.current, memory)
+  }, [objectKey, memory])
+
   if (workspace) {
     return (
       <aside className="inspection-workspace-controls" aria-label="Настройки режима">
@@ -41,13 +57,19 @@ export function EditorRightSidebar({ panel, assemblyOpen, workspace, measurement
         onDoubleClick={() => panel.setRightWidth(defaultRightWidth())}
         onKeyDown={(event) => panel.handleResizerKey('right', event)}
       />
-      <aside className="inspector">
+      <aside
+        className="inspector"
+        ref={sidebar}
+        onScroll={memory ? (event) => { memory.scrollTop = event.currentTarget.scrollTop } : undefined}
+      >
         {measurements ? (
           <MeasurementsPanel {...measurements} />
         ) : templateInspector ? (
           templateInspector.content
         ) : (
-          <EditorToolInspector {...tools} />
+          <ObjectInspectorMemoryContext.Provider key={objectKey} value={memory}>
+            <EditorToolInspector {...tools} />
+          </ObjectInspectorMemoryContext.Provider>
         )}
       </aside>
     </>
