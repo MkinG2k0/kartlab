@@ -1,17 +1,18 @@
 import { Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import type { Project } from '@/entities/project'
-import { buildFrameModel, solveFrameStiffness, type FrameNode } from '@/features/frame-stiffness'
+import { buildFrameModel, solveFrameStiffness, type FrameNode, type SwingarmFrame } from '@/features/frame-stiffness'
 import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
 import { demoFrame } from '../model/demo'
 import { DisconnectedPartsPanel } from './DisconnectedPartsPanel'
+import { FrameAnalysisScope, useFrameAnalysisScope } from './FrameAnalysisScope'
 import { StiffnessViewport } from './StiffnessViewport'
 
 type Props = { project: Project }
 type State = { model: ReturnType<typeof buildFrameModel>; conditions: Conditions; outcome: ReturnType<typeof solveFrameStiffness> }
 type Picks = [string, string, string, string]
 
-const pickNames = ['Задняя опора 1', 'Задняя опора 2', 'Передняя нагрузка ↑', 'Передняя нагрузка ↓']
+const chassisPickNames = ['Задняя опора 1', 'Задняя опора 2', 'Передняя нагрузка ↑', 'Передняя нагрузка ↓']
 const initialPicks: Picks = ['', '', '', '']
 const inputClass = 'min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm text-neutral-50 focus-visible:outline-2 focus-visible:outline-yellow-300 disabled:opacity-50'
 const infoClass = 'rounded-xl border border-neutral-700 bg-neutral-900/80 p-4'
@@ -24,15 +25,28 @@ const describeNode = (node: FrameNode, labels: Record<string, string>) =>
 
 export default function FrameStiffnessPage({ project }: Props) {
   const [demo, setDemo] = useState(false)
-  return <FrameStiffnessScreen key={demo ? 'demo' : 'project'} project={project} demo={demo} toggleDemo={() => setDemo((on) => !on)} />
+  const scope = useFrameAnalysisScope(project)
+  return <>
+    <FrameAnalysisScope scope={scope} onChange={() => setDemo(false)} />
+    {(!scope.arm || scope.isolated || demo) && <FrameStiffnessScreen
+      key={demo ? 'demo' : scope.arm?.id ?? 'project'} project={scope.isolated ?? project} demo={demo}
+      swingarm={demo ? undefined : scope.frame?.geometry ?? undefined} toggleDemo={() => setDemo((on) => !on)}
+    />}
+  </>
 }
 
-function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boolean; toggleDemo: () => void }) {
-  const model = useMemo(() => demo ? demoFrame : buildFrameModel(project), [demo, project])
+function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & { demo: boolean; toggleDemo: () => void; swingarm?: SwingarmFrame }) {
+  const [autoJoin, setAutoJoin] = useState(true)
+  const model = useMemo(() => demo ? demoFrame : buildFrameModel(project, !swingarm && autoJoin), [demo, project, autoJoin, swingarm])
+  const pickNames = swingarm ? ['Опора у втулки 1', 'Опора у втулки 2', 'Нагрузка у вала ↑', 'Нагрузка у вала ↓'] : chassisPickNames
   const [reference, setReference] = useState<Reference | null>(() => demo ? null : loadReference(project.id))
   const [picks, setPicks] = useState<Picks>(() => {
     if (demo) return ['rl', 'rr', 'fl', 'fr']
-    if (!reference || !model.ok) return initialPicks
+    if (!model.ok) return initialPicks
+    if (swingarm) return [...swingarm.markers.pivotFrameSites, ...swingarm.markers.axleFrameSites].map((point) =>
+      model.nodes.find((node) => node.position.every((x, i) => Math.abs(x - point[i]) < 1e-5))?.id ?? '',
+    ) as Picks
+    if (!reference) return initialPicks
     const ids = new Set(model.nodes.map((node) => node.id))
     const [a, b, c, d] = reference.conditions.nodes.map((node) => ids.has(node.id) ? node.id : '')
     return [a, b, c, d]
@@ -55,6 +69,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const chosen = picks.map((id) => nodeById.get(id))
   const conditions: Conditions = {
+    autoJoin: !swingarm && !demo && autoJoin,
     nodes: chosen.filter((node): node is FrameNode => Boolean(node)),
     forceN: readInput(force),
     elasticModulusMPa: readInput(elastic),
@@ -110,7 +125,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
           </div>
           <p className="mt-2 text-sm text-neutral-300">{
             demo ? 'Условная рама с выбранными точками. Пример не меняет проект и не сохраняет базу.'
-              : 'Виртуальный стенд для сравнения вариантов голой рамы.'
+              : swingarm ? 'Отдельный расчёт труб заднего маятника.' : 'Виртуальный стенд для сравнения вариантов голой рамы.'
           }</p>
         </header>
 
@@ -130,7 +145,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
               nodes={nodes} beams={model.ok ? model.beams : []} labels={labels} picks={picks} active={active}
               onPick={(id) => { if (active !== null) pickNode(active, id, true) }}
               disconnectedParts={disconnectedParts} selectedProblem={selectedPart}
-              displacements={result?.displacements} deformationScale={scale}
+              displacements={result?.displacements} rotations={result?.rotations} deformationScale={scale}
             />
 
             {result && <section aria-label="Результат расчёта" className={infoClass} aria-live="polite">
@@ -159,6 +174,14 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
           </div>
 
           <div className="space-y-4">
+            {!demo && !swingarm && <label className="flex items-start gap-2 rounded-xl border border-neutral-700 bg-neutral-900/80 p-3 text-sm text-neutral-200">
+              <input type="checkbox" className="mt-1 accent-yellow-300" checked={autoJoin} onChange={(e) => setAutoJoin(e.target.checked)} />
+              <span>Считать пересечения труб стыками
+                <small className="mt-1 block text-xs text-neutral-400">
+                  {autoJoin && model.ok ? `Автостыки: ${model.autoJointCount}. Учитывается контакт объёмов в 3D.` : 'Только явные привязки и общие узлы.'}
+                </small>
+              </span>
+            </label>}
             <DisconnectedPartsPanel parts={disconnectedParts} selected={selectedPart?.id} onSelect={setSelectedProblem} />
             <form className={infoClass} onSubmit={calculate}>
               <h2 className="mb-2 text-base font-semibold">Опоры и нагрузка</h2>
@@ -202,7 +225,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
               </p>
 
               <label className="mt-4 block text-xs text-neutral-300">
-                Сила на каждую переднюю точку, Н
+                Сила на каждую точку нагрузки, Н
                 <input className={`mt-1 ${inputClass}`} inputMode="decimal" value={force} onChange={(e) => setForce(e.target.value)} />
               </label>
               <details className="mt-3 text-sm text-neutral-300">
@@ -225,7 +248,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
               {validRun && !validRun.outcome.ok && (
                 <div role="alert" className="mt-2 space-y-1 text-sm text-red-300">
                   <p>{validRun.outcome.error}</p>
-                  {!demo && <p className="text-xs text-neutral-300">Если трубы разъединены, в редакторе включи режим «Узел» и нажми «Привязать» для совпадающих точек. Пересечение труб само по себе не считается сваркой.</p>}
+                  {!demo && <p className="text-xs text-neutral-300">Проверь выделенные трубы на схеме. Автостыки действуют только в расчёте и не подтверждают прочность реальной сварки.</p>}
                 </div>
               )}
             </form>
@@ -243,7 +266,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
                 <p className="mt-2 text-sm font-medium text-yellow-300">Относительно базы: {signed(delta)}%</p>
               )}
               {result && reference && !comparable && (
-                <p className="mt-2 text-xs text-neutral-300">Нельзя сравнить: отличаются координаты опор или нагрузок, сила или материал.</p>
+                <p className="mt-2 text-xs text-neutral-300">Нельзя сравнить: отличаются точки, сила, материал или режим автостыков.</p>
               )}
               {result && (
                 <button type="button" className="btn mt-3" onClick={() => setBaseline({ conditions, stiffness: result.stiffnessNmPerDeg })}>

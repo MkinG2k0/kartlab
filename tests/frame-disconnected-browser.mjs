@@ -15,6 +15,8 @@ try {
   const tube = (id, name, pts) => ({ id, name, pts, knots: pts.map(() => ({})), w: 30, h: 30, t: 2, round: false, color: '#ffffff' })
   const project = {
     id: 'diagnostic-test', name: 'Проверка подсветки', date: Date.now(), groups: {},
+    objects: [{ type: 'rear_swingarm', id: 'swingarm-stiffness', name: 'Тестовый маятник', category: 'object',
+      color: '#ffc000', pos: [600, 0, 0], rot: [0, 0, 0], params: {} }],
     parts: [
       tube('main', 'Основная рама', [[0, 0, 0], [0, 200, 0], [300, 200, 0], [300, 0, 0]]),
       tube('diag', 'Отдельный раскос', [[300, 0, 0], [420, 50, 100]]),
@@ -29,6 +31,11 @@ try {
   await page.goto(root + '#/' + id + '/inspection/stiffness')
   const viewport = page.getByRole('region', { name: 'Схема рамы' })
   await viewport.waitFor()
+  const autoJoin = page.getByRole('checkbox', { name: /Считать пересечения труб стыками/ })
+  await autoJoin.waitFor()
+  assert.equal(await autoJoin.isChecked(), true)
+  assert.equal(await viewport.locator('[data-stiffness-problem-beam]').count(), 1)
+  await autoJoin.uncheck()
   const diagnostic = page.getByRole('region', { name: 'Несоединённые участки' })
   const markers = viewport.locator('[data-stiffness-problem-beam]')
   assert.equal(await markers.count(), 2, 'highlight before calculation')
@@ -52,6 +59,19 @@ try {
   assert.equal(await markers.count(), 2, 'problem overlays remain visible after failed calculation')
   await page.getByRole('button', { name: 'Учебный пример' }).click()
   assert.equal(await viewport.locator('[data-stiffness-problem-beam]').count(), 0)
+  await page.getByRole('button', { name: 'Рассчитать' }).click()
+  await page.getByRole('region', { name: 'Результат расчёта' }).waitFor()
+  const scoped = page.getByLabel('Что считать')
+  await scoped.selectOption('swingarm-stiffness')
+  await page.getByText('Отдельный расчёт труб заднего маятника.', { exact: true }).waitFor()
+  assert.equal(await viewport.locator('[data-stiffness-problem-beam]').count(), 0)
+  await page.getByRole('button', { name: 'Рассчитать' }).click()
+  await page.getByRole('region', { name: 'Результат расчёта' }).waitFor()
+  const wall = page.getByLabel('Стенка труб, мм')
+  await wall.fill('0')
+  await page.getByRole('alert').getByText(/толщину/).waitFor()
+  await wall.fill('3')
+  await viewport.waitFor()
   await page.getByRole('button', { name: 'Рассчитать' }).click()
   await page.getByRole('region', { name: 'Результат расчёта' }).waitFor()
   assert.deepEqual(errors, [])

@@ -18,16 +18,16 @@ try {
   const mainOnly = buildFrameModel({ ...p, parts: [a] })
   assert.ok(mainOnly.ok)
   assert.deepEqual(mainOnly.disconnectedParts, [])
-  const disconnected = buildFrameModel(p)
+  const disconnected = buildFrameModel(p, false)
   assert.ok(disconnected.ok)
   assert.deepEqual(disconnected.disconnectedParts, [
     { id: 'b', name: 'Отдельный раскос', beamIds: ['["b",0]'] },
     { id: 'c', name: 'Другая труба', beamIds: ['["c",0]'] },
   ], 'coincident endpoints alone do not weld, with no change to beam IDs')
-  const pinned = buildFrameModel({ ...p, pins: [{ id: 'weld', nodes: [{ part: 'a', index: 1 }, { part: 'b', index: 0 }] }] })
+  const pinned = buildFrameModel({ ...p, pins: [{ id: 'weld', nodes: [{ part: 'a', index: 1 }, { part: 'b', index: 0 }] }] }, false)
   assert.ok(pinned.ok)
   assert.deepEqual(pinned.disconnectedParts.map(({ id }) => id), ['c'])
-  const tie = buildFrameModel({ ...p, parts: [b, c] })
+  const tie = buildFrameModel({ ...p, parts: [b, c] }, false)
   assert.ok(tie.ok)
   assert.deepEqual(tie.disconnectedParts.map(({ id }) => id), ['b', 'c'], 'do not choose a main group arbitrarily')
   console.log('Frame diagnostic: component, beam IDs, explicit welds, and tied components verified')
