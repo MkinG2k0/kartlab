@@ -108,6 +108,37 @@ try {
     'point:anchor',
   )
 
+  const paired = (item) => {
+    const peer = item.id + '-mirror'
+    const mirror = { axis: 1, origin: [0, 0, 0] }
+    return [{ ...item, mirror: { ...mirror, peer } }, {
+      ...item, id: peer, mirror: { ...mirror, peer: item.id },
+    }]
+  }
+  const [left, right] = paired(custom)
+  const [socket, otherSocket] = paired(createSceneObject('custom', [], { customId: template.id }))
+  const pairedObjects = [left, right, socket, otherSocket]
+  const mirroredSnap = linkScenePick({ parts: [] }, pairedObjects, left, pick('object', socket.id), { keepPosition: true })
+  const twinLink = mirroredSnap.change.links.find(l => l.a.id === right.id)
+  assert.deepEqual(twinLink.a, { kind: 'object', id: right.id, node: 'Точка', snapId: 'point:anchor' })
+  assert.deepEqual(twinLink.b, { kind: 'object', id: otherSocket.id, node: 'Точка', snapId: 'point:anchor' })
+  setCustomObjectRegistry([{ ...template, snapPoints: [{ ...template.snapPoints[0], label: 'Другая подпись' }] }])
+  for (const end of [twinLink.a, twinLink.b])
+    assert.deepEqual(resolveLinkNodePos(end, pairedObjects, []).toArray(), [20, 50, 100])
+  setCustomObjectRegistry([template])
+
+  for (const [node, from, to] of [
+    [0, [20, 50, 100], [220, 50, 100]],
+    [1, [-180, 50, 100], [20, 50, 100]],
+    ['mid', [-80, 50, 100], [120, 50, 100]],
+  ]) {
+    const [frame, framePeer] = paired(beam('frame', 'Рама', [from, to]))
+    const bound = linkScenePick({ parts: [frame, framePeer] }, [left, right], left, pick('part', frame.id), { keepPosition: true })
+    const mirrored = bound.change.links.find(l => l.a.id === right.id)
+    assert.equal(mirrored.a.snapId, 'point:anchor')
+    assert.deepEqual(mirrored.b, { kind: 'part', id: framePeer.id, node })
+  }
+
   const shock = createSceneObject('shock', [])
   const [unmoved, top] = shockEndpoints(shock)
   const rail = beam('rail', 'Рама', [

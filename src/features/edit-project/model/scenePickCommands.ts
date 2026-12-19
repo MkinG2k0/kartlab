@@ -1,4 +1,5 @@
 import {
+  addMirroredObjectLink,
   addObjectLink,
   driveTarget,
   removeObjectNodeLinks,
@@ -6,7 +7,6 @@ import {
   sprocketNode,
   syncObjectLinks,
   type Coord,
-  type ObjectLink,
   type Part,
   type Project,
   type SceneObject,
@@ -23,40 +23,6 @@ type ScenePick = { kind: 'object' | 'part'; id: string }
 type LinkOptions = { keepPosition: boolean; activeNode?: number }
 type SceneEdit = Pick<Partial<Project>, 'links' | 'objects'>
 type SceneEditResult = { change?: SceneEdit; notice?: string }
-
-function appendMirrorLink(
-  links: ObjectLink[],
-  source: SceneObject,
-  sourceLabel: string,
-  picked: ScenePick,
-  pickedLabel: string,
-  objects: SceneObject[],
-  parts: Part[],
-) {
-  if (!source.mirror) return links
-  const from = {
-    kind: 'object',
-    id: source.mirror.peer,
-    node: sourceLabel,
-  } as const
-  if (picked.kind === 'object') {
-    const mirror = objects.find((object) => object.id === picked.id)?.mirror
-    return mirror
-      ? addObjectLink(links, from, {
-          kind: 'object',
-          id: mirror.peer,
-          node: pickedLabel,
-        })
-      : links
-  }
-  const mirror = parts.find((part) => part.id === picked.id)?.mirror
-  if (!mirror) return links
-  const node =
-    pickedLabel === 'Середина'
-      ? 'mid'
-      : Number(pickedLabel.replace('Узел ', '')) - 1
-  return addObjectLink(links, from, { kind: 'part', id: mirror.peer, node })
-}
 
 /** Calculate the edit and notice; selection and committing the patch belong to the editor. */
 export function linkScenePick(
@@ -100,15 +66,7 @@ export function linkScenePick(
       links,
     )
     if (!res) return { notice: 'Не удалось привязать к выбранному элементу' }
-    const mirrored = appendMirrorLink(
-      res.links,
-      source,
-      res.fromLabel,
-      picked,
-      res.toLabel,
-      objects,
-      parts,
-    )
+    const mirrored = addMirroredObjectLink(res.links, res, objects, parts)
     return {
       change: { links: mirrored.length ? mirrored : undefined },
       notice: `Закреплено без сдвига: ${source.name} (${res.fromLabel}) ↔ ${res.targetName} (${res.toLabel})`,
@@ -139,12 +97,9 @@ export function linkScenePick(
     const moved = objects.map((o) => (o.id === fitted.id ? fitted : o))
     const mirrored = syncObjectMirrors(moved, new Set([fitted.id]))
     const nextLinks = fitted.mirror
-      ? appendMirrorLink(
+      ? addMirroredObjectLink(
           removeObjectNodeLinks(res.links, fitted.mirror.peer, eyeLabel),
-          fitted,
-          eyeLabel,
-          picked,
-          res.toLabel,
+          res,
           objects,
           parts,
         )
