@@ -5,6 +5,7 @@ import {
   syncObjectLinks,
   transform,
   vec,
+  xyz,
   type Coord,
   type Part,
   type PinRef,
@@ -68,8 +69,79 @@ export function alignPartNodes(
     return { target, point, expected }
   })
 
-  let mapped = project.parts
-  const edited = new Set<string>()
+  return applyNodeAlignment(project, objects, [{ node: reference, point: sourcePoint }], edits)
+}
+
+export function straightenBetweenSegments(
+  project: Project,
+  objects: SceneObject[],
+  partId: string,
+  first: number,
+  second: number,
+): Partial<Project> | null {
+  const part = project.parts.find(({ id }) => id === partId)
+  if (!part?.knots || part.hidden || part.route) throw Error('Выберите контур')
+  const segmentCount = part.closed ? part.pts.length : part.pts.length - 1
+  const lo = Math.min(first, second)
+  const hi = Math.max(first, second)
+  if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 0 || hi >= segmentCount || hi - lo < 3) {
+    throw Error('Между выбранными участками должен быть хотя бы один промежуточный узел')
+  }
+
+  const start = lo + 1
+  const end = hi
+  const anchors = new Set(nodeAlignmentAnchors(part))
+  const span = part.pts.slice(start, end + 1)
+  if (span.some((_, i) => !anchors.has(start + i))) {
+    throw Error('Сначала уберите скругление внутри выбранного промежутка')
+  }
+  const a = vec(span[0])
+  const dir = vec(span[span.length - 1]).sub(a)
+  if (dir.lengthSq() < 1e-8) throw Error('Внутренние концы выбранных участков совпадают')
+
+  const fractions = span.map((point) => vec(point).sub(a).dot(dir) / dir.lengthSq())
+  fractions[0] = 0
+  fractions[fractions.length - 1] = 1
+  // Use nearest projection if it preserves node order. For backtracking spans
+  // use the original distances along the knots to avoid coincident or swapped nodes.
+  if (fractions.some((value, i) => i > 0 && value <= fractions[i - 1] + 1e-8)) {
+    const cumulative = [0]
+    for (let i = 1; i < span.length; i++) {
+      cumulative.push(cumulative[i - 1] + vec(span[i]).distanceTo(vec(span[i - 1])))
+    }
+    const total = cumulative[cumulative.length - 1]
+    cumulative.forEach((value, i) => { fractions[i] = value / total })
+  }
+
+  const fixed = part.pts.flatMap((point, index) =>
+    index <= start || index >= end ? [{ node: { part: partId, index }, point }] : [],
+  )
+  const edits = span.slice(1, -1).map((point, i) => ({
+    target: { part: partId, index: start + 1 + i },
+    point,
+    expected: xyz(a.clone().addScaledVector(dir, fractions[i + 1])),
+  }))
+  const knots = part.knots.map((knot, i) =>
+    (i > start && i <= end && knot.in) || (i >= start && i < end && knot.out)
+      ? { ...knot, ...(i > start ? { in: undefined } : {}), ...(i < end ? { out: undefined } : {}) }
+      : knot,
+  )
+  const hasHandles = knots.some((knot, i) => knot !== part.knots![i])
+  return applyNodeAlignment(project, objects, fixed, edits, hasHandles ? { id: partId, knots } : undefined)
+}
+
+function applyNodeAlignment(
+  project: Project,
+  objects: SceneObject[],
+  fixed: readonly { node: PinRef; point: Coord }[],
+  edits: readonly { target: PinRef; point: Coord; expected: Coord }[],
+  knotEdit?: { id: string; knots: NonNullable<Part['knots']> },
+): Partial<Project> | null {
+  const partById = new Map(project.parts.map((part) => [part.id, part]))
+  let mapped = knotEdit
+    ? project.parts.map((part) => part.id === knotEdit.id ? { ...part, knots: knotEdit.knots } : part)
+    : project.parts
+  const edited = new Set<string>(knotEdit ? [knotEdit.id] : [])
   for (const { target, point, expected } of edits) {
     if (samePoint(point, expected)) continue
     const id = new Set([target.part])
@@ -88,9 +160,11 @@ export function alignPartNodes(
   const next = applyProjectRevision(project, change)
   const nextById = new Map(next.parts.map((part) => [part.id, part]))
   const nextPoint = (node: PinRef) => nextById.get(node.part)?.pts[node.index]
-  const kept = nextPoint(reference)
-  if (!kept || !samePoint(kept, sourcePoint)) {
-    throw Error('Связь или симметрия сдвигает опорный узел. Выберите другой узел.')
+  for (const { node, point } of fixed) {
+    const kept = nextPoint(node)
+    if (!kept || !samePoint(kept, point)) {
+      throw Error('Связь или симметрия сдвигает опорные узлы. Выберите другой промежуток.')
+    }
   }
   for (const { target, expected } of edits) {
     const aligned = nextPoint(target)
