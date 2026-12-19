@@ -97,6 +97,22 @@ try {
   const shown = revealAll(selection({ ...project, ...hidden }, []))
   assert.equal(shown.parts[0].hidden, undefined)
   assert.equal(revealAll(input), undefined)
+  const pairedHide = changeVisibility(mirroredInput, new Set([twin.id]), true)
+  assert.deepEqual(pairedHide.parts.filter((part) => part.hidden).map((part) => part.id), ['a', twin.id])
+  const pairedShow = changeVisibility(selection({ ...mirroredProject, ...pairedHide }, []), new Set(['a']), false)
+  assert.deepEqual(pairedShow.parts.filter((part) => part.hidden), [])
+  assert.equal(pairedShow.parts.find((part) => part.id === 'a').mirror.peer, twin.id)
+  const leftObject = { id:'left', type:'box', name:'Левый', group:'frame', pos:[0,80,0],
+    mirror:{ peer:'right', axis:1, origin:[0,0,0] } }
+  const rightObject = { ...leftObject, id:'right', group:undefined, name:'Правый', pos:[0,-80,0],
+    mirror:{ ...leftObject.mirror, peer:'left' } }
+  const unlinked = { ...rightObject, id:'single', mirror:undefined }
+  const objectProject = selection({ ...project, objects:[leftObject,rightObject,unlinked] }, [])
+  const both = changeVisibility(objectProject, new Set(['left']), true)
+  assert.deepEqual(both.objects.filter((object) => object.hidden).map((object) => object.id), ['left','right'])
+  assert.equal(both.objects.at(-1), unlinked)
+  assert.deepEqual(changeVisibility({ ...objectProject, objects:both.objects },new Set(['right']),false).objects,
+    [ { ...leftObject, hidden:undefined }, { ...rightObject, hidden:undefined }, unlinked ])
   const clipboard = captureObjectClipboard(mirroredProject, new Set(['a']), true)
   assert.deepEqual([...clipboard.source.ids], ['a', twin.id])
   const cutProject = { ...mirroredProject, ...withoutSelection(mirroredInput), groups: {} }

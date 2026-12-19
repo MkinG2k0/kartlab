@@ -96,7 +96,7 @@ import {
   type KinematicsConfig,
 } from '@/features/inspect-project'
 import { templates } from '@/entities/project/repository'
-import { bindDrive, bindEndpoint, editPath } from '@/features/edit-project'
+import { bindDrive, bindEndpoint, changeVisibility, editPath, visibilityTargets } from '@/features/edit-project'
 import { driveInfo } from '@/features/inspect-project'
 import { createCustomObjectFromSelection, createEmptyCustomObjectDef, validCustomObjectDef, validateCustomObjectDefDetailed } from '@/entities/project/catalog'
 import { getCustomObjectDef, getCustomObjectRegistry } from '@/entities/project/catalog'
@@ -2137,17 +2137,18 @@ export async function executeMcpMethod(
     if (!all && !partIds.size && !objIds.size) {
       throw Error('Укажите ids, names, group или all: true')
     }
-    const parts = p.parts.map((x) => (partIds.has(x.id) ? { ...x, hidden: hidden || undefined } : x))
-    const objects = (p.objects ?? []).map((o) => (objIds.has(o.id) ? { ...o, hidden: hidden || undefined } : o))
+    const context = { project: p, objects: p.objects ?? [] }
+    const hiddenSet = visibilityTargets(context, new Set([...partIds, ...objIds]))
+    const { parts, objects } = changeVisibility(context, hiddenSet, hidden)
     await commit({ parts, ...(p.objects ? { objects } : {}) })
     if (hidden) {
-      const hiddenSet = new Set([...partIds, ...objIds])
       const curSel = editor.workspace({}).selection
       const nextSel = curSel.filter((id) => !hiddenSet.has(id))
       if (nextSel.length !== curSel.length) editor.select(new Set(nextSel))
     }
     editor.notify(visible ? 'MCP: элементы показаны' : 'MCP: элементы скрыты')
-    return { visible, updatedParts: partIds.size, updatedObjects: objIds.size }
+    return { visible, updatedParts: parts.filter((part) => hiddenSet.has(part.id)).length,
+      updatedObjects: objects.filter((object) => hiddenSet.has(object.id)).length }
   }
 
   if (method === 'edit_group') {
