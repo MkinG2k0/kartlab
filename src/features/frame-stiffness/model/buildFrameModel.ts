@@ -3,8 +3,10 @@ import { segments, sideAxes, validPart, vec, xyz, type Part, type Project } from
 import { projectContinuousMirrors } from '@/entities/project/geometry'
 import type { FrameBeam, FrameNode, FrameSection } from './solveFrameStiffness'
 
+export type DisconnectedPart = { id: string; name: string; beamIds: string[] }
+
 export type FrameModel =
-  | { ok: true; nodes: FrameNode[]; beams: FrameBeam[]; nodeLabels: Record<string, string>; warnings: string[] }
+  | { ok: true; nodes: FrameNode[]; beams: FrameBeam[]; nodeLabels: Record<string, string>; warnings: string[]; disconnectedParts: DisconnectedPart[] }
   | { ok: false; error: string; warnings: string[] }
 
 const COINCIDENT_MM = 1e-6
@@ -111,8 +113,10 @@ export function buildFrameModel(project: Project): FrameModel {
 
   const connectivity = new Components()
   const beams: FrameBeam[] = []
+  const spansByPart: DisconnectedPart[] = []
   for (const part of parts) {
     const spans = segments(part)
+    const beamIds: string[] = []
     const axes = spans.map(([a, b]) => vec(b).sub(vec(a)).normalize())
     const section: FrameSection = part.round
       ? { kind: 'round', diameter: part.w, wall: part.t }
@@ -125,9 +129,12 @@ export function buildFrameModel(project: Project): FrameModel {
       const from = welds.root(anchorId(part.id, i))
       const to = welds.root(anchorId(part.id, (i + 1) % part.pts.length))
       if (from === to) return fail(`У профиля «${part.name}» привязка схлопнула участок в одну точку.`)
-      beams.push({ id: anchorId(part.id, i), from, to, section, up: xyz(up) })
+      const id = anchorId(part.id, i)
+      beams.push({ id, from, to, section, up: xyz(up) })
+      beamIds.push(id)
       connectivity.join(from, to)
     }
+    spansByPart.push({ id: part.id, name: part.name || part.id, beamIds })
     // A non-planar closed sweep can distribute its end-frame mismatch along each span.
     // Constant-orientation beams cannot reproduce this for a rectangular section.
     if (part.closed && !part.round && part.w !== part.h) {
@@ -137,11 +144,19 @@ export function buildFrameModel(project: Project): FrameModel {
       }
     }
   }
-  const islands = new Set(nodes.map(({ id }) => connectivity.root(id))).size
+  const beamComponents = new Map(beams.map((beam) => [beam.id, connectivity.root(beam.from)]))
+  const componentSizes = new Map<string, number>()
+  for (const root of beamComponents.values()) componentSizes.set(root, (componentSizes.get(root) ?? 0) + 1)
+  const islands = componentSizes.size
+  let disconnectedParts: DisconnectedPart[] = []
   if (islands > 1) {
+    // When the two biggest groups are tied, there is no unambiguous main frame.
+    const [main, second] = [...componentSizes].sort((a, b) => b[1] - a[1])
+    disconnectedParts = main[1] === second[1] ? spansByPart
+      : spansByPart.filter((part) => beamComponents.get(part.beamIds[0]) !== main[0])
     warnings.push(
       `Несвязанных групп профилей: ${islands}. Для расчёта соедините нужные узлы командой «Привязать точки» в редакторе. Пересечения сами по себе не считаются сваркой.`,
     )
   }
-  return { ok: true, nodes, beams, nodeLabels, warnings }
+  return { ok: true, nodes, beams, nodeLabels, warnings, disconnectedParts }
 }

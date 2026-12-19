@@ -4,6 +4,7 @@ import type { Project } from '@/entities/project'
 import { buildFrameModel, solveFrameStiffness, type FrameNode } from '@/features/frame-stiffness'
 import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
 import { demoFrame } from '../model/demo'
+import { DisconnectedPartsPanel } from './DisconnectedPartsPanel'
 import { StiffnessViewport } from './StiffnessViewport'
 
 type Props = { project: Project }
@@ -46,6 +47,9 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
   const [run, setRun] = useState<State | null>(null)
   const [storageFailed, setStorageFailed] = useState(false)
   const [scale, setScale] = useState(50)
+  const [selectedProblem, setSelectedProblem] = useState<string>()
+  const disconnectedParts = model.ok ? model.disconnectedParts : []
+  const selectedPart = disconnectedParts.find((part) => part.id === selectedProblem)
   const nodes = model.ok ? model.nodes : []
   const labels = model.ok ? model.nodeLabels : {}
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
@@ -125,6 +129,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
             <StiffnessViewport
               nodes={nodes} beams={model.ok ? model.beams : []} labels={labels} picks={picks} active={active}
               onPick={(id) => { if (active !== null) pickNode(active, id, true) }}
+              disconnectedParts={disconnectedParts} selectedProblem={selectedPart}
               displacements={result?.displacements} deformationScale={scale}
             />
 
@@ -154,6 +159,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boo
           </div>
 
           <div className="space-y-4">
+            <DisconnectedPartsPanel parts={disconnectedParts} selected={selectedPart?.id} onSelect={setSelectedProblem} />
             <form className={infoClass} onSubmit={calculate}>
               <h2 className="mb-2 text-base font-semibold">Опоры и нагрузка</h2>
               <p className="mb-3 text-sm text-neutral-300">Считается вся связанная рама; здесь только 4 точки стенда. Нажми нужную балку на схеме ближе к её концу.</p>
