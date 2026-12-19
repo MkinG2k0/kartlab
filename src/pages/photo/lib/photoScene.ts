@@ -3,10 +3,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Project } from '@/entities/project'
 import { buildSceneObjectMesh } from '@/entities/project/catalog'
 import { iso, lighting, member, release, type CutMesh } from '@/entities/project/geometry'
+import type { Projection3d } from '@/shared/lib/viewport'
 
 export type PhotoBackground = 'dark' | 'light' | 'transparent'
 export type PhotoView = 'iso' | 'front' | 'side' | 'top'
 
+const baseHalfFovTangent = Math.tan(T.MathUtils.degToRad(42 / 2))
+const framingMargin = 0.83
 const backgrounds = { dark: 0x20232b, light: 0xe7eaf0, transparent: 0x000000 } as const
 const directions: Record<PhotoView, T.Vector3> = {
   iso,
@@ -26,8 +29,13 @@ export function createPhotoScene(host: HTMLDivElement, contextLost: () => void) 
   const root = new T.Group()
   scene.add(root)
 
-  const camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10000)
-  camera.up.set(0, 0, 1)
+  const orthographic = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 10000)
+  const perspective = new T.PerspectiveCamera(42, 1, 0.1, 10000)
+  let camera: T.OrthographicCamera | T.PerspectiveCamera = orthographic
+  let projection3d: Projection3d = 'orthographic'
+  let planarOrientation: T.Quaternion | null = null
+  orthographic.up.set(0, 0, 1)
+  perspective.up.copy(orthographic.up)
   camera.position.copy(iso).multiplyScalar(5)
   camera.lookAt(0, 0, 0)
   const controls = new OrbitControls(camera, canvas)
@@ -42,19 +50,69 @@ export function createPhotoScene(host: HTMLDivElement, contextLost: () => void) 
   const paint = () => {
     if (!disposed) renderer.render(scene, camera)
   }
+  const radius = () => Math.max(1, box.getSize(new T.Vector3()).length() / 2)
+  const halfFovTangent = () => baseHalfFovTangent * orthographic.top
+
   function resize() {
     // Limit GPU memory even on high-DPI or very large displays.
     width = Math.max(1, host.clientWidth)
     height = Math.max(1, host.clientHeight)
     pixelRatio = Math.min(window.devicePixelRatio || 1, 2, 3840 / Math.max(width, height))
     const aspect = width / height
-    camera.right = Math.max(1, aspect)
-    camera.left = -camera.right
-    camera.top = Math.max(1, 1 / aspect)
-    camera.bottom = -camera.top
-    camera.updateProjectionMatrix()
+    orthographic.right = Math.max(1, aspect)
+    orthographic.left = -orthographic.right
+    orthographic.top = Math.max(1, 1 / aspect)
+    orthographic.bottom = -orthographic.top
+    perspective.aspect = aspect
+    perspective.fov = T.MathUtils.radToDeg(2 * Math.atan(halfFovTangent()))
+    orthographic.updateProjectionMatrix()
+    perspective.updateProjectionMatrix()
     renderer.setPixelRatio(pixelRatio)
     renderer.setSize(width, height, false)
+    paint()
+  }
+  function updateClipping(size: number) {
+    camera.near = Math.max(size * 0.001, 0.0001)
+    camera.far = Math.max(controls.maxDistance + size * 4, size * 16)
+    camera.updateProjectionMatrix()
+  }
+  function activateProjection(projection: Projection3d) {
+    const next = projection === 'perspective' ? perspective : orthographic
+    if (camera === next) return
+
+    const offset = camera.position.clone().sub(controls.target)
+    const size = radius()
+    const tangent = halfFovTangent()
+    // Equate visible half-height on the plane through the orbit target.
+    const distance = camera === orthographic
+      ? orthographic.top / orthographic.zoom / tangent
+      : offset.length()
+    const matchingZoom = orthographic.top / (distance * tangent)
+    controls.minZoom = Math.min(controls.minZoom, matchingZoom)
+    controls.maxZoom = Math.max(controls.maxZoom, matchingZoom)
+    controls.minDistance = Math.min(size / 200, distance)
+    controls.maxDistance = Math.max(size * 100, distance)
+    if (next === orthographic) orthographic.zoom = matchingZoom
+    next.position.copy(controls.target).addScaledVector(offset.normalize(), next === perspective ? distance : 3 * size)
+    next.quaternion.copy(camera.quaternion)
+    camera = next
+    controls.object = next
+    updateClipping(size)
+  }
+  function setProjection(projection: Projection3d) {
+    projection3d = projection
+    if (planarOrientation) return
+    activateProjection(projection)
+    controls.update()
+    paint()
+  }
+  function onCameraChange() {
+    // Pan/zoom keep a planar view; an actual orbit returns to the chosen 3D projection.
+    if (planarOrientation && Math.abs(planarOrientation.dot(camera.quaternion)) < 1 - 1e-10) {
+      planarOrientation = null
+      activateProjection(projection3d)
+      controls.update()
+    }
     paint()
   }
   function frame(view?: PhotoView) {
@@ -62,28 +120,49 @@ export function createPhotoScene(host: HTMLDivElement, contextLost: () => void) 
     const direction = view
       ? directions[view]
       : camera.position.clone().sub(controls.target).normalize()
+    const planar = view ? view !== 'iso' : !!planarOrientation
+    planarOrientation = null
+    activateProjection(planar ? 'orthographic' : projection3d)
     const center = box.getCenter(new T.Vector3())
-    const radius = Math.max(1, box.getSize(new T.Vector3()).length() / 2)
-    camera.position.copy(center).addScaledVector(direction, 3 * radius)
-    camera.near = Math.max(radius * 0.001, 0.001)
-    camera.far = Math.max(16 * radius, camera.near * 2)
+    const size = radius()
+    camera.position.copy(center).addScaledVector(direction, 3 * size)
     controls.target.copy(center)
     camera.lookAt(center)
     camera.updateMatrixWorld()
     const projected = new T.Box3()
+    let framedDistance = size / 10
     for (const x of [box.min.x, box.max.x])
       for (const y of [box.min.y, box.max.y])
-        for (const z of [box.min.z, box.max.z])
-          projected.expandByPoint(new T.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse))
-    const size = projected.getSize(new T.Vector3())
-    camera.zoom = 0.83 * Math.min(
-      (2 * camera.right) / Math.max(size.x, radius / 20),
-      (2 * camera.top) / Math.max(size.y, radius / 20),
-    )
-    controls.minZoom = camera.zoom / 10
-    controls.maxZoom = camera.zoom * 25
-    camera.updateProjectionMatrix()
+        for (const z of [box.min.z, box.max.z]) {
+          const point = new T.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse)
+          projected.expandByPoint(point)
+          if (camera === perspective) {
+            framedDistance = Math.max(
+              framedDistance,
+              point.z + 3 * size + Math.max(
+                Math.abs(point.x) / perspective.aspect,
+                Math.abs(point.y),
+              ) / (halfFovTangent() * framingMargin),
+            )
+          }
+        }
+    if (camera === orthographic) {
+      const extents = projected.getSize(new T.Vector3())
+      orthographic.zoom = framingMargin * Math.min(
+        (2 * orthographic.right) / Math.max(extents.x, size / 20),
+        (2 * orthographic.top) / Math.max(extents.y, size / 20),
+      )
+    } else {
+      camera.position.copy(center).addScaledVector(direction, framedDistance)
+      orthographic.zoom = orthographic.top / (framedDistance * halfFovTangent())
+    }
+    controls.minZoom = orthographic.zoom / 10
+    controls.maxZoom = orthographic.zoom * 25
+    controls.minDistance = size / 200
+    controls.maxDistance = Math.max(size * 100, framedDistance * 10)
+    updateClipping(size)
     controls.update()
+    if (planar) planarOrientation = orthographic.quaternion.clone()
     paint()
   }
   function setProject(project: Project, cuts: ReadonlyMap<string, CutMesh>) {
@@ -143,7 +222,7 @@ export function createPhotoScene(host: HTMLDivElement, contextLost: () => void) 
   }
   const onContextLost = () => contextLost()
   canvas.addEventListener('webglcontextlost', onContextLost)
-  controls.addEventListener('change', paint)
+  controls.addEventListener('change', onCameraChange)
   const observer = new ResizeObserver(resize)
   observer.observe(host)
   resize()
@@ -152,12 +231,13 @@ export function createPhotoScene(host: HTMLDivElement, contextLost: () => void) 
     frame,
     setProject,
     setBackground,
+    setProjection,
     capture,
     dispose() {
       disposed = true
       observer.disconnect()
       canvas.removeEventListener('webglcontextlost', onContextLost)
-      controls.removeEventListener('change', paint)
+      controls.removeEventListener('change', onCameraChange)
       controls.dispose()
       release(root)
       renderer.dispose()

@@ -3,15 +3,27 @@ import { ArrowLeft, Download, Focus, Camera } from 'lucide-react'
 import type { Project } from '@/entities/project'
 import { useJoints } from '@/features/manufacturing'
 import { download } from '@/shared/lib/download'
+import type { Projection3d } from '@/shared/lib/viewport'
 import { createPhotoScene, type PhotoBackground, type PhotoView } from '../lib/photoScene'
 
 type Props = { project: Project; back: () => void }
 const viewLabels: Record<PhotoView, string> = { iso: '3D', front: 'Спереди', side: 'Сбоку', top: 'Сверху' }
 const views = Object.keys(viewLabels) as PhotoView[]
+const photoProjectionPref = 'kartlab.photoProjection3d'
+
+function readProjection(): Projection3d {
+  try {
+    const saved = localStorage.getItem(photoProjectionPref) ?? localStorage.getItem('kartlab.projection3d')
+    return saved === 'perspective' ? 'perspective' : 'orthographic'
+  } catch {
+    return 'orthographic'
+  }
+}
 
 export default function PhotoPage({ project, back }: Props) {
   const stage = useRef<HTMLDivElement>(null)
   const viewer = useRef<ReturnType<typeof createPhotoScene> | null>(null)
+  const [projection, setProjection] = useState(readProjection)
   const [background, setBackground] = useState<PhotoBackground>('dark')
   const [sceneError, setSceneError] = useState('')
   const [captureError, setCaptureError] = useState('')
@@ -36,6 +48,10 @@ export default function PhotoPage({ project, back }: Props) {
   }, [])
 
   useEffect(() => {
+    viewer.current?.setProjection(projection)
+  }, [projection])
+
+  useEffect(() => {
     try {
       viewer.current?.setProject(project, cad.cuts)
     } catch {
@@ -46,6 +62,15 @@ export default function PhotoPage({ project, back }: Props) {
   useEffect(() => {
     viewer.current?.setBackground(background)
   }, [background])
+
+  function changeProjection(value: Projection3d) {
+    setProjection(value)
+    try {
+      localStorage.setItem(photoProjectionPref, value)
+    } catch {
+      // The projection still applies for this session.
+    }
+  }
 
   async function savePhoto() {
     const current = viewer.current
@@ -103,7 +128,18 @@ export default function PhotoPage({ project, back }: Props) {
           >
             <Focus aria-hidden="true" /> Вписать
           </button>
-          <label className="ml-auto flex items-center gap-2">
+          <label className="ml-auto flex flex-wrap items-center gap-2" title="Плоские виды всегда ортографические">
+            Проекция 3D
+            <select
+              className="rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-1.5"
+              value={projection}
+              onChange={(event) => changeProjection(event.target.value as Projection3d)}
+            >
+              <option value="orthographic">Ортографическая</option>
+              <option value="perspective">Перспективная</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2">
             Фон
             <select
               className="rounded border border-[var(--line)] bg-[var(--panel)] px-2 py-1.5"
