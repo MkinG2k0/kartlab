@@ -776,11 +776,15 @@ export class View {
     return this.state.hideSceneObjects ? NO_SCENE_OBJECTS : this.state.objects
   }
 
+  private get scenePartCandidates() {
+    return this.state.hideSceneObjects ? this.state.parts.filter((part) => !part.route) : this.state.parts
+  }
+
   private orbitPivot() {
-    const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
+    const selectedParts = this.scenePartCandidates.filter((p) => this.state.selected.has(p.id))
     const selectedObjects = this.sceneObjectCandidates.filter((o) => this.state.selected.has(o.id))
     if (selectedParts.length || selectedObjects.length) return itemsCenter(selectedParts, selectedObjects)
-    const visibleParts = this.state.parts.filter((p) => !p.hidden)
+    const visibleParts = this.scenePartCandidates.filter((p) => !p.hidden)
     const visibleObjects = this.sceneObjectCandidates.filter((o) => !o.hidden)
     return itemsCenter(visibleParts, visibleObjects)
   }
@@ -826,7 +830,8 @@ export class View {
   }
   private rebuild(parts: Part[], objects: SceneObject[] = this.state.objects) {
     const state = this.state
-    this.modelLayer.rebuild(parts, state.hideSceneObjects ? NO_SCENE_OBJECTS : objects, state, Boolean(this.motion), {
+    const renderedParts = state.hideSceneObjects ? parts.filter((part) => !part.route) : parts
+    this.modelLayer.rebuild(renderedParts, state.hideSceneObjects ? NO_SCENE_OBJECTS : objects, state, Boolean(this.motion), {
       reset: () => this.selectionLayer.reset(state.constructionPoints),
       part: (part) =>
         this.selectionLayer.showPart(part, state, (path, group, active, selectedNodes) =>
@@ -841,7 +846,7 @@ export class View {
     this.sectionHandleHit = undefined
     this.sectionHandleHit = this.sectionLayer.update(
       this.objects,
-      this.state.parts,
+      this.scenePartCandidates,
       this.sceneObjectCandidates,
       this.state.section,
     )
@@ -1175,10 +1180,10 @@ export class View {
             new T.Vector2((2 * this.pos.x) / this.width - 1, 1 - (2 * this.pos.y) / this.height),
             this.camera,
           )
-          return findMeasurementSnap(this.ray, this.objects, this.state.parts, this.project,
+          return findMeasurementSnap(this.ray, this.objects, this.scenePartCandidates, this.project,
             this.pos, this.sceneObjectCandidates, this.state.constructionPoints)
         }
-        return findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
+        return findGuide(this.scenePartCandidates, this.project, this.pos, ignore ?? this.state.continuing?.id,
           this.sceneObjectCandidates, this.state.constructionPoints)
       },
       screen: (point) => this.screen(point),
@@ -1398,7 +1403,7 @@ export class View {
             v,
             new Set(['preview']),
             this.sceneObjectCandidates,
-            s.parts,
+            this.scenePartCandidates,
             this.project,
             undefined,
             28,
@@ -1447,7 +1452,7 @@ export class View {
           [previewObj],
           new Set(['preview']),
           this.sceneObjectCandidates,
-          s.parts,
+          this.scenePartCandidates,
           this.project,
         )
         if (match) {
@@ -1549,7 +1554,7 @@ export class View {
             vec(a),
             new Set(['preview']),
             this.sceneObjectCandidates,
-            this.state.parts,
+            this.scenePartCandidates,
             this.project,
             undefined,
             28,
@@ -1684,7 +1689,7 @@ export class View {
       }
       return
     }
-    const lineGuide = () => findGuide(this.state.parts, this.project, this.pos)
+    const lineGuide = () => findGuide(this.scenePartCandidates, this.project, this.pos)
     const pickItem = (guide: boolean, priority: 'guide' | 'mesh' = 'guide') => {
       // The plane query prepares the ray even if the ray never crosses the workplane.
       this.planeAt(this.pos)
@@ -2052,7 +2057,7 @@ export class View {
               v,
               new Set(['preview']),
               this.sceneObjectCandidates,
-              s.parts,
+              this.scenePartCandidates,
               this.project,
               undefined,
               28,
@@ -2077,7 +2082,7 @@ export class View {
             [previewObj],
             new Set(['preview']),
             this.sceneObjectCandidates,
-            s.parts,
+            this.scenePartCandidates,
             this.project,
           )
           if (match) {
@@ -2429,7 +2434,7 @@ export class View {
             shockBaseEye.clone().add(m.delta),
             new Set([shockEyeObj.id, shockEyeObj.mirror?.peer ?? '']),
             this.sceneObjectCandidates,
-            s.parts,
+            this.scenePartCandidates,
             this.project,
             dirVec,
             28,
@@ -2454,7 +2459,7 @@ export class View {
           tentativeMoving,
           movingSet,
           this.sceneObjectCandidates,
-          s.parts,
+          this.scenePartCandidates,
           this.project,
           dirVec,
         )
