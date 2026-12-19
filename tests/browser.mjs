@@ -29,9 +29,20 @@ try {
     await toolbar.getByRole('button', { name: label, exact: true }).click()
     if (!closesPanel) await toolSettings.click()
   }
+  const showParameterGroups = async (scope) => {
+    const search = scope.getByRole('textbox', { name: 'Найти параметр', exact: true })
+    if (!await search.isVisible()) return
+    const groups = search.locator('xpath=../..')
+    const collapsed = groups.locator('button[aria-expanded="false"][aria-controls]')
+    while (await collapsed.count()) await collapsed.first().click()
+  }
   const field = (label, i = 0) => page.getByLabel(label, { exact: true }).nth(i)
   const set = async (label, val, i = 0) => {
     const l = field(label, i)
+    if (!await l.isVisible()) {
+      const modal = page.locator('.modal:visible')
+      await showParameterGroups(await modal.count() ? modal.last() : page.locator('.inspector'))
+    }
     await l.fill(String(val))
     await l.press('Enter')
   }
@@ -862,6 +873,7 @@ try {
     await key('o')
     const modal = page.locator('.modal')
     await modal.locator('.catalog-card').getByText(label, { exact: true }).click()
+    await showParameterGroups(modal)
     for (const [k, v] of fields) {
       const inp = modal.getByLabel(k, { exact: true })
       await inp.fill(String(v))
@@ -935,6 +947,7 @@ try {
   await wheelModal.getByLabel('Диаметр шины', { exact: true }).press('Enter')
   await wheelModal.getByLabel('Ширина', { exact: true }).fill('240')
   await wheelModal.getByLabel('Ширина', { exact: true }).press('Enter')
+  await showParameterGroups(wheelModal)
   await wheelModal.getByLabel('Диаметр диска', { exact: true }).fill('200')
   await wheelModal.getByLabel('Диаметр диска', { exact: true }).press('Enter')
   await wheelModal.getByText('Добавить в центр', { exact: true }).click()
@@ -999,6 +1012,7 @@ try {
     await page.getByRole('tab', { name: /Объекты/ }).click()
     const modal = page.locator('.modal')
     await modal.locator('.catalog-card').getByText(label, { exact: true }).click()
+    await showParameterGroups(modal)
     for (const [k, v] of fields) {
       const inp = modal.getByLabel(k, { exact: true })
       await inp.fill(String(v))
@@ -1047,6 +1061,7 @@ try {
   const sliderModal = page.locator('.modal')
   await sliderModal.getByRole('tab', { name: /Объекты/ }).click()
   await sliderModal.locator('.catalog-card').getByText('Амортизатор', { exact: true }).click()
+  await showParameterGroups(sliderModal)
   assert.equal(await sliderModal.locator('.param-range').count(), 9)
   await sliderModal.locator('.catalog-preview').waitFor()
   await sliderModal.getByLabel('Длина по осям ползунок', { exact: true }).fill('400')
@@ -1059,6 +1074,7 @@ try {
 
   await page.locator('.tree-list').getByText(/^Амортизатор/).first().click()
   const insp = page.locator('.inspector')
+  await showParameterGroups(insp)
   assert.equal(await insp.locator('.param-range').count(), 9)
   const inspRange = insp.getByLabel('Длина по осям ползунок', { exact: true })
   await inspRange.fill('380')
