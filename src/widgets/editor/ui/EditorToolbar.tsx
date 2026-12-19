@@ -50,6 +50,8 @@ type Props = {
   axisSettings: (change: Partial<GridSettings>) => void
   projection3d: Projection3d
   setProjection3d: (value: Projection3d) => void
+  iconsOnly: boolean
+  setIconsOnly: (value: boolean) => void
   symmetric: boolean
   toggleSymmetry: () => void
   hasAutoJoint: boolean
@@ -86,6 +88,8 @@ export function EditorToolbar({
   axisSettings,
   projection3d,
   setProjection3d,
+  iconsOnly,
+  setIconsOnly,
   symmetric,
   toggleSymmetry,
   hasAutoJoint,
@@ -94,7 +98,12 @@ export function EditorToolbar({
   openJoints,
 }: Props) {
   return (
-    <div className={'toolbar relative items-center' + (hidden ? '' : ' flex')} hidden={hidden}>
+    <div
+      className={
+        'toolbar relative items-center' + (hidden ? '' : ' flex') + (iconsOnly ? ' toolbar-icons-only' : '')
+      }
+      hidden={hidden}
+    >
       <button
         className={'icon ' + (left ? 'enabled' : '')}
         title="Дерево деталей"
@@ -196,6 +205,8 @@ export function EditorToolbar({
             setHeight={(height) => axisSettings({ height })}
             projection3d={projection3d}
             setProjection3d={setProjection3d}
+            iconsOnly={iconsOnly}
+            setIconsOnly={setIconsOnly}
             hasAutoJoint={hasAutoJoint}
             jointStatus={jointStatus}
             toggleAutoJoint={toggleAutoJoint}

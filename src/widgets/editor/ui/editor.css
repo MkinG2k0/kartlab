@@ -82,6 +82,9 @@
 .toolbar > .icon {
   flex-shrink: 0;
 }
+.toolbar-icons-only .tools > div > button > span {
+  display: none;
+}
 .scrollbar {
   min-width: 0;
   overflow: auto;
