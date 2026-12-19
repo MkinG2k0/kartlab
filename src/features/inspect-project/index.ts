@@ -37,3 +37,4 @@ export type {
 export { analyzeChainDiagnostics, formatChainDiagnostic, CHAIN_ALIGNMENT_TOLERANCE } from './model/chainDiagnostics'
 export type { ChainDiagnostic, ChainDiagnosticCode } from './model/chainDiagnostics'
 export { useInspectionTimeline } from './model/useInspectionTimeline'
+export { inspectFrameNode, type FrameNodeCandidate } from './model/frameNodeDiagnostics'

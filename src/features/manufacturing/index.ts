@@ -7,6 +7,7 @@ export { cutProgressKeys, cutProgressPrefix } from './model/cutProgress'
 export {
   buildProjectReport,
   cutEdgeSizes,
+  describeInternalMiter,
   formatCutAngle,
   reportToCsv,
   reportToText,
