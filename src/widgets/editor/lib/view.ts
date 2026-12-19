@@ -1,10 +1,14 @@
 import * as T from 'three'
-import { chainCircle, driveTarget, endPoints, fitEnds, twoPoint, endLabel } from '@/entities/project'
+import { driveTarget, endPoints, fitEnds, twoPoint, endLabel } from '@/entities/project'
 import { driveError } from '@/entities/project/catalog'
 import type { CutMesh } from '@/entities/project/geometry'
-import { fit, iso, lighting, member, release } from '@/entities/project/geometry'
+import { lighting, member, release } from '@/entities/project/geometry'
 import { mirrored, near, reversePath, toPath } from '@/entities/project/geometry'
+import { CameraRig } from './CameraRig'
+import { AxesOverlay } from './AxesOverlay'
 import { findGuide, findMeasurementSnap, paintGuides } from './guides'
+import { planDrawingSnap } from './drawingSnap'
+import { chainLoopAt, meshItemAtRay, nearestHandleAt, partControlAt, sceneItemAtRay } from './scenePicking'
 import { buildParamHoverGuide, buildPartParamHoverGuide, type PartHoverParam } from '@/entities/project/ui'
 import {
   controls,
@@ -17,7 +21,6 @@ import {
   center,
   partCenter,
   mirrorPart,
-  pinAt,
   syncAll,
   fmt,
   lengthOf,
@@ -37,16 +40,13 @@ import {
   type PinGroup,
   type Profile,
   type SceneObject,
-  type CustomObjectDef,
   type CustomSnapPoint,
 } from '@/entities/project'
-import { getCustomObjectDef } from '@/entities/project/catalog'
 import {
   buildSceneObjectMesh,
 
   mirrorSceneObject,
   objectBasis,
-  objectSnapPoints,
   rollSceneObjects,
 
   syncObjectMirrors,
@@ -57,7 +57,6 @@ import {
   connectedObjectIds,
   findMagneticNodeSnap,
   findMagneticObjectSnap,
-  linkedObjectNodes,
   removeObjectNodeLinks,
   syncObjectLinks,
   syncLinkedEndpoints,
@@ -71,25 +70,22 @@ import {
   type ObjectNodeHandle,
 } from '@/entities/project/geometry'
 import {
-  buildSectionContours,
-  computeModelBounds,
-  computeSectionPlane,
   type SectionConfig,
 } from '@/features/inspect-project'
 
 import { layoutPointDimension, type MeasurementBounds, type MeasurementOverlay, type MeasurementPlane } from '@/features/inspect-project'
 
 import { axes, normal, type Plane } from '@/shared/lib/viewport'
+import { ViewModelLayer, type AssemblyVisualState } from './viewModelLayer'
+import { ViewSectionLayer, type SectionHandle } from './viewSectionLayer'
+import { ViewSelectionLayer } from './viewSelectionLayer'
+import { dot, line, ring } from './viewPrimitives'
+
+export type { AssemblyVisualState } from './viewModelLayer'
 
 export type Tool = 'select' | 'line' | 'curve' | 'measure' | 'pen' | 'place'
 export type GizmoSpace = 'world' | 'local' | 'ref'
 export type MoveTarget = 'part' | 'node'
-export type AssemblyVisualState = {
-  active: boolean
-  currentId?: string
-  doneIds: Set<string>
-  ghostFuture: boolean
-}
 export const profileAxis = 3
 export type Rotation = { axis: number; value: string; dragOnly: boolean; roll?: number }
 const vectors = axes.map((_, i) => new T.Vector3().setComponent(i, 1))
@@ -181,14 +177,6 @@ type Motion = {
   baseAngle: number
   editing?: boolean
 }
-function line(points: T.Vector3[], color: string, always = false) {
-  const l = new T.Line(
-    new T.BufferGeometry().setFromPoints(points),
-    new T.LineBasicMaterial({ color, depthTest: !always, transparent: always }),
-  )
-  if (always) l.renderOrder = 10
-  return l
-}
 const round = (a: number, s: number) => Math.round(a / s) * s
 const clean = (n: number) => Math.round(n * 1e8) / 1e8
 
@@ -253,29 +241,29 @@ function itemsCenter(parts: Part[], objects: SceneObject[]): T.Vector3 {
 export class View {
   private renderer: T.WebGLRenderer
   private scene = new T.Scene()
-  private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 50000)
+  private readonly rig = new CameraRig()
+  private readonly camera = this.rig.camera
   private objects = new T.Group()
-  private handles = new T.Group()
+  private modelLayer = new ViewModelLayer(this.objects)
+  private selectionLayer = new ViewSelectionLayer()
   private lattice = new T.Group()
   private ghost = new T.Group()
   private penHover = new T.Group()
   private rotationGuide = new T.Group()
   private drawGuide = new T.Group()
   private snapGuide = new T.Group()
-  private constructionMarks = new T.Group()
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
   private moveGuide = new T.Group()
   private paramGuide = new T.Group()
-  private sectionVisual = new T.Group()
-  private sectionContours = new T.Group()
+  private sectionLayer = new ViewSectionLayer()
   private measurementLines = new T.Group()
   private measurementLabels = document.createElement('div')
   private fixedLength = 0
   private ray = new T.Raycaster()
   private observer: ResizeObserver
-  private width = 0
-  private height = 0
+  private get width() { return this.rig.width }
+  private get height() { return this.rig.height }
   private pos = new T.Vector2()
   private down?: {
     from: T.Vector2
@@ -297,12 +285,13 @@ export class View {
   private penRedo: { pt: Coord; k: Knot }[] = []
   private motion?: Motion
   private measure?: Coord[]
-  private cached = new Map<string, { part: Part; sel: boolean; mesh: T.Mesh; cut?: CutMesh }>()
-  private cachedObjects = new Map<
-    string,
-    { obj: SceneObject; sel: boolean; group: T.Group; refParts?: (Part | undefined)[]; customDef?: CustomObjectDef }
-  >()
-  private gizmo: HTMLCanvasElement
+  private get cached() {
+    return this.modelLayer.parts
+  }
+  private get cachedObjects() {
+    return this.modelLayer.objects
+  }
+  private axesOverlay: AxesOverlay
   private guides: HTMLCanvasElement
   private marker: HTMLDivElement
   private pointer?: T.Vector3
@@ -311,13 +300,10 @@ export class View {
   private drawHeightOverride?: number
   private refBasis?: { axes: [T.Vector3, T.Vector3, T.Vector3]; name: string }
   private hoveredGizmo = -1
-  private hoveredAxis?: { axis: number; sign: 1 | -1 }
-  private gizmoHits: { axis: number; sign: 1 | -1; x: number; y: number; z: number }[] = []
-  private gizmoDown?: { from: T.Vector2; last: T.Vector2; moved: boolean }
   private pendingMagneticSnap?: MagneticSnapMatch
   private lastReportedMoveStep?: number
   private lastReportedAngleStep?: number
-  private sectionHandleHit?: { origin: T.Vector3; tip: T.Vector3; normal: T.Vector3 }
+  private sectionHandleHit?: SectionHandle
   private sectionDrag?: { startPos: T.Vector2; startOffset: number; origin: T.Vector3; normal: T.Vector3 }
   private wheelDrag?: { wheelId: string; startPos: T.Vector2; origin: T.Vector3 }
   private twoPointDraft?: {
@@ -334,7 +320,6 @@ export class View {
     s: State,
   ) {
     this.state = s
-    this.gizmo = canvas.parentElement!.querySelector('canvas.axes')!
     this.guides = canvas.parentElement!.querySelector('canvas.guides')!
     this.marker = canvas.parentElement!.querySelector('.snap-marker')!
     this.measurementLabels.className = 'measurement-labels'
@@ -346,33 +331,33 @@ export class View {
     this.lattice.renderOrder = -2
     this.scene.add(
       this.objects,
-      this.handles,
+      this.selectionLayer.handles,
       this.lattice,
       this.symmetryGroup,
       this.ghost,
       this.penHover,
       this.drawGuide,
       this.snapGuide,
-      this.constructionMarks,
+      this.selectionLayer.constructionMarks,
       this.moveGuide,
       this.paramGuide,
       this.rotationGuide,
       this.gizmo3d,
-      this.sectionVisual,
-      this.sectionContours,
+      this.sectionLayer.sectionVisual,
+      this.sectionLayer.sectionContours,
       this.measurementLines,
     )
-    this.camera.up.set(0, 0, 1)
     this.canvas.addEventListener('pointerdown', this.press)
     this.canvas.addEventListener('pointermove', this.move)
     this.canvas.addEventListener('pointerup', this.up)
     this.canvas.addEventListener('pointercancel', this.abortPointer)
     this.canvas.addEventListener('pointerleave', this.leave)
     this.canvas.addEventListener('wheel', this.wheel, { passive: false })
-    this.gizmo.addEventListener('pointerdown', this.gizmoPress)
-    this.gizmo.addEventListener('pointermove', this.gizmoMove)
-    this.gizmo.addEventListener('pointerup', this.gizmoUp)
-    this.gizmo.addEventListener('pointerleave', this.gizmoLeave)
+    this.axesOverlay = new AxesOverlay(
+      canvas.parentElement!.querySelector('canvas.axes')!,
+      this.camera.quaternion,
+      { orbit: (delta) => this.orbit(delta), orientAxis: (axis, sign) => this.orientAxis(axis, sign) },
+    )
     this.observer = new ResizeObserver(this.resize)
     this.observer.observe(canvas)
     this.resize()
@@ -390,10 +375,8 @@ export class View {
     this.canvas.removeEventListener('pointercancel', this.abortPointer)
     this.canvas.removeEventListener('pointerleave', this.leave)
     this.canvas.removeEventListener('wheel', this.wheel)
-    this.gizmo.removeEventListener('pointerdown', this.gizmoPress)
-    this.gizmo.removeEventListener('pointermove', this.gizmoMove)
-    this.gizmo.removeEventListener('pointerup', this.gizmoUp)
-    this.gizmo.removeEventListener('pointerleave', this.gizmoLeave)
+    this.axesOverlay.destroy()
+    this.modelLayer.dispose()
     release(this.scene)
     this.renderer.dispose()
     this.measurementLabels.remove()
@@ -490,12 +473,9 @@ export class View {
     const w = this.canvas.clientWidth,
       h = this.canvas.clientHeight
     if (!w || !h) return
-    this.width = w
-    this.height = h
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.setSize(w, h, false)
-    Object.assign(this.camera, { left: -w / 2, right: w / 2, top: h / 2, bottom: -h / 2 })
-    this.camera.updateProjectionMatrix()
+    this.rig.resize(w, h)
     this.grid()
     this.notifyZoomSteps()
     this.render()
@@ -529,36 +509,10 @@ export class View {
       })
   }
   measurementBounds(id: string): MeasurementBounds | undefined {
-    const item = this.cached.get(id)?.mesh ?? this.cachedObjects.get(id)?.group
-    if (!item) return
-    item.updateWorldMatrix(true, true)
-    const box = new T.Box3().setFromObject(item, true)
-    if (!box.isEmpty()) return { min: xyz(box.min), max: xyz(box.max) }
+    return this.modelLayer.measurementBounds(id)
   }
   allMeasurementBounds(): { map: Map<string, MeasurementBounds>; boxes: MeasurementBounds[] } {
-    const map = new Map<string, MeasurementBounds>()
-    const boxes: MeasurementBounds[] = []
-    for (const [id, entry] of this.cached) {
-      if (entry.part.hidden) continue
-      entry.mesh.updateWorldMatrix(true, true)
-      const box = new T.Box3().setFromObject(entry.mesh, true)
-      if (!box.isEmpty()) {
-        const b = { min: xyz(box.min), max: xyz(box.max) }
-        map.set(id, b)
-        boxes.push(b)
-      }
-    }
-    for (const [id, entry] of this.cachedObjects) {
-      if (entry.obj.hidden) continue
-      entry.group.updateWorldMatrix(true, true)
-      const box = new T.Box3().setFromObject(entry.group, true)
-      if (!box.isEmpty()) {
-        const b = { min: xyz(box.min), max: xyz(box.max) }
-        map.set(id, b)
-        boxes.push(b)
-      }
-    }
-    return { map, boxes }
+    return this.modelLayer.allMeasurementBounds()
   }
   viewDirection(): Coord {
     return xyz(this.camera.getWorldDirection(new T.Vector3()))
@@ -654,76 +608,8 @@ export class View {
     }
     this.render()
   }
-  private gizmoCoords(e: PointerEvent) {
-    const r = this.gizmo.getBoundingClientRect()
-    return new T.Vector2(((e.clientX - r.left) / r.width) * 180, ((e.clientY - r.top) / r.height) * 180)
-  }
-  private hitAxisBubble(p: T.Vector2) {
-    for (let i = this.gizmoHits.length - 1; i >= 0; i--) {
-      const h = this.gizmoHits[i]
-      if (Math.hypot(p.x - h.x, p.y - h.y) <= 18) return { axis: h.axis, sign: h.sign }
-    }
-    return undefined
-  }
-  private gizmoPress = (e: PointerEvent) => {
-    if (e.button !== 0) return
-    e.stopPropagation()
-    this.gizmo.setPointerCapture(e.pointerId)
-    const p = this.gizmoCoords(e)
-    this.gizmoDown = { from: p.clone(), last: p.clone(), moved: false }
-  }
-  private gizmoMove = (e: PointerEvent) => {
-    const p = this.gizmoCoords(e)
-    if (this.gizmoDown) {
-      const delta = p.clone().sub(this.gizmoDown.last)
-      this.gizmoDown.last.copy(p)
-      if (p.distanceTo(this.gizmoDown.from) > 4) this.gizmoDown.moved = true
-      if (this.gizmoDown.moved) {
-        this.orbit(delta.multiplyScalar(1.2))
-        this.hoveredAxis = undefined
-        this.axesWidget()
-      }
-      return
-    }
-    const hit = this.hitAxisBubble(p)
-    const changed = hit?.axis !== this.hoveredAxis?.axis || hit?.sign !== this.hoveredAxis?.sign
-    this.hoveredAxis = hit
-    const labels = [
-      ['Слева (-X)', 'Справа (+X)'],
-      ['Спереди (-Y)', 'Сзади (+Y)'],
-      ['Снизу (-Z)', 'Сверху (+Z)'],
-    ]
-    this.gizmo.title = hit ? labels[hit.axis][hit.sign > 0 ? 1 : 0] : 'Повернуть вид · Оси'
-    this.gizmo.style.cursor = hit ? 'pointer' : 'grab'
-    if (changed) this.axesWidget()
-  }
-  private gizmoUp = (e: PointerEvent) => {
-    if (!this.gizmoDown) return
-    const { moved } = this.gizmoDown
-    this.gizmoDown = undefined
-    if (!moved) {
-      const hit = this.hitAxisBubble(this.gizmoCoords(e))
-      if (hit) this.orientAxis(hit.axis, hit.sign)
-    }
-  }
-  private gizmoLeave = () => {
-    this.gizmoDown = undefined
-    if (this.hoveredAxis) {
-      this.hoveredAxis = undefined
-      this.axesWidget()
-    }
-  }
   orientAxis(axis: number, sign: 1 | -1 = 1) {
-    const pivot = this.orbitPivot()
-    const currentView = this.camera.position.clone().sub(pivot).normalize()
-    const targetDir = vectors[axis].clone().multiplyScalar(sign)
-    if (currentView.dot(targetDir) > 0.995) sign = -sign as 1 | -1
-    const dir = vectors[axis].clone().multiplyScalar(sign)
-    const up = axis === 2 ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1)
-    this.camera.up.copy(up)
-    this.camera.position.copy(pivot).addScaledVector(dir, 10000)
-    this.camera.lookAt(pivot)
-    this.camera.updateMatrixWorld()
+    this.rig.orientAxis(this.orbitPivot(), axis, sign)
     this.grid()
     this.notifyZoomSteps()
     this.updateGizmo3d()
@@ -732,66 +618,7 @@ export class View {
     this.state.onPlane((['YZ', 'XZ', 'XY'] as const)[axis])
   }
   private axesWidget() {
-    const c = this.gizmo.getContext('2d')!
-    c.clearRect(0, 0, 180, 180)
-    c.textAlign = 'center'
-    c.textBaseline = 'middle'
-    if (this.hoveredAxis || this.gizmoDown) {
-      c.beginPath()
-      c.arc(90, 90, 84, 0, Math.PI * 2)
-      c.fillStyle = '#ffffff10'
-      c.fill()
-    }
-    const inv = this.camera.quaternion.clone().invert()
-    const items: { axis: number; sign: 1 | -1; x: number; y: number; z: number }[] = []
-    for (let axis = 0; axis < 3; axis++) {
-      for (const sign of [1, -1] as const) {
-        const dir = vectors[axis].clone().multiplyScalar(sign).applyQuaternion(inv)
-        items.push({ axis, sign, x: 90 + dir.x * 62, y: 90 - dir.y * 62, z: dir.z })
-      }
-    }
-    items.sort((a, b) => a.z - b.z)
-    this.gizmoHits = items
-    const colors = ['#ef7372', '#61cf94', '#73aaff']
-    for (const { axis, sign, x, y } of items) {
-      const hovered = this.hoveredAxis?.axis === axis && this.hoveredAxis?.sign === sign
-      const col = colors[axis]
-      c.strokeStyle = col
-      c.globalAlpha = sign > 0 ? 1 : hovered ? 0.9 : 0.45
-      c.lineWidth = sign > 0 ? 4 : 2
-      c.beginPath()
-      c.moveTo(90, 90)
-      c.lineTo(x, y)
-      c.stroke()
-      c.globalAlpha = 1
-      if (sign > 0) {
-        c.beginPath()
-        c.arc(x, y, hovered ? 17 : 15, 0, Math.PI * 2)
-        c.fillStyle = col
-        c.fill()
-        if (hovered) {
-          c.strokeStyle = '#ffffff'
-          c.lineWidth = 2.5
-          c.stroke()
-        }
-        c.font = 'bold 22px Arial'
-        c.fillStyle = '#101114'
-        c.fillText(axes[axis], x, y + 1)
-      } else {
-        c.beginPath()
-        c.arc(x, y, hovered ? 14 : 10, 0, Math.PI * 2)
-        c.fillStyle = '#181a20'
-        c.fill()
-        c.strokeStyle = hovered ? '#ffffff' : col
-        c.lineWidth = hovered ? 2.5 : 2.2
-        c.stroke()
-        if (hovered) {
-          c.font = 'bold 14px Arial'
-          c.fillStyle = col
-          c.fillText('-' + axes[axis], x, y + 1)
-        }
-      }
-    }
+    this.axesOverlay.draw()
   }
   private moveStep() {
     return adaptiveMoveStep(this.state.step, this.camera?.zoom ?? 1)
@@ -887,7 +714,7 @@ export class View {
     this.render()
   }
   private target() {
-    return this.camera.position.clone().addScaledVector(this.camera.getWorldDirection(new T.Vector3()), 10000)
+    return this.rig.target()
   }
   private orbitPivot() {
     const selectedParts = this.state.parts.filter((p) => this.state.selected.has(p.id))
@@ -898,17 +725,7 @@ export class View {
     return itemsCenter(visibleParts, visibleObjects)
   }
   orient(plane: Plane | '3D') {
-    const d =
-      plane === '3D'
-        ? iso
-        : plane === 'XY'
-          ? vectors[2]
-          : plane === 'XZ'
-            ? new T.Vector3(0, -1, 0)
-            : vectors[0]
-    this.camera.up.set(0, plane === 'XY' ? 1 : 0, plane === 'XY' ? 0 : 1)
-    this.camera.position.copy(d).multiplyScalar(10000)
-    this.camera.lookAt(0, 0, 0)
+    this.rig.orient(plane)
     this.frame(false)
   }
   frame(focusSelected = false) {
@@ -928,17 +745,12 @@ export class View {
         if (entry) box.add(entry.group.clone())
       }
       if (box.children.length) {
-        fit(this.camera, box, 0.65)
+        this.rig.frame(box, 0.65)
         this.focusedSelected = true
       }
     } else {
       this.focusedSelected = false
-      if (this.objects.children.length) fit(this.camera, this.objects, 0.75)
-      else {
-        this.camera.position.copy(this.camera.getWorldDirection(new T.Vector3())).multiplyScalar(-10000)
-        this.camera.zoom = Math.min(this.width / 2100, this.height / 1300)
-        this.camera.updateProjectionMatrix()
-      }
+      this.rig.frame(this.objects, 0.75)
     }
     this.grid()
     this.notifyZoomSteps()
@@ -947,320 +759,26 @@ export class View {
     this.render()
   }
   private rebuild(parts: Part[], objects: SceneObject[] = this.state.objects) {
-    this.objects.clear()
-    release(this.handles)
-    release(this.constructionMarks)
-    for (const point of this.state.constructionPoints ?? []) {
-      this.dot(vec(point.pos), this.constructionMarks, '#63ecbf', -1)
-    }
-    const { selected } = this.state
-    const movingPeers = new Set<string>()
-    if (this.motion) {
-      for (const p of parts) {
-        if (selected.has(p.id) && p.mirror) movingPeers.add(p.mirror.peer)
-      }
-      for (const o of objects) {
-        if (selected.has(o.id) && o.mirror) movingPeers.add(o.mirror.peer)
-      }
-      for (const g of this.state.pins) {
-        if (g.nodes.some((n) => selected.has(n.part) || movingPeers.has(n.part))) {
-          for (const n of g.nodes) movingPeers.add(n.part)
-        }
-      }
-      for (const p of parts) {
-        if (movingPeers.has(p.id) && p.mirror) movingPeers.add(p.mirror.peer)
-      }
-    }
-    const asm = this.state.assembly
-    const assemblyRole = (id: string): 'done' | 'current' | 'future' | null => {
-      if (!asm?.active) return null
-      if (asm.currentId === id) return 'current'
-      if (asm.doneIds.has(id)) return 'done'
-      return 'future'
-    }
-    const next: typeof this.cached = new Map()
-    for (const p of parts) {
-      if (
-        p.hidden ||
-        this.state.continuing?.id === p.id ||
-        this.state.continuing?.mirror?.peer === p.id
-      )
-        continue
-      const cached = this.cached.get(p.id),
-        sel = selected.has(p.id)
-      const cut = this.motion && (sel || movingPeers.has(p.id)) ? undefined : this.state.cuts.get(p.id)
-      const entry =
-        cached && cached.part === p && cached.sel === sel && cached.cut === cut
-          ? cached
-          : { part: p, sel, cut, mesh: member(p, sel, cut) }
-      if (entry === cached) this.cached.delete(p.id)
-      next.set(p.id, entry)
-      const role = assemblyRole(p.id)
-      if (role === 'future' && !asm!.ghostFuture) continue
-      const material = entry.mesh.material
-      if (material instanceof T.MeshPhongMaterial)
-        material.color.set(p.color).multiplyScalar(this.state.lines && !sel ? 0.24 : 1)
-      this.applyAssemblyAppearance(entry.mesh, role)
-      this.objects.add(entry.mesh)
-      if (!asm && selected.has(p.id) && selected.size === 1) {
-        p.pts.forEach((pt, i) => {
-          if (pinAt(this.state.pins, p.id, i)) this.ring(vec(pt), this.handles, '#59efb4')
-        })
-        if (p.knots) {
-          this.penMarkers(
-            { ...p, knots: p.knots },
-            this.handles,
-            this.state.active,
-            this.state.moveTarget === 'node' ? this.state.selectedNodes : undefined,
-          )
-          for (const c of p.corners ?? []) {
-            if (c.start < 0 || c.start + c.count > p.pts.length) continue
-            const isEditing = this.state.activeCornerId === c.id
-            if (c.mode === 'cut') {
-              this.ring(vec(c.origin), this.handles, isEditing ? '#63ecff' : '#ff9f43')
-            } else {
-              const origV = vec(c.origin)
-              const t1 = vec(p.pts[c.start])
-              const t2 = vec(p.pts[c.start + c.count - 1])
-              this.handles.add(line([t1, origV], '#ff9f43', true), line([origV, t2], '#ff9f43', true))
-              this.dot(origV, this.handles, isEditing ? '#63ecff' : '#ff9f43', -1)
-            }
-          }
-          continue
-        }
-        const pts = p.pts.map(vec)
-        if (pts.length === 4) {
-          this.handles.add(line(pts.slice(0, 2), '#fff4bf', true), line(pts.slice(2), '#fff4bf', true))
-        }
-        pts.forEach((v, i) =>
-          this.dot(
-            v,
-            this.handles,
-            this.state.moveTarget === 'node' && (i === this.state.active || this.state.selectedNodes?.has(i))
-              ? '#63ecff'
-              : i === 0 || i === pts.length - 1
-                ? '#ffffff'
-                : '#ffca28',
-            i,
-          ),
-        )
-      }
-    }
-    for (const { mesh } of this.cached.values()) release(mesh)
-    this.cached = next
-
-    const partById = new Map(parts.map((pt) => [pt.id, pt]))
-    const nextObjects: typeof this.cachedObjects = new Map()
-    for (const o of objects) {
-      if (o.hidden) continue
-      const cached = this.cachedObjects.get(o.id),
-        sel = selected.has(o.id)
-      const refParts = o.sourcePartIds?.length ? o.sourcePartIds.map((id) => partById.get(id)) : undefined
-      const sameRefs =
-        (!refParts && !cached?.refParts) ||
-        (refParts !== undefined &&
-          cached?.refParts !== undefined &&
-          refParts.length === cached.refParts.length &&
-          refParts.every((rp, idx) => rp === cached.refParts![idx]))
-      const customDef = o.type === 'custom' ? getCustomObjectDef(o.customId) : undefined
-      const entry =
-        cached && cached.obj === o && cached.sel === sel && sameRefs && cached.customDef === customDef
-          ? cached
-          : { obj: o, sel, refParts, customDef, group: buildSceneObjectMesh(o, sel, {}, parts) }
-      if (entry === cached) this.cachedObjects.delete(o.id)
-      nextObjects.set(o.id, entry)
-      const role = assemblyRole(o.id)
-      if (role === 'future' && !asm!.ghostFuture) continue
-      entry.group.traverse((child) => {
-        if (child instanceof T.Mesh && child.material instanceof T.MeshPhongMaterial) {
-          const baseCol = (child.userData.baseColor as string | undefined) ?? o.color
-          child.material.color.set(baseCol).multiplyScalar(this.state.lines && !sel ? 0.24 : 1)
-        }
-      })
-      this.applyAssemblyAppearance(entry.group, role)
-      this.objects.add(entry.group)
-      if (!asm && sel && selected.size === 1) {
-        const linkedNodes = linkedObjectNodes(this.state.links, o)
-        if (twoPoint(o)) {
-          this.dot(
-            vec(o.pos),
-            this.handles,
-            this.state.moveTarget !== 'node' ? '#ffffff' : '#63ecff',
-            -1,
-          )
-          const [bot, top] = endPoints(o)
-          const eyeEntries: [T.Vector3, number, string][] = [
-            [bot, 0, endLabel(o,0)],
-            [top, 1, endLabel(o,1)],
-          ]
-          for (const [pt, idx, lbl] of eyeEntries) {
-            this.dot(
-              pt,
-              this.handles,
-              this.state.moveTarget === 'node' && this.state.active === idx ? '#ffffff' : '#ffca28',
-              idx,
-            )
-            if (o.type === 'chain') {
-              const circle = chainCircle(o,pt,idx)
-              this.handles.add(line(circle, linkedNodes.has(lbl) ? '#59efb4' : '#ffca28',true))
-            }
-            if (linkedNodes.has(lbl)) this.ring(pt, this.handles, '#59efb4')
-          }
-        } else if (objectHasNodeHandles(o)) {
-          const editable = objectNodeHandles(o, parts)
-          const editableLabels = new Set(editable.map((h) => h.label))
-          editable.forEach((h, idx) => {
-            const lit = this.state.moveTarget === 'node' && this.state.active === idx
-            this.dot(h.point, this.handles, lit ? '#63ecff' : '#ffca28', idx)
-            if (linkedNodes.has(h.label)) this.ring(h.point, this.handles, '#59efb4')
-          })
-          for (const sp of objectSnapPoints(o, parts)) {
-            if (editableLabels.has(sp.label) || sp.label === 'Центр') continue
-            this.dot(sp.point, this.handles, '#ffca28', -1)
-            if (linkedNodes.has(sp.snapId ?? sp.label)) this.ring(sp.point, this.handles, '#59efb4')
-          }
-        } else {
-          for (const sp of objectSnapPoints(o, parts)) {
-            this.dot(sp.point, this.handles, sp.label === 'Центр' ? '#63ecff' : '#ffca28', -1)
-            if (linkedNodes.has(sp.snapId ?? sp.label)) this.ring(sp.point, this.handles, '#59efb4')
-          }
-        }
-      }
-    }
-    for (const { group } of this.cachedObjects.values()) release(group)
-    this.cachedObjects = nextObjects
-
+    const state = this.state
+    this.modelLayer.rebuild(parts, objects, state, Boolean(this.motion), {
+      reset: () => this.selectionLayer.reset(state.constructionPoints),
+      part: (part) =>
+        this.selectionLayer.showPart(part, state, (path, group, active, selectedNodes) =>
+          this.penMarkers(path, group, active, selectedNodes),
+        ),
+      object: (object, modelParts) => this.selectionLayer.showObject(object, modelParts, state),
+    })
     this.updateGizmo3d()
     this.applySection()
   }
-  private applyAssemblyAppearance(root: T.Object3D, role: 'done' | 'current' | 'future' | null) {
-    root.traverse((child) => {
-      if (child instanceof T.Mesh) {
-        const mats = Array.isArray(child.material) ? child.material : [child.material]
-        for (const mat of mats) {
-          if (!mat) continue
-          if (mat.userData.origAssembly === undefined) {
-            mat.userData.origAssembly = {
-              transparent: mat.transparent,
-              opacity: mat.opacity,
-              depthWrite: mat.depthWrite,
-              emissive:
-                'emissive' in mat && (mat as T.MeshPhongMaterial).emissive instanceof T.Color
-                  ? (mat as T.MeshPhongMaterial).emissive.getHex()
-                  : undefined,
-            }
-          }
-          const orig = mat.userData.origAssembly as {
-            transparent: boolean
-            opacity: number
-            depthWrite: boolean
-            emissive?: number
-          }
-          if (role === 'future') {
-            if (!mat.transparent || mat.opacity !== 0.12 || mat.depthWrite) {
-              mat.transparent = true
-              mat.opacity = 0.12
-              mat.depthWrite = false
-              mat.needsUpdate = true
-            }
-            if (orig.emissive !== undefined && 'emissive' in mat) {
-              ;(mat as T.MeshPhongMaterial).emissive.setHex(0x000000)
-            }
-          } else {
-            const needUpdate =
-              mat.transparent !== orig.transparent ||
-              mat.opacity !== orig.opacity ||
-              mat.depthWrite !== orig.depthWrite
-            mat.transparent = orig.transparent
-            mat.opacity = orig.opacity
-            mat.depthWrite = orig.depthWrite
-            if (needUpdate) mat.needsUpdate = true
-            if (orig.emissive !== undefined && 'emissive' in mat) {
-              ;(mat as T.MeshPhongMaterial).emissive.setHex(
-                role === 'current' ? 0x1b3344 : orig.emissive,
-              )
-            }
-          }
-        }
-      } else if (child instanceof T.LineSegments || child instanceof T.Line) {
-        const mat = child.material
-        if (mat instanceof T.LineBasicMaterial) {
-          if (mat.userData.origOpacity === undefined) mat.userData.origOpacity = mat.opacity
-          const origOp = mat.userData.origOpacity as number
-          mat.opacity = role === 'future' ? Math.min(origOp, 0.06) : origOp
-        }
-      }
-    })
-  }
   private applySection() {
-    release(this.sectionVisual)
-    release(this.sectionContours)
     this.sectionHandleHit = undefined
-    const sec = this.state.section
-    const active = Boolean(sec?.enabled)
-    const sp = sec && active ? computeSectionPlane(sec) : null
-    const clipPlanes = sp ? [sp.plane] : null
-
-    const setMatClip = (mat: T.Material) => {
-      if (active) {
-        if (mat.userData.origSide === undefined) mat.userData.origSide = mat.side
-        mat.clippingPlanes = clipPlanes
-        mat.clipShadows = true
-        mat.side = T.DoubleSide
-      } else {
-        mat.clippingPlanes = null
-        if (mat.userData.origSide !== undefined) mat.side = mat.userData.origSide
-      }
-      mat.needsUpdate = true
-    }
-
-    this.objects.traverse((child) => {
-      if (child instanceof T.Mesh) {
-        if (Array.isArray(child.material)) child.material.forEach(setMatClip)
-        else if (child.material) setMatClip(child.material)
-      }
-    })
-
-    if (active && sec && sp) {
-      if (sec.showPlane) {
-        const bounds = computeModelBounds(this.state.parts, this.state.objects)
-        const cVec = vec(bounds.center)
-        const planeCenter = cVec.clone().addScaledVector(sp.normal, -sp.normal.dot(cVec) + sec.offset)
-        const halfSpan = Math.max(bounds.size[0], bounds.size[1], bounds.size[2]) * 0.62
-        const c0 = planeCenter.clone().addScaledVector(sp.u, -halfSpan).addScaledVector(sp.v, -halfSpan)
-        const c1 = planeCenter.clone().addScaledVector(sp.u, halfSpan).addScaledVector(sp.v, -halfSpan)
-        const c2 = planeCenter.clone().addScaledVector(sp.u, halfSpan).addScaledVector(sp.v, halfSpan)
-        const c3 = planeCenter.clone().addScaledVector(sp.u, -halfSpan).addScaledVector(sp.v, halfSpan)
-        const quadGeo = new T.BufferGeometry().setFromPoints([c0, c1, c2, c0, c2, c3])
-        const quadMat = new T.MeshBasicMaterial({
-          color: '#9fb4c7',
-          transparent: true,
-          opacity: 0.11,
-          side: T.DoubleSide,
-          depthWrite: false,
-        })
-        const quad = new T.Mesh(quadGeo, quadMat)
-        quad.renderOrder = 12
-        const border = new T.LineLoop(
-          new T.BufferGeometry().setFromPoints([c0, c1, c2, c3]),
-          new T.LineBasicMaterial({ color: '#c8d6e5', transparent: true, opacity: 0.55 }),
-        )
-        border.renderOrder = 13
-        const arrowLen = Math.max(130, halfSpan * 0.22)
-        const tip = planeCenter.clone().addScaledVector(sp.normal, arrowLen)
-        const arrowLine = line([planeCenter, tip], '#59efb4', true)
-        arrowLine.renderOrder = 16
-        this.sectionVisual.add(quad, border, arrowLine)
-        this.dot(planeCenter, this.sectionVisual, '#ffffff', -1)
-        this.dot(tip, this.sectionVisual, '#59efb4', -1)
-        this.sectionHandleHit = { origin: planeCenter, tip, normal: sp.normal }
-      }
-      if (sec.showContours) {
-        const contours = buildSectionContours(this.objects, sp.plane, sp.clipNormal)
-        if (contours) this.sectionContours.add(contours)
-      }
-    }
-
+    this.sectionHandleHit = this.sectionLayer.update(
+      this.objects,
+      this.state.parts,
+      this.state.objects,
+      this.state.section,
+    )
     this.render()
   }
   private partBasis(p: Part, nodeIndex?: number): [T.Vector3, T.Vector3, T.Vector3] {
@@ -1505,97 +1023,23 @@ export class View {
     this.render()
   }
   private ring(v: T.Vector3, group: T.Group, color: string) {
-    const dot = new T.Points(
-      new T.BufferGeometry().setFromPoints([v]),
-      new T.PointsMaterial({
-        color,
-        size: 18,
-        sizeAttenuation: false,
-        depthTest: false,
-        transparent: true,
-      }),
-    )
-    dot.renderOrder = 17
-    group.add(dot)
+    ring(v, group, color)
   }
-  private dot(v: T.Vector3, group: T.Group, color: string, i: number) {
-    const geometry = new T.BufferGeometry().setFromPoints([v])
-    for (const [size, col] of [
-      [13, '#152030'],
-      [9, color],
-    ] as const) {
-      const dot = new T.Points(
-        geometry,
-        new T.PointsMaterial({
-          color: col,
-          size,
-          sizeAttenuation: false,
-          depthTest: false,
-          transparent: true,
-        }),
-      )
-      dot.userData.point = i
-      dot.renderOrder = 20 - size / 10
-      group.add(dot)
-    }
+  private dot(v: T.Vector3, group: T.Group, color: string, index: number) {
+    dot(v, group, color, index)
   }
   private screen(p: T.Vector3) {
-    this.camera.updateMatrixWorld()
-    return this.project(p)
+    return this.rig.screen(p)
   }
-  private project = (p: T.Vector3) => {
-    const t = p.clone().project(this.camera)
-    return new T.Vector2(((1 + t.x) * this.width) / 2, ((1 - t.y) * this.height) / 2)
-  }
+  private project = (p: T.Vector3) => this.rig.project(p)
   private planeHit(pos: T.Vector2, height = this.state.height, ref?: T.Vector3) {
-    this.camera.updateMatrixWorld()
-    this.ray.setFromCamera(
-      new T.Vector2((2 * pos.x) / this.width - 1, 1 - (2 * pos.y) / this.height),
-      this.camera,
-    )
-    let axis = normal(this.state.plane)
-    let h = height
-    if (ref && Math.abs(this.ray.ray.direction.dot(vectors[axis])) < 0.22) {
-      let best = -1
-      let bestDot = 0
-      for (let k = 0; k < 3; k++) {
-        const d = Math.abs(this.ray.ray.direction.getComponent(k))
-        if (d > bestDot) {
-          bestDot = d
-          best = k
-        }
-      }
-      if (best >= 0) {
-        axis = best
-        h = ref.getComponent(axis)
-      }
-    }
-    const n = vectors[axis]
-    if (Math.abs(this.ray.ray.direction.dot(n)) < 0.001) return null
-    const point = this.ray.ray.intersectPlane(new T.Plane(n, -h), new T.Vector3())
-    return point ? { point, planeAxis: axis } : null
+    return this.rig.planeHit(this.ray, pos, this.state.plane, height, ref)
   }
   private planeAt(pos: T.Vector2, height = this.state.height, ref?: T.Vector3) {
     return this.planeHit(pos, height, ref)?.point ?? null
   }
   private projectOnRay(origin: T.Vector3, dir: T.Vector3) {
-    this.camera.updateMatrixWorld()
-    this.ray.setFromCamera(
-      new T.Vector2((2 * this.pos.x) / this.width - 1, 1 - (2 * this.pos.y) / this.height),
-      this.camera,
-    )
-    const rd = this.ray.ray.direction
-    const w0 = this.ray.ray.origin.clone().sub(origin)
-    const b = rd.dot(dir)
-    const d = rd.dot(w0)
-    const e = dir.dot(w0)
-    const denom = 1 - b * b
-    if (denom < 1e-6) {
-      const s0 = this.screen(origin)
-      const s1 = this.screen(origin.clone().add(dir)).sub(s0)
-      return s1.lengthSq() > 1e-6 ? this.pos.clone().sub(s0).dot(s1) / s1.lengthSq() : 0
-    }
-    return (e - b * d) / denom
+    return this.rig.projectOnRay(this.ray, this.pos, origin, dir)
   }
   private showMarker(point: T.Vector3, label: string) {
     const pos = this.project(point)
@@ -1626,98 +1070,42 @@ export class View {
     this.marker.hidden = true
     release(this.snapGuide)
     release(this.drawGuide)
-    const hasDraft = this.draft.length > 0 && height === undefined && this.state.tool !== 'select'
-    const ref = hasDraft ? vec(this.draft.at(-1)!) : undefined
-    const n = normal(this.state.plane)
-    const effHeight = height ?? (ref ? (this.drawHeightOverride ?? ref.getComponent(n)) : this.state.height)
-    if (ref && Math.abs(ref.getComponent(n) - this.state.height) > 0.5) {
-      const basePt = ref.clone().setComponent(n, this.state.height)
-      this.drawGuide.add(line([ref, basePt], '#63ecff', true))
-      this.dot(basePt, this.drawGuide, '#63ecff', -1)
-    }
-    const snap = this.state.snap && !free
-    const step = this.moveStep()
-    let hit: { point: T.Vector3; id: string; label: string } | undefined
-    if (snap && this.state.tool === 'measure' && this.width > 0 && this.height > 0) {
-      this.ray.setFromCamera(
-        new T.Vector2((2 * this.pos.x) / this.width - 1, 1 - (2 * this.pos.y) / this.height),
-        this.camera,
-      )
-      const mHit = findMeasurementSnap(
-        this.ray,
-        this.objects,
-        this.state.parts,
-        this.project,
-        this.pos,
-        this.state.objects,
-        this.state.constructionPoints,
-      )
-      if (mHit) {
-        hit = mHit
-        if (mHit.kind === 'corner' || mHit.kind === 'edge') {
-          this.ring(mHit.point, this.snapGuide, mHit.kind === 'corner' ? '#ffca28' : '#72deef')
+    const plan = planDrawingSnap({
+      plane: this.state.plane,
+      height: height ?? this.state.height,
+      heightOverride: this.drawHeightOverride,
+      draftEnd: height === undefined && this.state.tool !== 'select' ? this.draft.at(-1) : undefined,
+      axis: this.drawAxis,
+      enabled: this.state.snap && !free,
+      step: this.moveStep(),
+      cursor: this.pos,
+      findTarget: () => {
+        if (this.state.tool === 'measure' && this.width > 0 && this.height > 0) {
+          this.ray.setFromCamera(
+            new T.Vector2((2 * this.pos.x) / this.width - 1, 1 - (2 * this.pos.y) / this.height),
+            this.camera,
+          )
+          return findMeasurementSnap(this.ray, this.objects, this.state.parts, this.project,
+            this.pos, this.state.objects, this.state.constructionPoints)
         }
-      }
-    } else if (snap) {
-      hit = findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
-        this.state.objects, this.state.constructionPoints)
+        return findGuide(this.state.parts, this.project, this.pos, ignore ?? this.state.continuing?.id,
+          this.state.objects, this.state.constructionPoints)
+      },
+      screen: (point) => this.screen(point),
+      cameraDirection: () => this.camera.getWorldDirection(new T.Vector3()),
+      projectOnRay: (origin, dir) => this.projectOnRay(origin, dir),
+      planeHit: (cursor, h, ref) => this.planeHit(cursor, h, ref),
+    })
+    if (plan.elevation) {
+      const { from, to } = plan.elevation
+      this.drawGuide.add(line([from, to], '#63ecff', true))
+      this.dot(to, this.drawGuide, '#63ecff', -1)
     }
-    if (ref && this.drawAxis >= 0) {
-      const axisDir = vectors[this.drawAxis]
-      let t = hit ? hit.point.clone().sub(ref).dot(axisDir) : this.projectOnRay(ref, axisDir)
-      if (!hit && snap) t = clean(round(t, step))
-      const pt = ref.clone().addScaledVector(axisDir, t)
-      this.drawAxisLine(ref, this.drawAxis)
-      if (hit) {
-        this.showMarker(pt, hit.label + ' · ' + axes[this.drawAxis])
-        this.highlightPart(hit.id, hit.label)
-      } else {
-        this.showMarker(pt, 'Ось ' + axes[this.drawAxis])
-      }
-      return pt
-    }
-    if (hit) {
-      this.showMarker(hit.point, hit.label)
-      this.highlightPart(hit.id, hit.label)
-      return hit.point.clone()
-    }
-    if (ref && snap) {
-      const camDir = this.camera.getWorldDirection(new T.Vector3())
-      const scrRef = this.screen(ref)
-      let bestAxis = -1
-      let bestPerp = 8
-      let bestT = 0
-      for (let i = 0; i < 3; i++) {
-        if (Math.abs(vectors[i].dot(camDir)) > 0.96) continue
-        const scrEnd = this.screen(ref.clone().add(vectors[i])).sub(scrRef)
-        if (scrEnd.lengthSq() < 1e-6) continue
-        const dir2 = scrEnd.normalize()
-        const rel = this.pos.clone().sub(scrRef)
-        const perp = Math.abs(rel.x * dir2.y - rel.y * dir2.x)
-        if (perp < bestPerp) {
-          const t = clean(round(this.projectOnRay(ref, vectors[i]), step))
-          if (Math.abs(t) > step * 0.4) {
-            bestAxis = i
-            bestPerp = perp
-            bestT = t
-          }
-        }
-      }
-      if (bestAxis >= 0) {
-        const pt = ref.clone().addScaledVector(vectors[bestAxis], bestT)
-        this.drawAxisLine(ref, bestAxis)
-        this.showMarker(pt, 'Ось ' + axes[bestAxis])
-        return pt
-      }
-    }
-    const vHit = this.planeHit(this.pos, effHeight, ref)
-    if (!vHit) return null
-    const v = vHit.point
-    if (snap) {
-      for (let i = 0; i < 3; i++)
-        if (i !== vHit.planeAxis) v.setComponent(i, clean(round(v.getComponent(i), step)))
-    }
-    return v
+    if (plan.ring) this.ring(plan.ring.point, this.snapGuide, plan.ring.kind === 'corner' ? '#ffca28' : '#72deef')
+    if (plan.axisGuide) this.drawAxisLine(plan.axisGuide.origin, plan.axisGuide.axis)
+    if (plan.marker) this.showMarker(plan.marker.point, plan.marker.label)
+    if (plan.highlight) this.highlightPart(plan.highlight.id, plan.highlight.label)
+    return plan.point
   }
   private addGhostTwin(part: Part) {
     const link = this.state.continuing?.mirror
@@ -2174,12 +1562,8 @@ export class View {
     }
     if (e.button === 0 && this.state.inspectKinematics) {
       this.planeAt(this.pos)
-      const hitWheelObj = this.ray
-        .intersectObjects(this.objects.children, true)
-        .find((h) => h.object instanceof T.Mesh && typeof h.object.userData.id === 'string')
-      const hitWheel = hitWheelObj
-        ? this.state.objects.find((o) => o.id === hitWheelObj.object.userData.id && o.type === 'wheel')
-        : undefined
+      const wheelHit = meshItemAtRay(this.ray, this.objects)
+      const hitWheel = this.state.objects.find((o) => o.id === wheelHit && o.type === 'wheel')
       if (hitWheel) {
         this.wheelDrag = {
           wheelId: hitWheel.id,
@@ -2199,27 +1583,24 @@ export class View {
       }
       return
     }
-    const hitItem = () =>
-      this.ray
-        .intersectObjects(this.objects.children, true)
-        .find((h) => h.object instanceof T.Mesh && typeof h.object.userData.id === 'string')
+    const lineGuide = () => findGuide(this.state.parts, this.project, this.pos)
+    const pickItem = (guide: boolean, priority: 'guide' | 'mesh' = 'guide') => {
+      // The plane query prepares the ray even if the ray never crosses the workplane.
+      this.planeAt(this.pos)
+      return sceneItemAtRay(this.ray, this.objects, guide ? lineGuide : undefined, priority)
+    }
     if (this.state.measureNavigate && e.button === 0) {
       this.down = { from: this.pos.clone(), last: this.pos.clone(), mode: e.shiftKey ? 1 : 2, point: -1, gizmoAxis: -1, shift: false }
       return
     }
     if (this.state.onMeasureItem && e.button === 0 && !e.altKey) {
-      this.planeAt(this.pos)
-      const hit = hitItem()
-      const guide = !hit && this.state.lines ? findGuide(this.state.parts, this.project, this.pos) : undefined
-      this.down = { from: this.pos.clone(), last: this.pos.clone(), id: hit?.object.userData.id ?? guide?.id, mode: 0, point: -1, gizmoAxis: -1, shift: false }
+      const id = pickItem(this.state.lines, 'mesh')
+      this.down = { from: this.pos.clone(), last: this.pos.clone(), id, mode: 0, point: -1, gizmoAxis: -1, shift: false }
       return
     }
     if (this.state.pickMode === 'refEdge') {
       if (e.button === 0) {
-        this.planeAt(this.pos)
-        const hit = hitItem()
-        const guide = this.state.snap ? findGuide(this.state.parts, this.project, this.pos) : undefined
-        const id = guide?.id ?? hit?.object.userData.id
+        const id = pickItem(this.state.snap)
         const picked = this.state.parts.find((p) => p.id === id)
         if (picked) {
           this.refBasis = { axes: this.partBasis(picked), name: picked.name }
@@ -2238,10 +1619,7 @@ export class View {
     }
     if (this.state.pickMode === 'plateLines') {
       if (e.button === 0) {
-        this.planeAt(this.pos)
-        const hit = hitItem()
-        const guide = this.state.snap ? findGuide(this.state.parts, this.project, this.pos) : undefined
-        const id = guide?.id ?? hit?.object.userData.id
+        const id = pickItem(this.state.snap)
         const picked = this.state.parts.find((p) => p.id === id && !p.route)
         if (picked) {
           this.state.onTogglePlatePart?.(picked.id)
@@ -2255,10 +1633,7 @@ export class View {
     }
     if (this.state.pickMode === 'linkObject' || this.state.pickMode === 'linkObjectKeepPos') {
       if (e.button === 0) {
-        this.planeAt(this.pos)
-        const hit = hitItem()
-        const guide = this.state.snap ? findGuide(this.state.parts, this.project, this.pos) : undefined
-        const id = guide?.id ?? hit?.object.userData.id
+        const id = pickItem(this.state.snap)
         const pickedObj = this.state.objects.find(
           (o) => o.id === id && !this.state.selected.has(o.id) && o.type !== 'skid_plate',
         )
@@ -2286,17 +1661,11 @@ export class View {
       ? undefined
       : this.state.parts.find((p) => this.state.selected.has(p.id))
     if (selected && this.state.selected.size === 1) {
-      const virtualHit = (selected.corners ?? [])
-        .filter((c) => c.mode !== 'cut' && c.start >= 0 && c.start + c.count <= selected.pts.length)
-        .map((c) => ({ c, d: this.screen(vec(c.origin)).distanceTo(this.pos) }))
-        .sort((a, b) => a.d - b.d)[0]
-      const hit = controls(selected)
-        .map((c) => ({ ...c, d: this.screen(c.point).distanceTo(this.pos) }))
-        .sort((a, b) => a.d - b.d)[0]
-      if (virtualHit && virtualHit.d < 12 && (!hit || virtualHit.d <= hit.d)) {
-        cornerId = virtualHit.c.id
+      const hit = partControlAt(selected, this.pos, (point) => this.screen(point))
+      if (hit?.kind === 'corner') {
+        cornerId = hit.id
         cornerPartId = selected.id
-      } else if (hit?.d < 12) {
+      } else if (hit?.kind === 'control') {
         point = hit.index
         if (hit.index < selected.pts.length) {
           const isAdditive = e.button === 0 && (e.shiftKey || e.ctrlKey)
@@ -2330,58 +1699,30 @@ export class View {
     } else if (!this.state.assembly && !selected && this.state.selected.size === 1) {
       const selectedObj = this.state.objects.find((o) => this.state.selected.has(o.id))
       if (selectedObj && twoPoint(selectedObj)) {
-        const [bot, top] = endPoints(selectedObj)
-        const dBot = this.screen(bot).distanceTo(this.pos)
-        const dTop = this.screen(top).distanceTo(this.pos)
-        const bestDist = Math.min(dBot, dTop)
-        if (bestDist < 14) {
-          const eyeIdx = dTop < dBot ? 1 : 0
-          point = eyeIdx
-          this.state.node(eyeIdx, true)
+        const ends = endPoints(selectedObj)
+        const screen = (value: T.Vector3) => this.screen(value)
+        const eye = nearestHandleAt(ends, this.pos, screen)
+        if (eye >= 0) {
+          point = eye
+          this.state.node(eye, true)
         } else if (selectedObj.type === 'chain' && this.hitGizmo(this.pos) < 0 &&
           this.screen(vec(selectedObj.pos)).distanceTo(this.pos) >= 12) {
-          let nearest = 8
-          for (const [idx, pt] of [bot, top].entries()) {
-            const ring = chainCircle(selectedObj, pt, idx).map(p => this.screen(p))
-            for (let j = 1; j < ring.length; j++) {
-              const start = ring[j - 1]
-              const v = ring[j].clone().sub(start)
-              const t = T.MathUtils.clamp(this.pos.clone().sub(start).dot(v) / (v.lengthSq() || 1), 0, 1)
-              const distance = start.clone().addScaledVector(v, t).distanceTo(this.pos)
-              if (distance < nearest) {
-                nearest = distance
-                point = idx
-              }
-            }
-          }
+          point = chainLoopAt(selectedObj, ends, this.pos, screen)
           if (point >= 0) this.state.node(point, true)
         } else if (this.screen(vec(selectedObj.pos)).distanceTo(this.pos) < 12) {
           this.state.node(-1, false)
         }
       } else if (selectedObj && objectHasNodeHandles(selectedObj)) {
         const handles = objectNodeHandles(selectedObj, this.state.parts)
-        let bestIdx = -1
-        let bestDist = 14
-        handles.forEach((h, idx) => {
-          const dist = this.screen(h.point).distanceTo(this.pos)
-          if (dist < bestDist) {
-            bestDist = dist
-            bestIdx = idx
-          }
-        })
-        if (bestIdx >= 0) {
-          point = bestIdx
-          this.state.node(bestIdx, true)
+        const index = nearestHandleAt(handles.map((handle) => handle.point), this.pos, (point) => this.screen(point))
+        if (index >= 0) {
+          point = index
+          this.state.node(index, true)
         }
       }
     }
     const gizmoAxis = point < 0 && !cornerId && e.button === 0 ? this.hitGizmo(this.pos) : -1
-    this.planeAt(this.pos)
-    const hit = hitItem()
-    const guide =
-      this.state.lines && this.state.tool === 'select'
-        ? findGuide(this.state.parts, this.project, this.pos)
-        : undefined
+    const id = pickItem(this.state.lines && this.state.tool === 'select')
     const mode =
       e.altKey && this.state.tool !== 'pen' && point < 0 && !cornerId && gizmoAxis < 0
         ? 2
@@ -2394,7 +1735,7 @@ export class View {
       separate: e.altKey,
       from: this.pos.clone(),
       last: this.pos.clone(),
-      id: guide?.id ?? hit?.object.userData.id,
+      id,
       point,
       gizmoAxis,
       mode,
@@ -2408,42 +1749,14 @@ export class View {
   private orbit(delta: T.Vector2) {
     this.marker.hidden = true
     release(this.snapGuide)
-    const pivot = this.orbitPivot()
-    const oldQuat = this.camera.quaternion.clone()
-    const viewVec = new T.Vector3(0, 0, 1).applyQuaternion(oldQuat)
-    const phi0 = Math.asin(T.MathUtils.clamp(viewVec.z, -1, 1))
-    let theta0: number
-    if (Math.abs(viewVec.z) > 0.999) {
-      const right = new T.Vector3(1, 0, 0).applyQuaternion(oldQuat)
-      theta0 = Math.atan2(right.y, right.x)
-    } else {
-      theta0 = Math.atan2(viewVec.x, -viewVec.y)
-    }
-    const orbitSpeed = 0.008 * Math.max(0.35, Math.min(1.25, 1 / Math.pow(Math.max(this.camera.zoom, 0.2), 0.2)))
-    const theta = theta0 - delta.x * orbitSpeed
-    const phi = T.MathUtils.clamp(phi0 + delta.y * orbitSpeed, -1.569, 1.569)
-    const newView = new T.Vector3(
-      Math.sin(theta) * Math.cos(phi),
-      -Math.cos(theta) * Math.cos(phi),
-      Math.sin(phi),
-    )
-    const m = new T.Matrix4().lookAt(newView, new T.Vector3(0, 0, 0), new T.Vector3(0, 0, 1))
-    const newQuat = new T.Quaternion().setFromRotationMatrix(m)
-    const deltaQ = newQuat.clone().multiply(oldQuat.clone().invert())
-    const rel = this.camera.position.clone().sub(pivot).applyQuaternion(deltaQ)
-    const perp = rel.clone().addScaledVector(newView, -rel.dot(newView))
-    this.camera.position.copy(pivot).add(perp).addScaledVector(newView, 10000)
-    this.camera.quaternion.copy(newQuat)
-    this.camera.up.set(0, 0, 1)
-    this.camera.updateMatrixWorld()
+    this.rig.orbit(this.orbitPivot(), delta)
     this.updateGizmo3d()
     this.render()
   }
   private pan(delta: T.Vector2) {
     this.marker.hidden = true
     release(this.snapGuide)
-    this.camera.translateX(-delta.x / this.camera.zoom)
-    this.camera.translateY(delta.y / this.camera.zoom)
+    this.rig.pan(delta)
     this.grid()
   }
   private move = (e: PointerEvent) => {
@@ -2681,12 +1994,7 @@ export class View {
   zoom(factor: number) {
     this.marker.hidden = true
     release(this.snapGuide)
-    const before = 1 / this.camera.zoom
-    this.camera.zoom = T.MathUtils.clamp(this.camera.zoom * factor, 0.005, 100)
-    this.camera.updateProjectionMatrix()
-    const change = before - 1 / this.camera.zoom
-    this.camera.translateX((this.pos.x - this.width / 2) * change)
-    this.camera.translateY((this.height / 2 - this.pos.y) * change)
+    this.rig.zoomAt(this.pos, factor)
     this.updateGizmo3d()
     this.grid()
     this.notifyZoomSteps()

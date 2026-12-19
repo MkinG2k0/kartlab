@@ -55,6 +55,7 @@ import {
 } from '@/entities/project/catalog'
 import { resolveSkidPlateFrame, sanitizeObjectSourceParts } from '@/entities/project/geometry'
 import {
+  addMirroredObjectLink,
   addObjectLink,
   autoBindObjectLinks,
   removeObjectLink,
@@ -1352,6 +1353,8 @@ export async function executeMcpMethod(
 
     let nextObjects = objs
     let nextLinks = p.links ?? []
+    let from: ObjectLinkNode
+    let to: ObjectLinkNode
     let fromLabel = ''
     let toLabel = ''
     const targetName = tObj?.name ?? tPart!.name
@@ -1363,10 +1366,10 @@ export async function executeMcpMethod(
           ? Number(params.targetNode)
           : (params.targetNode as string | number)
       toLabel = targetKind === 'part' ? (toNodeVal === 'mid' ? 'Середина' : `Узел ${Number(toNodeVal) + 1}`) : String(toNodeVal)
-      const aNode = stabilizeObjectLinkNode({ kind: 'object', id: srcObj.id, node: fromLabel }, srcObj)
-      const bNode = stabilizeObjectLinkNode({ kind: targetKind, id: targetId, node: toNodeVal }, tObj)
-      const pa = resolveLinkNodePos(aNode, nextObjects, p.parts)
-      const pb = resolveLinkNodePos(bNode, nextObjects, p.parts)
+      from = stabilizeObjectLinkNode({ kind: 'object', id: srcObj.id, node: fromLabel }, srcObj)
+      to = stabilizeObjectLinkNode({ kind: targetKind, id: targetId, node: toNodeVal }, tObj)
+      const pa = resolveLinkNodePos(from, nextObjects, p.parts)
+      const pb = resolveLinkNodePos(to, nextObjects, p.parts)
       if (params.snap !== false) {
         if (!pa || !pb) throw Error('Указанный узел не найден')
         const delta = pb.sub(pa)
@@ -1385,13 +1388,15 @@ export async function executeMcpMethod(
           new Set([srcObj.id]),
           new Set(),
         )
-      } else if ((!pa && aNode.snapId === undefined) || (!pb && bNode.snapId === undefined)) {
+      } else if ((!pa && from.snapId === undefined) || (!pb && to.snapId === undefined)) {
         throw Error('Указанный узел не найден')
       }
-      nextLinks = addObjectLink(nextLinks, aNode, bNode)
+      nextLinks = addObjectLink(nextLinks, from, to)
     } else {
       const res = snapAndLinkObjects(srcObj, targetKind, targetId, objs, p.parts, nextLinks)
       if (!res) throw Error('Не удалось подобрать совместимые узлы для привязки')
+      from = res.from
+      to = res.to
       fromLabel = res.fromLabel
       toLabel = res.toLabel
       if (params.snap !== false) {
@@ -1417,27 +1422,8 @@ export async function executeMcpMethod(
       nextLinks = res.links
     }
 
-    if (params.bindMirrors !== false && srcObj.mirror) {
-      const toNodeVal: string | number =
-        targetKind === 'part' && toLabel === 'Середина'
-          ? 'mid'
-          : targetKind === 'part' && typeof params.targetNode === 'number'
-            ? params.targetNode
-            : toLabel
-      if (tObj?.mirror) {
-        nextLinks = addObjectLink(
-          nextLinks,
-          { kind: 'object', id: srcObj.mirror.peer, node: fromLabel },
-          { kind: 'object', id: tObj.mirror.peer, node: toNodeVal },
-        )
-      } else if (tPart?.mirror) {
-        nextLinks = addObjectLink(
-          nextLinks,
-          { kind: 'object', id: srcObj.mirror.peer, node: fromLabel },
-          { kind: 'part', id: tPart.mirror.peer, node: toNodeVal },
-        )
-      }
-    }
+    if (params.bindMirrors !== false)
+      nextLinks = addMirroredObjectLink(nextLinks, { from, to }, objs, p.parts)
 
     const cleanLinks = sanitizeObjectLinks(nextObjects, p.parts, nextLinks)
     editor.commit({ objects: nextObjects, links: cleanLinks.length ? cleanLinks : undefined })
