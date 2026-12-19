@@ -1,0 +1,99 @@
+import { useEffect, type ReactNode } from 'react'
+import { X } from 'lucide-react'
+export function Logo({ back }: { back?: () => void }) {
+  return (
+    <button className="logo flex items-center" onClick={back} title="KartLab · Проекты">
+      <img src="/mark.svg" alt="" />
+      Kart<span>Lab</span>
+    </button>
+  )
+}
+export function Modal({
+  title,
+  close,
+  wide = false,
+  full = false,
+  children,
+}: {
+  title: string
+  close: () => void
+  wide?: boolean
+  full?: boolean
+  children: ReactNode
+}) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        close()
+      }
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [close])
+  return (
+    <div
+      className="cover"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <section
+        className={'modal' + (wide ? ' wide' : '') + (full ? ' full' : '')}
+        role="dialog"
+        aria-modal
+        aria-label={title}
+      >
+        <header className="flex items-center justify-between">
+          <h2>{title}</h2>
+          <button className="icon" aria-label="Закрыть" onClick={close}>
+            <X />
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  )
+}
+export function NameForm({
+  initial,
+  close,
+  save,
+  title,
+  action,
+}: {
+  initial: string
+  close: () => void
+  save: (n: string) => void
+  title: string
+  action: string
+}) {
+  return (
+    <Modal title={title} close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          const n = String(new FormData(e.currentTarget).get('name')).trim()
+          if (n) save(n)
+        }}
+      >
+        <input
+          className="field w-full"
+          aria-label="Название"
+          name="name"
+          required
+          maxLength={70}
+          autoFocus
+          onFocus={(e) => e.target.select()}
+          defaultValue={initial}
+        />
+        <div className="actions">
+          <button type="button" className="btn" onClick={close}>
+            Отмена
+          </button>
+          <button className="btn primary">{action}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}

@@ -8,7 +8,7 @@ import { preview } from 'vite'
 
 if (!existsSync('dist/index.html')) throw Error('Сначала выполните npm run build')
 
-const MCP_PORT = 4188
+const MCP_PORT = Number(process.env.KARTLAB_TEST_MCP_PORT || 4188)
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 const mcpProc = spawn(process.execPath, ['mcp/server.mjs'], {
   env: { ...process.env, KARTLAB_MCP_PORT: String(MCP_PORT) },
@@ -477,6 +477,11 @@ try {
   }
   await waitCadIdle()
 
+  const defaultReport = await callTool('kartlab_get_report', {})
+  const authoredReport = await callTool('kartlab_get_report', { cutPlanningMode: 'authored' })
+  assert.equal(defaultReport.cutPlanningMode, 'suggested')
+  assert.equal(authoredReport.cutPlanningMode, 'authored')
+  assert.equal(authoredReport.totalParts, defaultReport.totalParts)
   for (const [format, expectedSuffix] of [
     ['json', '.kart.json'],
     ['csv', '_otchet.csv'],
@@ -486,10 +491,12 @@ try {
   ]) {
     const [download, expRes] = await Promise.all([
       page.waitForEvent('download', { timeout: 30000 }),
-      callTool('kartlab_export', { format }),
+      callTool('kartlab_export', format === 'txt' ? { format, cutPlanningMode: 'authored' } : { format }),
     ])
     assert.equal(expRes.ok, true)
     assert.equal(expRes.format, format)
+    if (format === 'csv') assert.equal(expRes.cutPlanningMode, 'suggested')
+    if (format === 'txt') assert.equal(expRes.cutPlanningMode, 'authored')
     assert.ok(expRes.filename.endsWith(expectedSuffix))
     assert.equal(download.suggestedFilename(), expRes.filename)
     const buf = await readFile(await download.path())
@@ -663,6 +670,81 @@ try {
   await page.waitForSelector('.stage canvas')
   assert.equal((await currentObject(first.id)).params.wall, 4)
   assert.equal((await currentObject(first.id)).params.offset, 42)
+
+  // A legacy label-only connection becomes stable on import. Renaming a
+  // point changes its display name, not the physical link.
+  const sink = await callTool('kartlab_add_object', { type: 'box', name: 'Проверка точки', pos: [0, 84, 0] })
+  await callTool('kartlab_link_objects', {
+    sourceId: first.id, targetId: sink.id, sourceNode: 'Крепление', targetNode: 'Центр', snap: false,
+  })
+  const stable = await callTool('kartlab_get_project')
+  const link = stable.links.find((l) => l.a.id === first.id && l.b.id === sink.id)
+  assert.equal(link.a.snapId, 'point:mount')
+  assert.equal(link.a.node, 'Крепление')
+  const legacy = { ...stable, name: 'Импорт старых привязок', links: [{ ...link, a: { ...link.a, snapId: undefined } }] }
+  await page.goto(`${server.resolvedUrls.local[0]}?mcpPort=${MCP_PORT}`)
+  await page.getByLabel('Импорт проекта из JSON').setInputFiles({
+    name: 'legacy.kart.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacy)),
+  })
+  await page.waitForSelector('.stage canvas')
+  const imported = await callTool('kartlab_get_project')
+  assert.equal(imported.links[0].a.snapId, 'point:mount')
+  // Simulate records already on disk before the upgrade, including Undo.
+  await page.evaluate(async ({ id, links }) => {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open('kartlab')
+      open.onsuccess = () => resolve(open.result)
+      open.onerror = () => reject(open.error)
+    })
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('projects', 'readwrite')
+      const store = tx.objectStore('projects')
+      const req = store.get(id)
+      req.onsuccess = () => {
+        const old = { ...req.result, links }
+        store.put(old)
+        localStorage.setItem('kartlab.history.' + id, JSON.stringify({ undo: [old], redo: [] }))
+      }
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+    })
+    db.close()
+  }, { id: imported.id, links: legacy.links })
+  await page.reload()
+  await page.waitForSelector('.stage canvas')
+  assert.equal((await callTool('kartlab_get_project')).links[0].a.snapId, 'point:mount')
+  assert.equal(await page.evaluate((id) =>
+    JSON.parse(localStorage.getItem('kartlab.history.' + id)).undo[0].links[0].a.snapId, imported.id), 'point:mount')
+  const { definition: beforeRename } = await callTool('kartlab_get_custom_object', { id: customId })
+  await callTool('kartlab_update_custom_object', {
+    id: customId, date: beforeRename.date,
+    definition: { snapPoints: [{ ...beforeRename.snapPoints[0], label: 'Крепление переименовано' }] },
+  })
+  let info = await callTool('kartlab_inspect')
+  assert.equal(info.objectLinks.links[0].a.node, 'Крепление переименовано')
+  assert.deepEqual(info.objects.find((o) => o.id === first.id).snapPoints.find((s) => s.snapId === 'point:mount').point, [0, 84, 0])
+  await callTool('kartlab_update_object', { id: first.id, pos: [100, 0, 0] })
+  assert.deepEqual((await currentObject(sink.id)).pos, [100, 84, 0])
+
+  // An unrelated new point with the original label must not revive the link,
+  // even when an older MCP client resubmits that link without the optional ID.
+  const { definition: beforeReplace } = await callTool('kartlab_get_custom_object', { id: customId })
+  await callTool('kartlab_update_custom_object', {
+    id: customId, date: beforeReplace.date,
+    definition: {
+      snapPoints: [{ id: 'replacement', label: 'Крепление', pos: [5, 0, 0] }],
+      bindings: beforeReplace.bindings.filter((b) => b.targetId !== 'mount'),
+    },
+  })
+  const afterReplace = await callTool('kartlab_get_project')
+  await callTool('kartlab_apply_geometry', {
+    projectId: afterReplace.id, date: afterReplace.date, updates: [], links: legacy.links,
+  })
+  assert.equal((await callTool('kartlab_get_project')).links[0].a.snapId, 'point:mount')
+  info = await callTool('kartlab_inspect')
+  assert.equal(info.objectLinks.links[0].a.unavailable, true)
+  await callTool('kartlab_update_object', { id: first.id, pos: [200, 0, 0] })
+  assert.deepEqual((await currentObject(sink.id)).pos, [100, 84, 0])
   assert.deepEqual(errors, [])
   console.log('MCP tests passed (56 tools and a shared parametric library verified)')
 } finally {

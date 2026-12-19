@@ -1,17 +1,19 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import { Group, Vector2, Vector3 } from 'three'
 
 const server = await createServer({
   configFile: false,
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 })
 try {
-  const { solveSuspensionKinematics, defaultKinematicsConfig } = await server.ssrLoadModule('/src/inspection.ts')
-  const { createSceneObject, objectSnapPoints, objectQuaternion } = await server.ssrLoadModule('/src/sceneObjects.ts')
-  const { autoBindObjectLinks, syncLinkedEndpoints } = await server.ssrLoadModule('/src/objectLinks.ts')
-  const { previewPose } = await server.ssrLoadModule('/src/suspension.ts')
+  const { solveSuspensionKinematics, defaultKinematicsConfig } = await server.ssrLoadModule('/src/features/inspect-project/model/inspection.ts')
+  const { createSceneObject, objectSnapPoints, objectQuaternion } = await server.ssrLoadModule('/src/entities/project/catalog/sceneObjects.ts')
+  const { autoBindObjectLinks, syncLinkedEndpoints } = await server.ssrLoadModule('/src/entities/project/model/objectLinks.ts')
+  const { previewPose } = await server.ssrLoadModule('/src/entities/project/geometry/suspension.ts')
   const snap = (obj, label) => objectSnapPoints(obj).find((s) => s.label === label).point
   const close = (x, y) => assert.ok(Math.abs(x - y) < 0.001, x + ' != ' + y)
   const distance = (a, b) => new Vector3(...a).distanceTo(new Vector3(...b))
@@ -62,9 +64,63 @@ try {
       assert.equal(JSON.stringify({ objects, parts, links }), snapshot)
     }
   }
+  // Stable custom links are preserved on disk even when their point is
+  // hidden or removed; the suspension graph must ignore those constraints.
+  {
+    const { setCustomObjectRegistry } =
+      await server.ssrLoadModule('/src/entities/project/catalog/customObjectRegistry.ts')
+    const deckPoint = { id: 'deck', label: 'Крепление к площадке', pos: [0, 0, 0] }
+    const framePoint = { id: 'frame', label: 'Крепление к раме', pos: [0, 0, 10] }
+    const def = {
+      id: 'payload', name: 'Шаблон груза', date: 1, defaultColor: '#ffbe18', items: [], parts: [],
+      paramDefs: [{ key: 'visible', label: 'Видимость', kind: 'toggle', defaultValue: 1, min: 0, max: 1 }],
+      bindings: [{ id: 'deck-visible', paramKey: 'visible', targetKind: 'snapPoint', targetId: deckPoint.id, targetProp: 'visible' }],
+      snapPoints: [deckPoint, framePoint],
+    }
+    const swingarm = createSceneObject('rear_swingarm', [], { pos: [500, 0, 240], params: { length: 510 } })
+    setCustomObjectRegistry([def])
+    const payload = createSceneObject('custom', [], {
+      name: 'Груз на маятнике', customId: def.id, pos: snap(swingarm, 'Площадка (верх)').toArray(),
+    })
+    const frame = line('frame', [[200, 0, 200], [400, 0, 200]])
+    const deckLink = {
+      id: 'custom-deck',
+      a: { kind: 'object', id: swingarm.id, node: 'Площадка (верх)' },
+      b: { kind: 'object', id: payload.id, node: deckPoint.label, snapId: 'point:deck' },
+    }
+    const frameLink = {
+      id: 'custom-frame',
+      a: { kind: 'part', id: frame.id, node: 'mid' },
+      b: { kind: 'object', id: payload.id, node: framePoint.label, snapId: 'point:frame' },
+    }
+    const cfg = { ...defaultKinematicsConfig(), enabled: true, rearLeft: 85, rearRight: 85 }
+    const movedAlong = (template, obj, links) => {
+      setCustomObjectRegistry([template])
+      const before = JSON.stringify({ obj, links })
+      const { objects, telemetry } = solveSuspensionKinematics([swingarm, obj], [frame], links, cfg)
+      assert.notDeepEqual(objects[0].rot, swingarm.rot)
+      assert.equal(JSON.stringify({ obj, links }), before, 'inspection must not modify the stored graph')
+      const moved = distance(objects[1].pos, obj.pos) > 1
+      assert.equal(Boolean(telemetry[0].attachedNames?.includes(obj.name)), moved)
+      return moved
+    }
+    try {
+      assert.equal(movedAlong(def, payload, [deckLink]), true)
+      assert.equal(movedAlong(def, { ...payload, params: { visible: 0 } }, [deckLink]), false)
+      assert.equal(movedAlong({
+        ...def, bindings: [], snapPoints: [{ ...deckPoint, id: 'replacement' }, framePoint],
+      }, payload, [deckLink]), false, 'a new point with the same label does not restore the old constraint')
+      assert.equal(movedAlong(def, payload, [deckLink, frameLink]), false, 'an active frame link anchors its payload')
+      assert.equal(movedAlong({ ...def, snapPoints: [deckPoint] }, payload, [deckLink, frameLink]), true,
+        'an unavailable frame point does not anchor a valid moving payload')
+    } finally {
+      setCustomObjectRegistry([])
+    }
+  }
+
   // A zero-motion handle click used to disconnect both shocks. Exercise the
   // real pointer calculation and commit path without creating a WebGL context.
-  const { View } = await server.ssrLoadModule('/src/view.ts')
+  const { View } = await server.ssrLoadModule('/src/widgets/editor/lib/view.ts')
   const shock = createSceneObject('shock', [], { params: { length: 330 } })
   let result
   const view = Object.assign(Object.create(View.prototype), {
@@ -84,8 +140,8 @@ try {
   close(result.params.length, 365)
   close(snap(result, 'Нижн. ухо').distanceTo(snap(shock, 'Нижн. ухо')), 0)
 
-  const { buildAssemblyParts, rearSwingarmLayout } = await server.ssrLoadModule('/src/assemblies.ts')
-  const { getCatalogEntry, sliderBounds, validateObjectParams } = await server.ssrLoadModule('/src/sceneObjects.ts')
+  const { buildAssemblyParts, rearSwingarmLayout } = await server.ssrLoadModule('/src/entities/project/catalog/assemblies.ts')
+  const { getCatalogEntry, sliderBounds, validateObjectParams } = await server.ssrLoadModule('/src/entities/project/catalog/sceneObjects.ts')
   const swBase = createSceneObject('rear_swingarm', [], { params: { length: 520, extraCrossOffset: 0 } })
   const swExtra = createSceneObject('rear_swingarm', [], { params: { length: 520, extraCrossOffset: 320 } })
   const baseParts = buildAssemblyParts('rear_swingarm', swBase.params, false)
@@ -194,7 +250,7 @@ try {
 
   // Parametric node handles for a_arm: YZ-only (no X axis), independent base/pivot dragging & View integration
   const { objectHasNodeHandles, objectNodeHandles, applyObjectNodeDrag, projectDeltaOntoHandle } =
-    await server.ssrLoadModule('/src/objectHandles.ts')
+    await server.ssrLoadModule('/src/entities/project/geometry/objectHandles.ts')
   for (const side of [0, 1]) {
     const sign = side === 1 ? -1 : 1
     const baseArm = createSceneObject('a_arm', [], {

@@ -323,7 +323,8 @@ try {
   assert.equal(await gridBtn.getAttribute('aria-pressed'), 'true')
   await gridBtn.click()
   assert.equal(await gridBtn.getAttribute('aria-pressed'), 'false')
-  await key('h')
+  // H/Alt+H control item visibility (covered below), not the drawing grid.
+  await gridBtn.click()
   assert.equal(await gridBtn.getAttribute('aria-pressed'), 'true')
   await click('Стыки')
   await click('Вся рама · 2')
@@ -1725,15 +1726,21 @@ try {
   await page.getByTitle('К проектам').click()
   await click('Шаблоны')
   await page.waitForSelector('.cards .card')
-  assert.equal(await page.locator('.cards .card').count(), 3)
+  const templateNames = ['Arachnid 01', 'Sprint Kart', 'Cross Buggy', 'SpiderCarts Arachnid v1']
+  assert.deepEqual((await page.locator('.cards .card h3').allTextContents()).sort(), [...templateNames].sort())
   await click('Проекты')
-  for (const tplName of ['Arachnid 01', 'Sprint Kart', 'Cross Buggy']) {
+  for (const tplName of templateNames) {
     await click(tplName)
     await page.waitForSelector('.stage canvas')
     const tplJson = JSON.parse(await file('JSON'))
     assert.ok(tplJson.objects.length > 15, `${tplName} should include objects & primitives`)
     assert.ok(tplJson.parts.some((part) => Boolean(part.route)), `${tplName} should include routes`)
-    assert.ok(tplJson.pins.length >= 10, `${tplName} should include pinned nodes`)
+    if (tplName === 'SpiderCarts Arachnid v1') {
+      assert.equal(tplJson.measurements.length, 2, 'SpiderCarts should preserve both saved measurements')
+      assert.ok(tplJson.objects.some((obj) => obj.type === 'chain'), 'SpiderCarts should include its drive chain')
+    } else {
+      assert.ok(tplJson.pins.length >= 10, `${tplName} should include pinned nodes`)
+    }
     assert.ok(tplJson.joints.length >= 1, `${tplName} should include auto-joints`)
     assert.ok(Array.isArray(tplJson.links) && tplJson.links.length >= 2, `${tplName} should include auto-bound object links`)
     assert.ok(tplJson.parts.some((part) => Boolean(part.mirror)), `${tplName} should include mirrored parts`)
@@ -1874,7 +1881,8 @@ try {
   assert.deepEqual(afterAssemblyJson.parts, beforeInspectJson.parts, 'Assembly mode must not mutate saved parts')
 
   // Hide selected with H and show all with Alt+H
-  const hiddenRow = page.locator('.tree .tree-item').first()
+  // A branch header selects its entire group; exercise the shortcut on a single part.
+  const hiddenRow = page.locator('.tree .leaves .tree-item').first()
   await hiddenRow.click()
   await key('h')
   assert.equal(await page.locator('.tree .invisible-part').count(), 1, 'Pressing H should hide selected item')

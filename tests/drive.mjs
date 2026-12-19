@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'vite'
@@ -7,6 +8,7 @@ import { setOC, measureVolume } from 'replicad'
 
 const server = await createServer({
   configFile: false,
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 })
@@ -15,13 +17,13 @@ try {
     createSceneObject: make,
     objectSnapPoints,
     validateObjectParams,
-  } = await server.ssrLoadModule('/src/sceneObjects.ts')
+  } = await server.ssrLoadModule('/src/entities/project/catalog/sceneObjects.ts')
   const { chainEnds, fitChain, syncDrive, wheelDiameter, driveTarget } =
-    await server.ssrLoadModule('/src/driveLinks.ts')
+    await server.ssrLoadModule('/src/entities/project/model/driveLinks.ts')
   const { chainMesh, chainPath, sprocketMesh, outerFactor, centers } =
-    await server.ssrLoadModule('/src/drive.ts')
-  const { autoBindObjectLinks, syncObjectLinks } = await server.ssrLoadModule('/src/objectLinks.ts')
-  const { View } = await server.ssrLoadModule('/src/view.ts')
+    await server.ssrLoadModule('/src/entities/project/catalog/drive.ts')
+  const { autoBindObjectLinks, syncObjectLinks } = await server.ssrLoadModule('/src/entities/project/model/objectLinks.ts')
+  const { View } = await server.ssrLoadModule('/src/widgets/editor/lib/view.ts')
   const near = (a, b) => assert.ok(Math.abs(a - b) < 0.001, a + ' != ' + b)
   const snap = (o, label) => objectSnapPoints(o).find((s) => s.label === label).point
   const cvt = make('gearbox', [], {
@@ -116,9 +118,9 @@ try {
   }
   if (process.argv[2]) {
     const { solveSuspensionKinematics, defaultKinematicsConfig } =
-      await server.ssrLoadModule('/src/inspection.ts')
-    const { parseProject } = await server.ssrLoadModule('/src/model.ts')
-    const { objectQuaternion } = await server.ssrLoadModule('/src/sceneObjects.ts')
+      await server.ssrLoadModule('/src/features/inspect-project/model/inspection.ts')
+    const { parseProject } = await server.ssrLoadModule('/src/entities/project/model/model.ts')
+    const { objectQuaternion } = await server.ssrLoadModule('/src/entities/project/catalog/sceneObjects.ts')
     const project = parseProject(await readFile(process.argv[2], 'utf8'))
     const orig = project.objects.find((o) => o.type === 'chain')
     let clearance = Infinity
@@ -164,7 +166,7 @@ try {
     console.log('IFS drive through suspension travel OK', chainPath(orig.params).count, 'links')
   }
   setOC(await init())
-  const { buildSceneObjectCad } = await server.ssrLoadModule('/src/cad.ts')
+  const { buildSceneObjectCad } = await server.ssrLoadModule('/src/features/manufacturing/worker/cad.ts')
   for (const obj of [star, loop, axle]) {
     const solid = buildSceneObjectCad(obj)
     assert.ok(measureVolume(solid) > 0)

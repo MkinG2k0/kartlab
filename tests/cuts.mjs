@@ -29,12 +29,13 @@ try {
   const roundLine = { ...line, round: true }
   const roundJoint = { ...project, parts: [roundHost, line], joints: [{ mode: 'auto', gap: 0.5 }] }
   const results = await page.evaluate(async (projects) => {
-    const { computeCad } = await import('/src/cadClient.ts')
-    const { buildProjectReport, cutEdgeSizes, formatCutAngle, reportJointProject } = await import('/src/report.ts')
+    const { computeCad } = await import('/src/features/manufacturing/worker/cadClient.ts')
+    const { buildProjectReport, cutEdgeSizes, formatCutAngle } = await import('/src/features/manufacturing/model/report.ts')
+    const { cutPlanInputs } = await import('/src/features/manufacturing/model/cutPlanning.ts')
     const reports = []
     for (const project of projects) {
-      const { parts, joints } = reportJointProject(project)
-      const cad = await computeCad(parts, joints, false, undefined, undefined, undefined, [], true)
+      const { contextParts, rules } = cutPlanInputs(project, 'suggested')
+      const cad = await computeCad(contextParts, rules, false, undefined, undefined, undefined, [], true)
       const report = buildProjectReport(project, 10, cad.meshes)
       reports.push({
         warnings: cad.warnings,
@@ -80,8 +81,66 @@ try {
     assert.deepEqual(piece.angles, ['90°', '90°'])
   }
 
+  const fiveTubes = JSON.parse(await readFile(new URL('../docs/five-tubes.kart.json', import.meta.url), 'utf8'))
+  const fiveTubesWithoutRules = { ...fiveTubes, joints: [] }
+  const planning = await page.evaluate(async ({ fiveTubesWithoutRules, roundJoint }) => {
+    const { cutPlanInputs, prepareCutPlan } = await import('/src/features/manufacturing/model/cutPlanning.ts')
+    const { buildProjectReport } = await import('/src/features/manufacturing/model/report.ts')
+    const { computeCad } = await import('/src/features/manufacturing/worker/cadClient.ts')
+    const { parseProject } = await import('/src/entities/project/model/model.ts')
+    const snapshot = (p, mode) => {
+      const { plan: { count, mitres, notches }, contextParts, outputParts } = prepareCutPlan(cutPlanInputs(p, mode))
+      return { context: contextParts.length, output: outputParts.length, count, mitres, notches }
+    }
+    const five = parseProject(JSON.stringify(fiveTubesWithoutRules))
+    const { initialize, write } = await import('/src/entities/project/repository/storage.ts')
+    await initialize()
+    await write(five)
+    const hiddenHost = { ...roundJoint, parts: [{ ...roundJoint.parts[0], hidden: true }, roundJoint.parts[1]] }
+    const authored = cutPlanInputs(hiddenHost, 'authored')
+    const ids = new Set(authored.outputParts.map(({ id }) => id))
+    const cad = await computeCad(authored.contextParts, authored.rules, false, undefined, undefined, ids, [], true)
+    const exact = buildProjectReport(hiddenHost, 10, cad.meshes, 'authored')
+    const suggested = buildProjectReport(hiddenHost)
+    const part = exact.parts[0]
+    return {
+      fiveId: five.id,
+      withoutRules: [snapshot(five, 'authored'), snapshot(five, 'suggested')],
+      hiddenHost: [snapshot(hiddenHost, 'authored'), snapshot(hiddenHost, 'suggested')],
+      cadWarnings: cad.warnings,
+      authored: { mode: exact.cutPlanningMode, id: part.id, end: part.pieces[0].end.kind, depth: part.pieces[0].end.contour?.depth },
+      suggested: { mode: suggested.cutPlanningMode, end: suggested.parts[0].pieces[0].end.kind },
+    }
+  }, { fiveTubesWithoutRules, roundJoint })
+  assert.deepEqual(planning.withoutRules, [
+    { context: 5, output: 5, count: 0, mitres: 0, notches: 0 },
+    { context: 5, output: 5, count: 1, mitres: 1, notches: 3 },
+  ])
+  assert.deepEqual(planning.hiddenHost, [
+    { context: 2, output: 1, count: 1, mitres: 0, notches: 1 },
+    { context: 1, output: 1, count: 0, mitres: 0, notches: 0 },
+  ])
+  assert.deepEqual(planning.cadWarnings, [])
+  assert.equal(planning.authored.mode, 'authored')
+  assert.equal(planning.authored.id, 'line')
+  assert.equal(planning.authored.end, 'notch')
+  assert.ok(planning.authored.depth > 0)
+  assert.deepEqual(planning.suggested, { mode: 'suggested', end: 'square' })
+
+  await page.goto(origin + '?mcpPort=0#' + planning.fiveId + '/report')
+  await page.reload()
+  const cutMode = page.getByLabel('Схема стыков', { exact: true })
+  await cutMode.waitFor()
+  assert.equal(await cutMode.inputValue(), 'suggested')
+  await page.getByText('Автопредложение по видимым трубам.', { exact: false }).waitFor()
+  const angledCuts = page.locator('.report-card').filter({ hasText: 'Угловые и фигурные резы' }).locator('strong')
+  assert.ok(Number(await angledCuts.textContent()) > 0)
+  await cutMode.selectOption('authored')
+  await page.getByText('Как в STEP: используются только сохранённые правила.', { exact: false }).waitFor()
+  assert.equal(await angledCuts.textContent(), '0')
+
   await page.evaluate(async (project) => {
-    const { initialize, write } = await import('/src/storage.ts')
+    const { initialize, write } = await import('/src/entities/project/repository/storage.ts')
     await initialize()
     await write(project)
   }, roundJoint)
@@ -93,7 +152,7 @@ try {
   const reportText = await page.locator('.report-main').innerText()
   assert.doesNotMatch(reportText, /\d[,.]\d{2,}/)
   const exported = await page.evaluate(async (project) => {
-    const { buildProjectReport, reportToCsv, reportToText } = await import('/src/report.ts')
+    const { buildProjectReport, reportToCsv, reportToText } = await import('/src/features/manufacturing/model/report.ts')
     const r = buildProjectReport(project, 10)
     return { text: reportToText(project, r), csv: reportToCsv(r) }
   }, roundJoint)
@@ -121,7 +180,7 @@ try {
   assert.match(svg, /Грань 4/)
   assert.match(svg, /h50/)
   assert.match(svg, /Печать 100 %/)
-  console.log('Карта резки: плоский двойной скос, обычный рез, четыре типа врезки и скачивание SVG 1:1 проверены')
+  console.log('Карта резки: режимы стыков, скрытый резак, двойной скос, четыре типа врезки и SVG 1:1 проверены')
 } finally {
   await browser?.close()
   await server.close()

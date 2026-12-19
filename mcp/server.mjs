@@ -406,6 +406,7 @@ const SERVER_INSTRUCTIONS = [
 
 const LINK_NODE = {type:'object', required:['kind','id','node'], properties:{
   kind:{type:'string',enum:['object','part']}, id:{type:'string'}, node:{type:['string','integer']},
+  snapId:{type:'string',description:'Stable custom-point identity returned by get_project; retain when replacing links.'},
 }}
 const TOOLS = [
   ...features,
@@ -526,6 +527,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         wastePct: { type: 'number', description: 'Waste allowance percentage (default 10)' },
+        cutPlanningMode: { type: 'string', enum: ['authored', 'suggested'], description: 'Saved joints as in STEP, or auto proposal from visible parts (default)' },
       },
     },
   },
