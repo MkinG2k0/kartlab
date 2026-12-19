@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { buildPlateMesh, plateCatalogEntry, validatePlateParams } from './plate'
+import { isPlateHoleField, mirrorPlateHoles, readPlateHoles, samePlateHoles } from './plateHoles'
 import { previewPose, snapGroup, wishbonePoseAt } from '../geometry/suspension'
 import {
   ASSEMBLY_TYPES,
@@ -189,27 +191,7 @@ export const PRIMITIVE_CATALOG: ObjectCatalogEntry[] = [
       },
     ],
   },
-  {
-    type: 'plate',
-    category: 'primitive',
-    label: 'Пластина',
-    shortDesc: 'Косынка, кронштейн, монтажная плита',
-    defaultName: 'Пластина',
-    defaultColor: '#78b9fa',
-    orientation: {
-      front: [1, 0, 0],
-      up: [0, 0, 1],
-      summary: 'Пластина в плоскости XY, толщина по Z (для вертикального щита поверните Y+90°)',
-    },
-    defaults: { w: 160, d: 100, thickness: 6, cornerRadius: 8, holeDiameter: 0 },
-    fields: [
-      { key: 'w', label: 'Ширина X', unit: 'мм', min: 1, max: 10000, sliderMin: 20, sliderMax: 1000, step: 5 },
-      { key: 'd', label: 'Длина Y', unit: 'мм', min: 1, max: 10000, sliderMin: 20, sliderMax: 1000, step: 5 },
-      { key: 'thickness', label: 'Толщина Z', unit: 'мм', min: 0.5, max: 2000, sliderMin: 1, sliderMax: 60, step: 0.5 },
-      { key: 'cornerRadius', label: 'Скругление углов', unit: 'мм', min: 0, max: 2000, sliderMin: 0, sliderMax: 120, step: 1 },
-      { key: 'holeDiameter', label: 'Отверстие Ø', unit: 'мм', min: 0, max: 9999, sliderMin: 0, sliderMax: 400, step: 2 },
-    ],
-  },
+  plateCatalogEntry,
 ]
 
 export const OBJECT_CATALOG: ObjectCatalogEntry[] = ASSEMBLY_CATALOG
@@ -284,15 +266,9 @@ export function validateObjectParams(
   const entry = getCatalogEntry(type)
   for (const field of entry.fields) {
     const raw = params[field.key]
-    const val =
-      raw === undefined &&
-      type === 'a_arm' &&
-      (field.key === 'upperMountDepth' ||
-        field.key === 'upperMountOffsetY' ||
-        field.key === 'knuckleHeight' ||
-        field.key === 'knuckleDeltaY')
-        ? (entry.defaults[field.key] ?? 0)
-        : raw
+    const optionalLegacyField = type === 'plate' && isPlateHoleField(field.key) ||
+      type === 'a_arm' && ['upperMountDepth', 'upperMountOffsetY', 'knuckleHeight', 'knuckleDeltaY'].includes(field.key)
+    const val = raw === undefined && optionalLegacyField ? (entry.defaults[field.key] ?? 0) : raw
     if (typeof val !== 'number' || !Number.isFinite(val)) {
       return `Укажите корректное число для поля «${field.label}»`
     }
@@ -325,13 +301,7 @@ export function validateObjectParams(
       return 'Отверстие слишком велико для выбранного размера призмы'
     }
   } else if (type === 'plate') {
-    const minSide = Math.min(params.w, params.d)
-    if (params.cornerRadius > minSide / 2 - 0.1) {
-      return 'Радиус скругления должен быть меньше половины меньшей стороны'
-    }
-    if (params.holeDiameter > 0 && params.holeDiameter > minSide - 1) {
-      return 'Диаметр отверстия должен быть минимум на 1 мм меньше стороны пластины'
-    }
+    return validatePlateParams(params)
   } else if (ASSEMBLY_TYPES.includes(type as AssemblyType)) {
     return validateAssemblyParams(type as AssemblyType, params)
   }
@@ -705,7 +675,15 @@ export function objectSnapPoints(obj: SceneObject, parts?: Part[]): ObjectSnapPo
   if (obj.type === 'box') halfZ = p.h / 2
   else if (obj.type === 'cylinder' || obj.type === 'cone' || obj.type === 'prism') halfZ = p.height / 2
   else if (obj.type === 'capsule') halfZ = p.length / 2
-  else if (obj.type === 'plate') halfZ = p.thickness / 2
+  else if (obj.type === 'plate') {
+    halfZ = p.thickness / 2
+    for (const { slot, x, y } of readPlateHoles(p)) {
+      if (slot) pts.push({
+        point: center.clone().add(new T.Vector3(x, y, 0).applyQuaternion(q)),
+        label: 'Отверстие ' + slot,
+      })
+    }
+  }
   if (halfZ > 0) {
     const zAxis = objectBasis(obj)[2]
     pts.push(
@@ -828,21 +806,8 @@ export function buildPrimitiveGeometry(
       geometry.translate(0, 0, -p.height / 2)
       return { geometry, showEdges: true, edgeAngle: 35 }
     }
-    case 'plate': {
-      const shape = roundedRectShape(p.w, p.d, p.cornerRadius)
-      if (p.holeDiameter > 0) {
-        const hole = new T.Path()
-        hole.absarc(0, 0, p.holeDiameter / 2, 0, Math.PI * 2, true)
-        shape.holes.push(hole)
-      }
-      const geometry = new T.ExtrudeGeometry(shape, {
-        depth: p.thickness,
-        bevelEnabled: false,
-        curveSegments: fine ? 24 : 14,
-      })
-      geometry.translate(0, 0, -p.thickness / 2)
-      return { geometry, showEdges: true, edgeAngle: 35 }
-    }
+    case 'plate':
+      return buildPlateMesh(roundedRectShape(p.w, p.d, p.cornerRadius), p, fine)
   }
 }
 
@@ -1005,6 +970,7 @@ export function mirrorObjectGeometry(obj: SceneObject, axis: 0 | 1 | 2, origin: 
   const rot = quaternionToRot(new T.Quaternion().setFromRotationMatrix(mirroredMat))
 
   const params = { ...obj.params }
+  if (obj.type === 'plate') mirrorPlateHoles(params, axis)
   if (obj.type === 'wheel' && axis === 1 && params.offset) params.offset *= -1
   if (obj.type === 'a_arm' && axis === 1) {
     params.side = params.side === 1 ? 0 : 1
@@ -1049,7 +1015,8 @@ export function mirrorSceneObject(obj: SceneObject, axis: 0 | 1 | 2, origin: Coo
     ((geom.customMirrorFlip?.[0] ?? false) === (obj.customMirrorFlip?.[0] ?? false) &&
       (geom.customMirrorFlip?.[1] ?? false) === (obj.customMirrorFlip?.[1] ?? false) &&
       (geom.customMirrorFlip?.[2] ?? false) === (obj.customMirrorFlip?.[2] ?? false))
-  if (samePos && sameRot && sameSide && sameFlip) return null
+  const sameHoles = obj.type !== 'plate' || samePlateHoles(obj.params, geom.params)
+  if (samePos && sameRot && sameSide && sameFlip && sameHoles) return null
   return {
     ...obj,
     ...geom,

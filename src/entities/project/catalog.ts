@@ -64,3 +64,5 @@ export {
   transformSceneObjects,
   validateObjectParams,
 } from './catalog/sceneObjects'
+
+export { plateHoleSlots, readPlateHoles } from './catalog/plateHoles'
