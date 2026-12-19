@@ -34,8 +34,7 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.ed-head > div > i,
-.tools:after {
+.ed-head > div > i {
   content: '';
   height: 23px;
   width: 1px;
@@ -78,16 +77,27 @@
   width: 15px;
 }
 .toolbar {
-  height: 54px;
+  height: 62px;
+}
+.toolbar > .icon {
+  flex-shrink: 0;
 }
 .scrollbar {
   min-width: 0;
   overflow: auto;
   scrollbar-width: none;
 }
-.tools {
-  gap: 4px;
-  flex-shrink: 0;
+.tools + .tools,
+.toolbar > .tools {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 10px;
+}
+.toolbar-group-label {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  line-height: 14px;
 }
 .tools button,
 .view-buttons button {
@@ -111,8 +121,20 @@
   color: var(--yellow);
   background: #ffca281a;
 }
-.tools:last-child:after {
-  display: none;
+.tools button:focus-visible {
+  outline: 1px solid var(--yellow);
+  outline-offset: -2px;
+}
+.toolbar-settings {
+  inset-inline-end: 48px;
+  background: var(--panel);
+  border-color: var(--line);
+}
+.toolbar-settings button {
+  justify-content: flex-start;
+}
+.toolbar-settings-indicator {
+  background: var(--yellow);
 }
 .editor .enabled {
   color: var(--yellow);
@@ -1020,10 +1042,6 @@
   pointer-events: none;
   font-style: normal;
 }
-.tools .number {
-  margin-left: 8px;
-}
-.tools .number input,
 .stage-top .number input {
   width: 90px;
   padding-block: 5px;
@@ -1182,9 +1200,6 @@
   flex: 1;
 }
 @media (max-width: 1250px) {
-  .tools:nth-child(2) span {
-    display: none;
-  }
   .ed-head,
   .toolbar {
     padding-inline: 9px;
@@ -1201,18 +1216,14 @@
   .panel-resizer-left {
     display: none;
   }
-  .tools:nth-child(3) span,
   .save-status {
     display: none;
   }
-  .tools button {
-    padding-inline: 8px;
-  }
-  .tools .number span {
+  .tools > div > button > span {
     display: none;
   }
-  .tools:after {
-    margin: 0 3px;
+  .tools > div > button {
+    padding-inline: 8px;
   }
 }
 @media (max-width: 760px) {
@@ -1229,7 +1240,6 @@
   .ed-head > div > i,
   .ed-head .shortcuts,
   .ed-head .measure-mode-label,
-  .tools span,
   .ed-foot > span:nth-child(2) {
     display: none;
   }
@@ -1251,7 +1261,14 @@
     width: 28px;
   }
   .toolbar {
-    height: 46px;
+    height: 55px;
+  }
+  .toolbar .scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: #3a414c transparent;
+  }
+  .toolbar-settings {
+    inset-inline-end: 12px;
   }
   .stage-top {
     left: 8px;
