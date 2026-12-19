@@ -39,11 +39,14 @@ export function PartNodeEditingInspector({
         {cornerDraft ? (
           <CornerDraftInspector {...cornerDraft} />
         ) : moveTarget === 'node' && activeNodeList.length > 1 ? (
-          <SelectedKnotsInspector
-            {...knotPoints}
-            setSelectedKnotsSmooth={setSelectedKnotsSmooth}
-            removeNode={topology.removeNode}
-          />
+          <>
+            {alignment && <NodeAlignmentControl {...alignment} />}
+            <SelectedKnotsInspector
+              {...knotPoints}
+              setSelectedKnotsSmooth={setSelectedKnotsSmooth}
+              removeNode={topology.removeNode}
+            />
+          </>
         ) : (
           <>
             <ActiveKnotInspector
