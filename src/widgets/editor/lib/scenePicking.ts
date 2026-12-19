@@ -1,5 +1,6 @@
 import { MathUtils, Mesh, type Object3D, type Raycaster, type Vector2, type Vector3 } from 'three'
-import { chainCircle, controls, vec, type Part, type SceneObject } from '@/entities/project'
+import { chainCircle, controls, vec, type Part, type PinRef, type SceneObject } from '@/entities/project'
+import { nodeAlignmentAnchors } from '@/features/edit-project'
 
 type Screen = (point: Vector3) => Vector2
 
@@ -20,6 +21,30 @@ export function sceneItemAtRay(
   const mesh = meshItemAtRay(ray, root)
   if (priority === 'mesh' && mesh !== undefined) return mesh
   return guide?.()?.id ?? mesh
+}
+
+export function alignmentAnchorAt(
+  parts: Part[],
+  cursor: Vector2,
+  screen: Screen,
+  depth: (point: Vector3) => number,
+) {
+  let nearest: { ref: PinRef; point: Vector3 } | undefined
+  let bestDistance = 13
+  let bestDepth = Infinity
+  for (const part of parts) {
+    for (const index of nodeAlignmentAnchors(part)) {
+      const point = vec(part.pts[index])
+      const distance = screen(point).distanceTo(cursor)
+      if (distance > bestDistance) continue
+      const z = depth(point)
+      if (z < -1 || z > 1 || (distance === bestDistance && z >= bestDepth)) continue
+      nearest = { ref: { part: part.id, index }, point }
+      bestDistance = distance
+      bestDepth = z
+    }
+  }
+  return nearest
 }
 
 export function partControlAt(part: Part, cursor: Vector2, screen: Screen) {

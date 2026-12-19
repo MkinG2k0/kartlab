@@ -1,4 +1,6 @@
 import {
+  alignPartNode,
+  nodeAlignmentAnchors,
   changeVisibility,
   closePathNodes,
   createDrawnPart,
@@ -41,6 +43,7 @@ import { PinInspectorActions } from './inspector/PinInspectorActions'
 import { SelectedKnotsInspector } from './inspector/SelectedKnotsInspector'
 import { CurvePointsInspector } from './inspector/CurvePointsInspector'
 import { ActiveKnotInspector } from './inspector/ActiveKnotInspector'
+import { NodeAlignmentControl } from './inspector/NodeAlignmentControl'
 import { PartLengthField } from './inspector/PartLengthField'
 import { PenGuide } from './inspector/PenGuide'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -84,6 +87,7 @@ import {
   type ObjectLinkNode,
   type Part,
   type PinGroup,
+  type PinRef,
   type Profile,
   type Project,
   type SceneObject,
@@ -283,6 +287,7 @@ export default function Editor({
   const [continueFromStart, setContinueFromStart] = useState(false)
   const [symmetry, setSymmetry] = useState<Symmetry>({ enabled: false, axis: 1, origin: [0, 0, 0] })
   const [pickMode, setPickMode] = useState<EditorPickMode>('')
+  const [nodeAlignment, setNodeAlignment] = useState<{ plane: Plane; source: PinRef; revision: number }>()
   const [gizmoSpace, setGizmoSpace] = useState<GizmoSpace>('world')
   const [moveTarget, setMoveTarget] = useState<MoveTarget>('part')
   const [refEdgeName, setRefEdgeName] = useState('')
@@ -444,6 +449,21 @@ export default function Editor({
     return new Set(valid.length ? valid : [active])
   }, [selectedNodes, single, active])
   const activeNodeList = useMemo(() => [...activeNodeSet].sort((a, b) => a - b), [activeNodeSet])
+  const canAlignNode = Boolean(
+    single && tool === 'select' && moveTarget === 'node' && activeNodeList.length === 1 &&
+      nodeAlignmentAnchors(single).includes(active) && !assemblyOpen && !inspectOpen && !measureMode &&
+      !tx.kind && !rotation && !noGL,
+  )
+  const activeAlignment =
+    pickMode === 'alignNode' && canAlignNode && nodeAlignment &&
+      nodeAlignment.source.part === single?.id && nodeAlignment.source.index === active &&
+      nodeAlignment.revision === p.date
+      ? nodeAlignment
+      : undefined
+  const scenePickMode = pickMode === 'alignNode' && !activeAlignment ? '' : pickMode
+  useEffect(() => {
+    if (pickMode === 'alignNode' && !activeAlignment) setPickMode('')
+  }, [pickMode, activeAlignment])
   const knot = single?.knots?.[active]
   const nodeCoord = single ? single.pts[active] : undefined
   const coincident = single && nodeCoord ? coincidentNodes(p.parts, nodeCoord) : []
@@ -479,6 +499,30 @@ export default function Editor({
     warn(text)
     timeout.current = window.setTimeout(() => warn(''), 3400)
   }
+  function startAlignment(plane: Plane) {
+    if (!canAlignNode || !single) return
+    viewport.current?.clear()
+    setNodeAlignment({ plane, source: { part: single.id, index: active }, revision: p.date })
+    setPickMode('alignNode')
+  }
+  function cancelAlignment() {
+    setPickMode('')
+  }
+  function applyAlignment(target: PinRef) {
+    if (!activeAlignment) return
+    const { source, plane } = activeAlignment
+    try {
+      const change = alignPartNode(p, objects, source, target, plane)
+      if (change) tx.commit(change)
+      cancelAlignment()
+      message(change ? 'Узел выровнен · ' + plane : 'Узлы уже на одной плоскости · ' + plane)
+    } catch (error) {
+      message(error instanceof Error ? error.message : 'Не удалось выровнять узел')
+    }
+  }
+  const nodeAlignmentControl = canAlignNode && (
+    <NodeAlignmentControl plane={activeAlignment?.plane} start={startAlignment} cancel={cancelAlignment} />
+  )
   function saveSelectionAsObject(name?: string) {
     if (tx.kind) return message('Сначала примените или отмените предварительное изменение')
     if (selectedObjs.some((object) => object.type === 'custom' ||
@@ -1034,7 +1078,7 @@ export default function Editor({
     placing,
     placingTwoPoint,
     symmetry,
-    pickMode,
+    pickMode: scenePickMode,
     gizmoSpace,
     moveTarget,
     pins: p.pins ?? EMPTY_PINS,
@@ -1136,6 +1180,7 @@ export default function Editor({
       commit(result.change)
       message(result.notice)
     },
+    onAlignmentPick: applyAlignment,
     onPickCancel: () => setPickMode(''),
   }
   useEditorViewport(canvas, viewport, state, () => setNoGL(true), () => clearTimeout(timeout.current))
@@ -1148,7 +1193,7 @@ export default function Editor({
     modalOpen: Boolean(modal),
     draftKind: tx.kind,
     measureMode,
-    hasPickMode: Boolean(pickMode),
+    hasPickMode: Boolean(scenePickMode),
     hasFilletDraft: Boolean(filletDraft),
     inspectOpen,
     rotating: Boolean(rotation),
@@ -1782,7 +1827,7 @@ export default function Editor({
             />
           ) : (
             <>
-              {!assemblyOpen && sel.size > 0 && tool === 'select' && !pickMode && (
+              {!assemblyOpen && sel.size > 0 && tool === 'select' && !scenePickMode && (
                 <EditorMoveControls
                   gizmoSpace={gizmoSpace}
                   setGizmoSpace={setGizmoSpace}
@@ -1799,7 +1844,9 @@ export default function Editor({
               )}
               {!inspectOpen && (
                 <EditorStageHint
-                  pickMode={pickMode}
+                  pickMode={scenePickMode}
+                  alignmentPlane={activeAlignment?.plane}
+                  cancelAlignment={cancelAlignment}
                   status={status}
                   tool={tool}
                   pendingRouteName={pendingRoute?.name}
@@ -2242,6 +2289,7 @@ export default function Editor({
                               editExistingCorner={editExistingCorner}
                               restoreExistingCorner={restoreExistingCorner}
                             />
+                            {nodeAlignmentControl}
                             {filletTarget && renderFilletButton(filletTarget)}
                             {(knot.in || knot.out) && (
                               <p>Потяните жёлтый маркер. С Alt направляющие двигаются независимо.</p>
@@ -2297,6 +2345,7 @@ export default function Editor({
                           begin={(rotate) => viewport.current?.begin(rotate)}
                           moveTarget={moveTarget}
                         />
+                        {nodeAlignmentControl}
                         <PinInspectorActions
                           pinSize={activePin?.nodes.length}
                           canBind={canBindNode}
