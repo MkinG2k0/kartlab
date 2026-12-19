@@ -22,6 +22,8 @@ select {
   font: inherit;
 }
 button {
+  -webkit-user-select: none;
+  user-select: none;
   transition:
     background 0.14s,
     color 0.14s,

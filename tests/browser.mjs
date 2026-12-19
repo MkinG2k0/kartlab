@@ -299,12 +299,8 @@ try {
   await field('Зазор, мм').fill('0,5')
   await click('Закрыть свободные торцы')
   await page.locator('.joint-dialog .primary').click()
-  const ready = () =>
-    page.waitForFunction(
-      () => document.querySelector('.joint-state')?.textContent.includes('Стыки · 1'),
-      null,
-      { timeout: 30000 },
-    )
+  const jointStatus = toolbar.locator('.toolbar-settings [role="status"]')
+  const ready = () => jointStatus.filter({ hasText: /Стыки · 1(?:\s|$)/ }).waitFor({ state: 'attached', timeout: 30000 })
   await ready()
   const jointProject = JSON.parse(await file('JSON'))
   assert.deepEqual(jointProject.parts, original)
@@ -317,7 +313,7 @@ try {
   const effectiveLength = Math.abs(mainStart[0] - mainEnd[0]) + branch * (1 - 15.5 / Math.abs(c[1] - d[1]))
   assert.ok(Math.abs(measureVolume(tee) - (224 * effectiveLength + 3 * 26 ** 2 * 2)) < 0.001)
   await key('Control+z')
-  assert.equal(await page.locator('.joint-state').count(), 0)
+  assert.equal(await jointStatus.count(), 0)
   await click('Линия 2')
   await page.mouse.move(654, 462)
   await page.mouse.down()

@@ -207,16 +207,14 @@ export function EditorPartsTree({
     )
   }
 
-  let total: string
-  if (!selectedParts.length && selectedObjects.length > 0) {
-    if (selectedObjects.length === 1) {
-      const [x, y, z] = objectSize(selectedObjects[0], parts)
-      total = `${fmt(x, 1)} × ${fmt(y, 1)} × ${fmt(z, 1)} мм`
-    } else total = selectedObjects.length + ' элем.'
-  } else {
-    total =
-      fmt((selectedParts.length ? selectedParts : parts).reduce((sum, part) => sum + partLength(part), 0)) +
-      ' мм'
+  let selectionSummary: string | null = null
+  if (selectedParts.length) {
+    selectionSummary = fmt(selectedParts.reduce((sum, part) => sum + partLength(part), 0)) + ' мм'
+  } else if (selectedObjects.length === 1) {
+    const [x, y, z] = objectSize(selectedObjects[0], parts)
+    selectionSummary = `${fmt(x, 1)} × ${fmt(y, 1)} × ${fmt(z, 1)} мм`
+  } else if (selectedObjects.length > 1) {
+    selectionSummary = selectedObjects.length + ' элем.'
   }
 
   return (
@@ -328,10 +326,12 @@ export function EditorPartsTree({
           </div>
         )}
       </div>
-      <div className="tree-total">
-        <span>{selected.size ? 'Выбрано · ' + selected.size : 'Общая длина'}</span>
-        <b>{total}</b>
-      </div>
+      {selected.size > 0 && (
+        <div className="tree-total">
+          <span>Выбрано · {selected.size}</span>
+          {selectionSummary !== null && <b>{selectionSummary}</b>}
+        </div>
+      )}
     </div>
   )
 }

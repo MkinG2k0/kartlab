@@ -17,7 +17,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import type { Settings, Tool } from '../lib/view'
-import { EditorToolbarSettings } from './EditorToolbarSettings'
+import { EditorToolbarSettings, type EditorJointStatus } from './EditorToolbarSettings'
 
 const drawingTools = [
   { key: 'select', label: 'Выбор', shortcut: 'V', Icon: MousePointer2 },
@@ -27,7 +27,7 @@ const drawingTools = [
   { key: 'measure', label: 'Замер', shortcut: 'M', Icon: Ruler },
 ] as const
 
-type GridSettings = Pick<Settings, 'grid' | 'lines' | 'snap' | 'step'>
+type GridSettings = Pick<Settings, 'grid' | 'lines' | 'snap' | 'step' | 'plane' | 'height'>
 
 type Props = {
   hidden: boolean
@@ -50,7 +50,7 @@ type Props = {
   symmetric: boolean
   toggleSymmetry: () => void
   hasAutoJoint: boolean
-  hasJoints: boolean
+  jointStatus?: EditorJointStatus
   toggleAutoJoint: () => void
   openJoints: () => void
 }
@@ -58,9 +58,6 @@ type Props = {
 function Tools({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="tools grid shrink-0" role="group" aria-label={label}>
-      <div className="toolbar-group-label px-2" aria-hidden="true">
-        {label}
-      </div>
       <div className="flex items-center gap-1">{children}</div>
     </div>
   )
@@ -87,7 +84,7 @@ export function EditorToolbar({
   symmetric,
   toggleSymmetry,
   hasAutoJoint,
-  hasJoints,
+  jointStatus,
   toggleAutoJoint,
   openJoints,
 }: Props) {
@@ -191,8 +188,9 @@ export function EditorToolbar({
             settings={settings}
             setLines={(lines) => axisSettings({ lines })}
             setStep={(step) => axisSettings({ step })}
+            setHeight={(height) => axisSettings({ height })}
             hasAutoJoint={hasAutoJoint}
-            hasJoints={hasJoints}
+            jointStatus={jointStatus}
             toggleAutoJoint={toggleAutoJoint}
             openJoints={openJoints}
           />

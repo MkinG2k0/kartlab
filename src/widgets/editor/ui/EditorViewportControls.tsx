@@ -1,7 +1,7 @@
 import { Box, Focus, Grid2X2 } from 'lucide-react'
-import { axes, normal, planes, type Plane } from '@/shared/lib/viewport'
+import { planes, type Plane } from '@/shared/lib/viewport'
 import type { Settings } from '../lib/view'
-import { Num } from './EditorFields'
+import { EditorMeasurementViewSettings } from './EditorToolbarSettings'
 
 type ViewSettings = Pick<Settings, 'plane' | 'height' | 'grid'>
 
@@ -10,7 +10,7 @@ type Props = {
   axisSettings: (change: Partial<ViewSettings>) => void
   orient: (plane: Plane | '3D') => void
   frameSelection: () => void
-  showHeight: boolean
+  showMeasurementSettings: boolean
 }
 
 export function EditorViewportControls({
@@ -18,7 +18,7 @@ export function EditorViewportControls({
   axisSettings,
   orient,
   frameSelection,
-  showHeight,
+  showMeasurementSettings,
 }: Props) {
   return (
     <div className="stage-top">
@@ -50,15 +50,10 @@ export function EditorViewportControls({
         >
           <Grid2X2 />
         </button>
+        {showMeasurementSettings && (
+          <EditorMeasurementViewSettings settings={settings} setHeight={(height) => axisSettings({ height })} />
+        )}
       </div>
-      {showHeight && (
-        <Num
-          label={axes[normal(settings.plane)]}
-          value={settings.height}
-          set={(height) => axisSettings({ height })}
-          unit="мм"
-        />
-      )}
     </div>
   )
 }

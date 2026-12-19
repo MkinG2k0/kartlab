@@ -1,5 +1,4 @@
 import type { ReactNode, Ref } from 'react'
-import { LoaderCircle, Scissors, TriangleAlert } from 'lucide-react'
 
 type Props = {
   canvas: Ref<HTMLCanvasElement>
@@ -22,44 +21,4 @@ export function EditorViewport({ canvas, inspecting, showLines, children }: Prop
 
 export function EditorNoWebGLNotice() {
   return <div className="no-gl">Для 3D нужен WebGL 2. Включите аппаратное ускорение браузера.</div>
-}
-
-type JointStatusProps = {
-  warnings: number
-  pending: boolean
-  progress: number
-  joints: number
-  caps: number
-  openJoints: () => void
-}
-
-export function EditorJointStatus({
-  warnings,
-  pending,
-  progress,
-  joints,
-  caps,
-  openJoints,
-}: JointStatusProps) {
-  return (
-    <button className={'joint-state ' + (warnings ? 'warning' : '')} onClick={openJoints}>
-      {pending ? (
-        <>
-          <LoaderCircle className="animate-spin" />
-          Расчёт стыков · {progress}%
-        </>
-      ) : warnings ? (
-        <>
-          <TriangleAlert />
-          Проверьте стыки · {warnings}
-        </>
-      ) : (
-        <>
-          <Scissors />
-          Стыки · {joints}
-          {caps > 0 ? '　Заглушки · ' + caps : ''}
-        </>
-      )}
-    </button>
-  )
 }

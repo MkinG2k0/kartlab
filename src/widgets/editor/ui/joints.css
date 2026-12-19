@@ -107,29 +107,6 @@
 .ed-head .joint-tool:hover {
   background: #32363f;
 }
-.stage .joint-state {
-  position: absolute;
-  top: 62px;
-  left: 14px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 90%;
-  font-size: 12px;
-  color: #cbd2dc;
-  background: #202228f5;
-  border: 1px solid #434650;
-  border-radius: 7px;
-  padding: 6px 10px;
-}
-.stage .joint-state svg {
-  width: 15px;
-  height: 15px;
-  color: var(--yellow);
-}
-.stage .joint-state.warning {
-  color: #ffad98;
-}
 @media (max-width: 760px) {
   .ed-head .btn.joint-tool {
     margin: 0;
@@ -137,9 +114,6 @@
   }
   .ed-head .joint-tool span {
     display: none;
-  }
-  .stage .joint-state {
-    top: 85px;
   }
 }
 .joint-dialog .crossings {

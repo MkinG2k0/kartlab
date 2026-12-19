@@ -15,7 +15,7 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { fmt, type Project } from '@/entities/project'
+import { fmt, partLength, type Project } from '@/entities/project'
 import {
   buildProjectReport,
   cutProgressKeys,
@@ -115,6 +115,10 @@ export default function ReportPage({
   }
 
   const report = useMemo(() => buildProjectReport(project, wastePct, cad.cuts, cutMode), [project, wastePct, cad.cuts, cutMode])
+  const modelLengthMm = useMemo(
+    () => project.parts.reduce((sum, part) => sum + partLength(part), 0),
+    [project.parts],
+  )
   const waitingForMarking = cad.pending && cad.plan.notches > 0
   const progressKeys = useMemo(() => cutProgressKeys(report.parts, cutMode), [report.parts, cutMode])
   const reportFilename = project.name + (cutMode === 'authored' ? '_otchet_model' : '_otchet_predlozhenie')
@@ -456,6 +460,9 @@ export default function ReportPage({
           <div className="report-card accent">
             <span>Всего материала</span>
             <strong>{fmt(report.totalNetMm / 1000, 1)} м</strong>
+            <small title="Длина всех труб и трасс, включая скрытые, до подрезки">
+              Общая длина модели: {fmt(modelLengthMm)} мм
+            </small>
             <small>
               С запасом {wastePct}% по метражу: {fmt(report.totalWithWasteMm / 1000, 1)} м
             </small>

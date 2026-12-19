@@ -165,7 +165,7 @@ import { EditorHeader } from './EditorHeader'
 import { EditorStatusBar } from './EditorStatusBar'
 import { EditorToolbar } from './EditorToolbar'
 import { EditorViewportControls } from './EditorViewportControls'
-import { EditorViewport, EditorJointStatus, EditorNoWebGLNotice } from './EditorViewport'
+import { EditorViewport, EditorNoWebGLNotice } from './EditorViewport'
 import { EditorRotationPanel } from './EditorRotationPanel'
 import { EditorMoveControls } from './EditorMoveControls'
 import { EditorStageHint, type EditorPickMode } from './EditorStageHint'
@@ -1462,7 +1462,17 @@ export default function Editor({
           setSymmetry((prev) => ({ ...prev, enabled: !prev.enabled }))
         }}
         hasAutoJoint={hasAutoJoint}
-        hasJoints={Boolean(p.joints?.length)}
+        jointStatus={
+          p.joints?.length
+            ? {
+                warnings: cad.warnings.length,
+                pending: cad.pending,
+                progress: cad.progress,
+                joints: cad.plan.count,
+                caps: cad.plan.caps,
+              }
+            : undefined
+        }
         toggleAutoJoint={toggleAutoJoint}
         openJoints={() => open('joints')}
       />
@@ -1578,7 +1588,7 @@ export default function Editor({
             axisSettings={axisSettings}
             orient={(view) => viewport.current?.orient(view)}
             frameSelection={() => viewport.current?.frame(true)}
-            showHeight={!assemblyOpen}
+            showMeasurementSettings={Boolean(measureMode) && !assemblyOpen}
           />
           {pickMode === 'plateLines' && (
             <EditorScenePickNotice
@@ -1724,16 +1734,6 @@ export default function Editor({
               )}
             </EditorInspectionPanel>
           )}
-          {!assemblyOpen && !!p.joints?.length && (
-            <EditorJointStatus
-              warnings={cad.warnings.length}
-              pending={cad.pending}
-              progress={cad.progress}
-              joints={cad.plan.count}
-              caps={cad.plan.caps}
-              openJoints={() => open('joints')}
-            />
-          )}
           {note && <div className="toast warning">{note}</div>}
           {rotation ? (
             <EditorRotationPanel
@@ -1863,20 +1863,22 @@ export default function Editor({
               template.inspector
             ) : (
               <>
-                <header>
-                  <h2>
-                    {tool === 'pen'
-                      ? 'Перо'
-                      : tool === 'measure'
-                        ? 'Замер'
-                        : tool === 'place'
-                          ? 'Размещение'
-                          : sel.size
-                            ? 'Свойства'
-                            : 'Новая деталь'}
-                  </h2>
-                  <span>мм</span>
-                </header>
+                {(tool !== 'select' || sel.size > 0) && (
+                  <header>
+                    <h2>
+                      {tool === 'pen'
+                        ? 'Перо'
+                        : tool === 'measure'
+                          ? 'Замер'
+                          : tool === 'place'
+                            ? 'Размещение'
+                            : sel.size
+                              ? 'Свойства'
+                              : 'Новая деталь'}
+                    </h2>
+                    <span>мм</span>
+                  </header>
+                )}
                 {tool === 'measure' ? (
                   <section>
                     <h3>Расстояние между точками</h3>
