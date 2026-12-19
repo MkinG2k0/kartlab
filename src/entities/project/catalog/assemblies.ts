@@ -19,13 +19,13 @@ import { lightCatalogEntry, buildLightParts } from './assemblies/light'
 import { bracketCatalogEntry, buildBracketParts } from './assemblies/bracket'
 import { wishboneCatalogEntry, buildWishboneParts, armMountDepth } from './assemblies/wishbone'
 import { skidPlateCatalogEntry, buildSkidPlateParts } from './assemblies/skidPlate'
-import { rearAxleCatalogEntry, buildRearAxleParts } from './assemblies/rearAxle'
+import { rearAxleCatalogEntry, buildRearAxleParts, AXLE_BEARING_NODES, BEARING_END_MARGIN, axleBearingsEnabled, isAxleBearingNode } from './assemblies/rearAxle'
 import { rearSwingarmCatalogEntry, buildRearSwingarmParts, rearSwingarmLayout, rearSwingarmBushingSpacing } from './assemblies/rearSwingarm'
 import { pivotBushingCatalogEntry, buildPivotBushingParts, pivotBushingMetrics, pivotBushingMateMetrics } from './assemblies/pivotBushing'
 import { kartPedalCatalogEntry, buildKartPedalParts } from './assemblies/kartPedal'
 
 export type { ObjectCatalogEntry, ObjectOrientation, ParamDef, PartMeshSpec } from './assemblies/contracts'
-export { armMountDepth, pivotBushingMetrics, pivotBushingMateMetrics, rearSwingarmBushingSpacing, rearSwingarmLayout }
+export { armMountDepth, pivotBushingMetrics, pivotBushingMateMetrics, rearSwingarmBushingSpacing, rearSwingarmLayout, axleBearingsEnabled, isAxleBearingNode }
 
 export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
   wheelCatalogEntry,
@@ -95,8 +95,8 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
       return 'Звезда должна находиться в пределах длины вала'
     if (Math.abs(p.brakePos) > p.length / 2 - 20)
       return 'Тормозной диск должен находиться в пределах длины вала'
-    if (p.bearingSpan > p.length - 60)
-      return 'Разнос подшипников должен быть минимум на 60 мм меньше длины вала'
+    if ((p.bearingEnabled === 1 && p.bearingSpan <= 0) || (axleBearingsEnabled(p) && p.bearingSpan > p.length - BEARING_END_MARGIN))
+      return 'Укажите разнос подшипников больше нуля и минимум на 60 мм меньше длины вала'
     if (p.sprocketDiameter < p.shaftDiameter + 30)
       return 'Диаметр звезды должен быть минимум на 30 мм больше диаметра вала'
     if (p.discDiameter < p.shaftDiameter + 40)
@@ -192,7 +192,7 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
       const maxD = Math.max(
         p.sprocketDiameter,
         p.discDiameter + p.caliperSize * 0.42,
-        p.shaftDiameter + (p.bearingSpan > 0 ? 36 : 0),
+        p.shaftDiameter + (axleBearingsEnabled(p) ? 36 : 0),
       )
       return [maxD, p.length, maxD]
     }
@@ -439,10 +439,10 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
           label: 'Штуцер суппорта',
         },
       ]
-      if (p.bearingSpan > 0) {
+      if (axleBearingsEnabled(p)) {
         pts.push(
-          { offset: new T.Vector3(0, -p.bearingSpan / 2, 0), label: 'Подшипник левый' },
-          { offset: new T.Vector3(0, p.bearingSpan / 2, 0), label: 'Подшипник правый' },
+          { offset: new T.Vector3(0, -p.bearingSpan / 2, 0), label: AXLE_BEARING_NODES[0] },
+          { offset: new T.Vector3(0, p.bearingSpan / 2, 0), label: AXLE_BEARING_NODES[1] },
         )
       }
       return pts

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { centers } from '../catalog/drive'
+import { isAxleBearingNode } from '../catalog/assemblies/rearAxleBearings'
 import { syncDrive, driveTarget } from './driveLinks'
 import {
   anchorIndices,
@@ -189,7 +190,7 @@ export function resolveLinkNodePos(
     }
     const sp = objectSnapPoints(obj, parts).find((s) => s.label === end.node)
     if (sp) return sp.point.clone()
-    return obj.type === 'custom' ? null : vec(obj.pos)
+    return obj.type === 'custom' || (obj.type === 'rear_axle' && isAxleBearingNode(end.node)) ? null : vec(obj.pos)
   }
   const part = parts.find((p) => p.id === node.id)
   if (!part) return null
@@ -222,10 +223,10 @@ export function sanitizeObjectLinks(
     if (n.kind === 'object') {
       const o = objById.get(n.id)
       if (!o || typeof n.node !== 'string') return false
-      // A template can change or be temporarily unavailable. Preserve the
-      // endpoint; it can be inspected/unlinked and must never silently rebind.
+      // Preserve dormant endpoints by exact identity, never by fallback.
       if (o.type === 'custom') return n.snapId === undefined || isCustomSnapId(n.snapId)
-      return n.snapId === undefined && objectSnapPoints(o, parts).some((s) => s.label === n.node)
+      return n.snapId === undefined && ((o.type === 'rear_axle' && isAxleBearingNode(n.node)) ||
+        objectSnapPoints(o, parts).some((s) => s.label === n.node))
     }
     if (n.kind === 'part') {
       const pt = partById.get(n.id)
@@ -398,18 +399,18 @@ function samePartGeometry(a: Part, b: Part): boolean {
   return true
 }
 
-// An unresolved custom endpoint is kept in the project but does not behave as
-// a constraint. In particular it must not drag its former peer.
+// Dormant endpoints stay in the document but do not constrain geometry.
 export function activeObjectLinks(
   links: ObjectLink[] | undefined,
   objects: SceneObject[],
   parts: Part[],
 ): ObjectLink[] {
   if (!links?.length) return links ?? []
-  const customIds = new Set(objects.filter((o) => o.type === 'custom').map((o) => o.id))
-  if (!customIds.size) return links
-  const active = (node: ObjectLinkNode) => node.kind !== 'object' ||
-    !customIds.has(node.id) || resolveLinkNodePos(node, objects, parts) !== null
+  const dynamic = new Map(objects.filter((o) => o.type === 'custom' || o.type === 'rear_axle').map((o) => [o.id, o.type]))
+  if (!dynamic.size) return links
+  const active = (n: ObjectLinkNode) => n.kind !== 'object' ||
+    (dynamic.get(n.id) !== 'custom' && !(dynamic.get(n.id) === 'rear_axle' && isAxleBearingNode(n.node))) ||
+    resolveLinkNodePos(n, objects, parts) !== null
   return links.filter(({ a, b }) => active(a) && active(b))
 }
 
@@ -509,7 +510,6 @@ export function syncObjectLinks(
         if (!dstEntry || dstEntry.o.sourcePartIds?.length) continue
         if ([dstEntry.o.type, curById.get(srcId)?.o.type].some(t => t === 'chain' || t === 'sprocket')) continue
 
-        const curAll = curObjs
         if (dstEntry.o.type === 'shock') {
           const botLinks = active.filter(
             (x) =>
@@ -526,7 +526,7 @@ export function syncObjectLinks(
               for (const el of eyeLinks) {
                 const other = el.a.id === dstNode.id ? el.b : el.a
                 const op = resolveLinkNodePos(other, prevObjects, prevParts)
-                const np = resolveLinkNodePos(other, curAll, nextParts)
+                const np = resolveLinkNodePos(other, curObjs, nextParts)
                 if (op && np) {
                   const diff = np.clone().sub(op)
                   if (diff.length() > 1e-5) return diff
@@ -555,7 +555,7 @@ export function syncObjectLinks(
           }
         }
         const oldPos = resolveLinkNodePos(srcNode, prevObjects, prevParts)
-        const newPos = resolveLinkNodePos(srcNode, curAll, nextParts)
+        const newPos = resolveLinkNodePos(srcNode, curObjs, nextParts)
         if (!oldPos || !newPos) continue
         const delta = newPos.sub(oldPos)
         if (delta.length() <= 1e-5) continue

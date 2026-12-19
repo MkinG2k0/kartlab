@@ -24,7 +24,7 @@ import {
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { type Part, type Coord, type SceneObject, sideAxes, vec, xyz, segments, partLength } from '@/entities/project'
 import { cornerCutPlane } from '@/entities/project/geometry'
-import { chainPath, sprocketProfile, axleProfile, driveError } from '@/entities/project/catalog'
+import { chainPath, sprocketProfile, axleProfile, driveError, axleBearingsEnabled } from '@/entities/project/catalog'
 import { lowerEye, steeringTip, wishboneKnuckleDims, wishboneStaticPose, type MovingGroup } from '@/entities/project/geometry'
 import { armMountDepth, pivotBushingMateMetrics, pivotBushingMetrics, rearSwingarmLayout } from '@/entities/project/catalog'
 import { normalizeObjectParams } from '@/entities/project/catalog'
@@ -908,7 +908,7 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
           .rotate(-p.caliperAngle + 90, [0, 0, 0], [0, 1, 0])
           .translate(Math.cos(calRad) * calDist, p.brakePos, Math.sin(calRad) * calDist),
       )
-      if (p.bearingSpan > 0) {
+      if (axleBearingsEnabled(p)) {
         const bOuterR = shaftR + 14
         for (const sy of [-1, 1]) {
           const by = sy * (p.bearingSpan / 2)
