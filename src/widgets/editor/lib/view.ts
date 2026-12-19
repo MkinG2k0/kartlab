@@ -1922,7 +1922,7 @@ export class View {
     }
     if (this.motion) {
       if (this.motion.dragOnly && !this.motion.drag) return
-      if (e.altKey && !this.endpointAngleAnchor(this.motion)) this.motion.split = true
+      if (e.altKey && !this.nodeAngleAnchor(this.motion)) this.motion.split = true
       this.apply(e.shiftKey, true, e.altKey)
       return
     }
@@ -1993,7 +1993,7 @@ export class View {
       return
     }
     if (this.motion) {
-      if (this.endpointAngleAnchor(this.motion)) this.apply(e.shiftKey, true, e.altKey)
+      if (this.nodeAngleAnchor(this.motion)) this.apply(e.shiftKey, true, e.altKey)
       this.finish()
       return
     }
@@ -2252,21 +2252,23 @@ export class View {
     this.dot(pivot, g, color, -1)
     this.dot(at((m.angle * Math.PI) / 180), g, '#ffffff', -1)
   }
-  private endpointAngleAnchor(m: Motion) {
+  private nodeAngleAnchor(m: Motion) {
     const s = this.state
     if (!m.drag || m.rotate || m.axis >= 0 || m.customAxis || m.value || m.points?.size ||
-        s.moveTarget !== 'node' || s.selected.size !== 1 || (m.point !== 0 && m.point !== 1)) return
+        s.moveTarget !== 'node' || s.selected.size !== 1 || m.point < 0) return
 
     const part = s.parts.find((p) => s.selected.has(p.id))
-    if (!part || part.pts.length !== 2 || part.closed || part.knots?.some((k) => k?.in || k?.out)) return
+    if (!part || part.pts.length < 2 || m.point >= part.pts.length) return
 
+    // The incoming span is the reference at interior nodes. At the start of
+    // an open contour only the outgoing span exists; closed contours wrap.
+    const neighbor = m.point > 0 ? m.point - 1 : part.closed ? part.pts.length - 1 : 1
     const n = normal(s.plane)
-    const [a, b] = part.pts
-    if (Math.abs(a[n] - b[n]) > 1e-6) return
-    return vec(part.pts[1 - m.point])
+    // Snap the projected chord without pushing a non-planar node out of its depth.
+    return vec(part.pts[neighbor]).setComponent(n, part.pts[m.point][n])
   }
   private endpointAlt = (e: KeyboardEvent) => {
-    if (e.key !== 'Alt' || !this.down || !this.motion || !this.endpointAngleAnchor(this.motion)) return
+    if (e.key !== 'Alt' || !this.down || !this.motion || !this.nodeAngleAnchor(this.motion)) return
     e.preventDefault()
     if (!e.repeat) this.apply(e.shiftKey, true, e.altKey)
   }
@@ -2281,7 +2283,7 @@ export class View {
     const selectedObjects = s.objects.filter((o) => s.selected.has(o.id))
     const pivot = itemsCenter(selectedParts, selectedObjects)
     const n = normal(s.plane)
-    const angleAnchor = alt ? this.endpointAngleAnchor(m) : undefined
+    const angleAnchor = alt ? this.nodeAngleAnchor(m) : undefined
     const snap = s.snap && !free && !angleAnchor
     const step = this.moveStep()
     const degStep = this.angleStep()
@@ -2411,6 +2413,7 @@ export class View {
           target.setComponent(n, nodesOrigin.getComponent(n))
           m.delta.copy(target).sub(nodesOrigin)
           s.coords(xyz(target))
+          if (length > 1e-6) this.moveGuide.add(line([angleAnchor, target], '#65ffba', true))
         }
         if (m.point >= 0 && snap && selectedParts.length) {
           const current = s.parts.find((p) => s.selected.has(p.id))!
