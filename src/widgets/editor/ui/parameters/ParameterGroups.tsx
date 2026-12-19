@@ -17,11 +17,11 @@ export function ParameterGroups<T extends ParameterIdentity>({
   clearHover,
 }: Props<T>) {
   const [query, setQuery] = useState('')
-  const [open, setOpen] = useState<Record<string, boolean>>({ main: true })
+  const [open, setOpen] = useState<Record<string, boolean>>({})
   const prefix = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const groups = presentParameterGroups(type, fields, query)
-  if (groups === null) return <div className="section-fields">{fields.map(children)}</div>
+  if (!fields.length) return null
 
   const filtering = Boolean(query.trim())
   function updateQuery(value: string) {
@@ -62,8 +62,9 @@ export function ParameterGroups<T extends ParameterIdentity>({
           Ничего не найдено. Попробуйте другое название.
         </div>
       )}
-      {groups.map((group) => {
-        const expanded = filtering || Boolean(open[group.id])
+      {groups.map((group, index) => {
+        const isOpen = open[group.id] ?? index === 0
+        const expanded = filtering || isOpen
         const panelId = prefix + group.id
         const caption = (
           <>
@@ -83,7 +84,7 @@ export function ParameterGroups<T extends ParameterIdentity>({
                 className="flex w-full items-center gap-1.5 rounded px-1 py-2 text-left hover:bg-(--over)"
                 onClick={() => {
                   clearHover()
-                  setOpen((previous) => ({ ...previous, [group.id]: !previous[group.id] }))
+                  setOpen((previous) => ({ ...previous, [group.id]: !isOpen }))
                 }}
               >
                 <ChevronRight
