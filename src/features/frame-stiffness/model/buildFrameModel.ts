@@ -1,0 +1,139 @@
+import { Quaternion } from 'three'
+import { segments, sideAxes, validPart, vec, xyz, type Part, type Project } from '@/entities/project'
+import type { FrameBeam, FrameNode, FrameSection } from './solveFrameStiffness'
+
+export type FrameModel =
+  | { ok: true; nodes: FrameNode[]; beams: FrameBeam[]; nodeLabels: Record<string, string>; warnings: string[] }
+  | { ok: false; error: string; warnings: string[] }
+
+const COINCIDENT_MM = 1e-6
+const anchorId = (partId: string, index: number) => JSON.stringify([partId, index])
+const partList = (parts: Part[]) =>
+  parts.slice(0, 4).map((part) => part.name || part.id).join(', ') +
+  (parts.length > 4 ? ` и ещё ${parts.length - 4}` : '')
+
+class Components {
+  private readonly parent = new Map<string, string>()
+  private readonly ranks = new Map<string, number>()
+
+  root(id: string): string {
+    const parent = this.parent.get(id)
+    if (parent === undefined) return id
+    const root = this.root(parent)
+    this.parent.set(id, root)
+    return root
+  }
+
+  join(a: string, b: string) {
+    const x = this.root(a)
+    const y = this.root(b)
+    if (x === y) return
+    const rankX = this.ranks.get(x) ?? 0
+    const rankY = this.ranks.get(y) ?? 0
+    if (rankX < rankY) this.parent.set(x, y)
+    else {
+      this.parent.set(y, x)
+      if (rankX === rankY) this.ranks.set(x, rankX + 1)
+    }
+  }
+}
+
+export function buildFrameModel(project: Project): FrameModel {
+  // Presentation settings must not change the structural model.
+  const parts = project.parts.filter((part) => !part.route)
+  const warnings: string[] = []
+  const fail = (error: string): FrameModel => ({ ok: false, error, warnings })
+  if (!parts.length) return fail('В проекте нет профилей рамы.')
+
+  const invalid = parts.filter((part) => !validPart(part))
+  if (invalid.length) return fail(`Некорректная геометрия профилей: ${partList(invalid)}.`)
+  if (new Set(parts.map((part) => part.id)).size !== parts.length) {
+    return fail('У профилей рамы есть повторяющиеся идентификаторы.')
+  }
+  const curved = parts.filter((part) => segments(part).some((span) => span.length !== 2))
+  if (curved.length) {
+    return fail(`Первая версия считает только прямые участки. Есть кривые в профилях: ${partList(curved)}.`)
+  }
+
+  if (parts.some((part) => part.hidden)) warnings.push('Скрытые профили рамы включены в расчёт.')
+  if (parts.some((part) => part.knots?.some((knot) => knot.cut) || part.corners?.length) || project.joints?.length) {
+    warnings.push('Подрезки и местное изменение сечения у стыков не учитываются.')
+  }
+
+  const routeIds = new Set(project.parts.filter((part) => part.route).map((part) => part.id))
+  type Anchor = { node: FrameNode; label: string }
+  const anchors = new Map<string, Anchor>()
+  for (const part of parts) {
+    part.pts.forEach((point, index) => {
+      const id = anchorId(part.id, index)
+      anchors.set(id, { node: { id, position: [...point] }, label: `${part.name || part.id} · узел ${index + 1}` })
+    })
+  }
+  const welds = new Components()
+  for (const pin of project.pins ?? []) {
+    const tied: Anchor[] = []
+    for (const ref of pin.nodes) {
+      if (routeIds.has(ref.part)) continue
+      const anchor = anchors.get(anchorId(ref.part, ref.index))
+      if (!anchor) return fail('В проекте есть привязка без соответствующего узла рамы. Проверьте привязки.')
+      if (!tied.some(({ node }) => node.id === anchor.node.id)) tied.push(anchor)
+    }
+    const [first, ...others] = tied
+    for (const anchor of others) {
+      if (vec([...first.node.position]).distanceTo(vec([...anchor.node.position])) > COINCIDENT_MM) {
+        return fail(`Привязанные точки не совпадают: ${first.label} и ${anchor.label}. Проверьте их в редакторе.`)
+      }
+      welds.join(first.node.id, anchor.node.id)
+    }
+  }
+  const nodes: FrameNode[] = []
+  const labels = new Map<string, string[]>()
+  for (const [id, anchor] of anchors) {
+    const root = welds.root(id)
+    const existing = labels.get(root)
+    if (existing) existing.push(anchor.label)
+    else {
+      nodes.push(anchors.get(root)!.node)
+      labels.set(root, [anchor.label])
+    }
+  }
+  const nodeLabels = Object.fromEntries([...labels].map(([id, names]) => [
+    id, names.length > 2 ? `${names.slice(0, 2).join(' / ')} и ещё ${names.length - 2}` : names.join(' / '),
+  ]))
+
+  const connectivity = new Components()
+  const beams: FrameBeam[] = []
+  for (const part of parts) {
+    const spans = segments(part)
+    const axes = spans.map(([a, b]) => vec(b).sub(vec(a)).normalize())
+    const section: FrameSection = part.round
+      ? { kind: 'round', diameter: part.w, wall: part.t }
+      : { kind: 'rect', width: part.w, height: part.h, wall: part.t }
+    const up = sideAxes(part, axes[0]).v
+    const initialUp = up.clone()
+    const orientation = new Quaternion()
+    for (let i = 0; i < spans.length; i++) {
+      if (i > 0) up.applyQuaternion(orientation.setFromUnitVectors(axes[i - 1], axes[i]))
+      const from = welds.root(anchorId(part.id, i))
+      const to = welds.root(anchorId(part.id, (i + 1) % part.pts.length))
+      if (from === to) return fail(`У профиля «${part.name}» привязка схлопнула участок в одну точку.`)
+      beams.push({ id: anchorId(part.id, i), from, to, section, up: xyz(up) })
+      connectivity.join(from, to)
+    }
+    // A non-planar closed sweep can distribute its end-frame mismatch along each span.
+    // Constant-orientation beams cannot reproduce this for a rectangular section.
+    if (part.closed && !part.round && part.w !== part.h) {
+      up.applyQuaternion(orientation.setFromUnitVectors(axes.at(-1)!, axes[0]))
+      if (up.distanceTo(initialUp) > 1e-6) {
+        return fail(`Замкнутый профиль «${part.name}» с переменным поворотом сечения пока не поддерживается.`)
+      }
+    }
+  }
+  const islands = new Set(nodes.map(({ id }) => connectivity.root(id))).size
+  if (islands > 1) {
+    warnings.push(
+      `Несвязанных групп профилей: ${islands}. Для расчёта соедините нужные узлы командой «Привязать точки» в редакторе. Пересечения сами по себе не считаются сваркой.`,
+    )
+  }
+  return { ok: true, nodes, beams, nodeLabels, warnings }
+}

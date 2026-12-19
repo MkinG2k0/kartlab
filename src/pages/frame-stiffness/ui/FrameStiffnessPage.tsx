@@ -1,0 +1,251 @@
+import { ArrowLeft, Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import type { Project } from '@/entities/project'
+import { buildFrameModel, solveFrameStiffness, type FrameNode } from '@/features/frame-stiffness'
+import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
+import { demoFrame } from '../model/demo'
+import { StiffnessViewport } from './StiffnessViewport'
+
+type Props = { project: Project; back: () => void }
+type State = { model: ReturnType<typeof buildFrameModel>; conditions: Conditions; outcome: ReturnType<typeof solveFrameStiffness> }
+type Picks = [string, string, string, string]
+
+const pickNames = ['Задняя опора 1', 'Задняя опора 2', 'Передняя нагрузка ↑', 'Передняя нагрузка ↓']
+const initialPicks: Picks = ['', '', '', '']
+const inputClass = 'min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm text-neutral-50 focus-visible:outline-2 focus-visible:outline-yellow-300 disabled:opacity-50'
+const infoClass = 'rounded-xl border border-neutral-700 bg-neutral-900/80 p-4'
+const numberFormat = new Intl.NumberFormat('ru-RU', { maximumSignificantDigits: 5 })
+const fmt = (n: number) => numberFormat.format(n)
+const signed = (n: number) => `${n > 0 ? '+' : ''}${fmt(n)}`
+const readInput = (n: string) => Number(n.replace(',', '.'))
+const describeNode = (node: FrameNode, labels: Record<string, string>) =>
+  `${labels[node.id] ?? node.id} · ${node.position.map(fmt).join('; ')} мм`
+
+export default function FrameStiffnessPage({ project, back }: Props) {
+  const [demo, setDemo] = useState(false)
+  useEffect(() => window.scrollTo(0, 0), [project.id])
+  return <FrameStiffnessScreen key={demo ? 'demo' : 'project'} project={project} back={back} demo={demo} toggleDemo={() => setDemo((on) => !on)} />
+}
+
+function FrameStiffnessScreen({ project, back, demo, toggleDemo }: Props & { demo: boolean; toggleDemo: () => void }) {
+  const model = useMemo(() => demo ? demoFrame : buildFrameModel(project), [demo, project])
+  const [reference, setReference] = useState<Reference | null>(() => demo ? null : loadReference(project.id))
+  const [picks, setPicks] = useState<Picks>(() => {
+    if (demo) return ['rl', 'rr', 'fl', 'fr']
+    if (!reference || !model.ok) return initialPicks
+    const ids = new Set(model.nodes.map((node) => node.id))
+    const [a, b, c, d] = reference.conditions.nodes.map((node) => ids.has(node.id) ? node.id : '')
+    return [a, b, c, d]
+  })
+  const [active, setActive] = useState<number | null>(() => {
+    const first = picks.findIndex((id) => !id)
+    return first < 0 ? null : first
+  })
+  const [force, setForce] = useState(() => String(reference?.conditions.forceN ?? 100))
+  const [elastic, setElastic] = useState(() => String(reference?.conditions.elasticModulusMPa ?? 210000))
+  const [shear, setShear] = useState(() => String(reference?.conditions.shearModulusMPa ?? 81000))
+  const [run, setRun] = useState<State | null>(null)
+  const [storageFailed, setStorageFailed] = useState(false)
+  const [scale, setScale] = useState(50)
+  const nodes = model.ok ? model.nodes : []
+  const labels = model.ok ? model.nodeLabels : {}
+  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
+  const chosen = picks.map((id) => nodeById.get(id))
+  const conditions: Conditions = {
+    nodes: chosen.filter((node): node is FrameNode => Boolean(node)),
+    forceN: readInput(force),
+    elasticModulusMPa: readInput(elastic),
+    shearModulusMPa: readInput(shear),
+  }
+  const numbersValid = [conditions.forceN, conditions.elasticModulusMPa, conditions.shearModulusMPa]
+    .every((n) => Number.isFinite(n) && n > 0)
+  const ready = model.ok && conditions.nodes.length === 4 && new Set(picks).size === 4 && numbersValid
+  const validRun = run && run.model === model && sameConditions(run.conditions, conditions) &&
+    run.conditions.nodes.every((node, i) => node.id === picks[i]) ? run : null
+  const result = validRun?.outcome.ok ? validRun.outcome : null
+  const comparable = result && reference && sameConditions(conditions, reference.conditions)
+  const delta = comparable ? (result.stiffnessNmPerDeg / reference.stiffness - 1) * 100 : null
+
+  function pickNode(role: number, id: string, step = false) {
+    if (id && (!nodeById.has(id) || picks.some((pick, i) => i !== role && pick === id))) return
+    const next = [...picks] as Picks
+    next[role] = id
+    setPicks(next)
+    if (step) {
+      const blank = next.findIndex((value) => !value)
+      setActive(blank === -1 ? null : blank)
+    }
+  }
+
+  function calculate(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!ready || !model.ok) return
+    const outcome = solveFrameStiffness({
+      nodes: model.nodes,
+      beams: model.beams,
+      rear: [picks[0], picks[1]],
+      front: [picks[2], picks[3]],
+      forceN: conditions.forceN,
+      elasticModulusMPa: conditions.elasticModulusMPa,
+      shearModulusMPa: conditions.shearModulusMPa,
+    })
+    setRun({ model, conditions, outcome })
+  }
+
+  function setBaseline(value: Reference | null) {
+    setReference(value)
+    setStorageFailed(!storeReference(project.id, value))
+  }
+
+  return (
+    <main className="min-h-dvh bg-neutral-950 text-neutral-50">
+      <div className="mx-auto max-w-[1500px] px-4 py-5 sm:px-7">
+        <header className="mb-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <button type="button" className="btn" onClick={back}><ArrowLeft size={17} /> В редактор</button>
+            <button type="button" className="btn" onClick={toggleDemo}>{demo ? 'Вернуться к проекту' : 'Учебный пример'}</button>
+          </div>
+          <div className="mb-1 text-[13px] text-neutral-400">Инспекция / {demo ? 'Учебный пример' : project.name}</div>
+          <h1 className="text-2xl font-semibold sm:text-3xl">Жёсткость рамы на кручение</h1>
+          <p className="mt-2 text-sm text-neutral-300">{
+            demo ? 'Условная рама с выбранными точками. Пример не меняет проект и не сохраняет базу.'
+              : 'Виртуальный стенд для сравнения вариантов голой рамы.'
+          }</p>
+        </header>
+
+        {!model.ok && <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-red-400/40 bg-red-950/30 p-3 text-sm text-red-100">
+          <CircleAlert size={18} className="shrink-0" /> {model.error}
+        </div>}
+        {model.warnings.length > 0 && <details className="mb-4 rounded-lg border border-amber-400/35 bg-amber-950/25 p-3 text-sm text-amber-100" open={!model.ok ? true : undefined}>
+          <summary className="cursor-pointer">Примечания к расчётной модели ({model.warnings.length})</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {model.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+          </ul>
+        </details>}
+
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,365px)]">
+          <div className="space-y-4">
+            <StiffnessViewport
+              nodes={nodes} beams={model.ok ? model.beams : []} labels={labels} picks={picks} active={active}
+              onPick={(id) => { if (active !== null) pickNode(active, id, true) }}
+              displacements={result?.displacements} deformationScale={scale}
+            />
+
+            {result && <section aria-label="Результат расчёта" className={infoClass} aria-live="polite">
+              <h2 className="mb-3 text-base font-semibold">Результат</h2>
+              <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                <div>
+                  <dt className="text-xs text-neutral-300">Жёсткость</dt>
+                  <dd className="text-lg font-semibold text-yellow-300 tabular-nums">{fmt(result.stiffnessNmPerDeg)} Н·м/°</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-neutral-300">Крутящий момент</dt>
+                  <dd className="text-lg font-semibold tabular-nums">{fmt(result.torqueNm)} Н·м</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-neutral-300">Угол скручивания</dt>
+                  <dd className="text-lg font-semibold tabular-nums">{fmt(result.twistDeg)}°</dd>
+                </div>
+              </dl>
+              <label className="mt-4 flex flex-wrap items-center gap-2 text-sm text-neutral-300">
+                Масштаб деформации на схеме
+                <select className={`${inputClass} !w-auto`} value={scale} onChange={(e) => setScale(Number(e.target.value))}>
+                  {[1, 5, 10, 25, 50, 100, 250, 500, 1000].map((x) => <option key={x} value={x}>×{x}</option>)}
+                </select>
+              </label>
+            </section>}
+          </div>
+
+          <div className="space-y-4">
+            <form className={infoClass} onSubmit={calculate}>
+              <h2 className="mb-2 text-base font-semibold">Опоры и нагрузка</h2>
+              <p className="mb-3 text-sm text-neutral-300">Задай две задние опоры и пару передних точек на одном поперечнике. Используй списки или точки на схеме.</p>
+              <div className="grid gap-3">
+                {pickNames.map((name, i) => (
+                  <div key={name}>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <label className="text-xs font-medium text-neutral-200" htmlFor={`stiffness-pick-${i}`}>{name}</label>
+                      <button type="button" disabled={!model.ok}
+                        className={`rounded px-1 text-xs disabled:opacity-40 ${active === i ? 'font-medium text-yellow-300' : 'text-neutral-300 hover:text-neutral-50'}`}
+                        aria-pressed={active === i} aria-label={`Указать на схеме: ${name}`}
+                        onClick={() => setActive(active === i ? null : i)}>
+                        {active === i ? 'Выбор на схеме…' : 'Указать на схеме'}
+                      </button>
+                    </div>
+                    <select id={`stiffness-pick-${i}`} className={inputClass} disabled={!model.ok}
+                      value={chosen[i]?.id ?? ''} onChange={(e) => pickNode(i, e.target.value, true)}>
+                      <option value="">Не выбрано</option>
+                      {nodes.map((node) => <option key={node.id} value={node.id} disabled={picks.some((id, idx) => idx !== i && id === node.id)}>
+                        {describeNode(node, labels)}
+                      </option>)}
+                    </select>
+                  </div>
+                ))}
+              </div>
+
+              <label className="mt-4 block text-xs text-neutral-300">
+                Сила на каждую переднюю точку, Н
+                <input className={`mt-1 ${inputClass}`} inputMode="decimal" value={force} onChange={(e) => setForce(e.target.value)} />
+              </label>
+              <details className="mt-3 text-sm text-neutral-300">
+                <summary className="cursor-pointer">Материал · E и G</summary>
+                <p className="my-2 text-xs">По умолчанию типовые модули стали, одинаковые для всех труб.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs">Упругость E, МПа
+                    <input className={`mt-1 ${inputClass}`} inputMode="decimal" value={elastic} onChange={(e) => setElastic(e.target.value)} />
+                  </label>
+                  <label className="text-xs">Сдвиг G, МПа
+                    <input className={`mt-1 ${inputClass}`} inputMode="decimal" value={shear} onChange={(e) => setShear(e.target.value)} />
+                  </label>
+                </div>
+              </details>
+              {!numbersValid && <p className="mt-3 text-xs text-red-300">Сила и модули материала должны быть положительными числами.</p>}
+              <button type="submit" className="btn primary mt-4 w-full justify-center" disabled={!ready}>
+                <Calculator size={16} /> Рассчитать
+              </button>
+              {run && !validRun && <p className="mt-2 text-xs text-neutral-300">Условия изменились. Запусти расчёт заново.</p>}
+              {validRun && !validRun.outcome.ok && (
+                <div role="alert" className="mt-2 space-y-1 text-sm text-red-300">
+                  <p>{validRun.outcome.error}</p>
+                  {!demo && <p className="text-xs text-neutral-300">Если трубы разъединены, в редакторе включи режим «Узел» и нажми «Привязать» для совпадающих точек. Пересечение труб само по себе не считается сваркой.</p>}
+                </div>
+              )}
+            </form>
+
+            {!demo && (result || reference) && <section aria-label="Сравнение прогонов" className={infoClass}>
+              <h2 className="mb-2 text-base font-semibold">Сравнение с базой</h2>
+              {reference && (
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm text-neutral-200">База: {fmt(reference.stiffness)} Н·м/°</p>
+                  <button type="button" className="btn" aria-label="Удалить сохранённую базу"
+                    onClick={() => setBaseline(null)}><X size={15} /></button>
+                </div>
+              )}
+              {delta !== null && Number.isFinite(delta) && (
+                <p className="mt-2 text-sm font-medium text-yellow-300">Относительно базы: {signed(delta)}%</p>
+              )}
+              {result && reference && !comparable && (
+                <p className="mt-2 text-xs text-neutral-300">Нельзя сравнить: отличаются координаты опор или нагрузок, сила или материал.</p>
+              )}
+              {result && (
+                <button type="button" className="btn mt-3" onClick={() => setBaseline({ conditions, stiffness: result.stiffnessNmPerDeg })}>
+                  <Bookmark size={15} /> {reference ? 'Заменить базу' : 'Сохранить как базу'}
+                </button>
+              )}
+              <p className="mt-2 text-xs text-neutral-400">
+                {storageFailed ? 'Хранилище недоступно: база сохранится только до выхода с экрана.'
+                  : 'База хранится в этой вкладке. Можно вернуться в редактор, изменить раму и выполнить расчёт на тех же точках.'}
+              </p>
+            </section>}
+          </div>
+        </div>
+
+        <aside className="mt-4 rounded-xl border border-neutral-700 p-4 text-sm text-neutral-300" aria-label="Ограничения расчёта">
+          <b className="text-neutral-100">Что не учитывается.</b> Подвеска, навесные объекты, провода и работа реальных сварных швов.
+          Модель предполагает жёсткие соединения и малую упругую деформацию. Кручение полого прямоугольного профиля оценивается по тонкостенной модели. Это сравнение вариантов рамы,
+          а не оценка прочности, усталости или безопасности карта.
+        </aside>
+      </div>
+    </main>
+  )
+}
