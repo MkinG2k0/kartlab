@@ -141,7 +141,7 @@ import {
   type Tool,
   type Settings,
 } from '../lib/view'
-import { axes, normal, type Plane } from '@/shared/lib/viewport'
+import { axes, normal, type CameraView, type Plane } from '@/shared/lib/viewport'
 import { backup } from '@/entities/project/repository'
 import {
   export3d,
@@ -160,6 +160,12 @@ import { useMcpEditorPort } from '../model/useMcpEditorPort'
 import { createCornerPreviewCommands, type FilletDraft } from '../model/cornerPreviewCommands'
 import { createMcpCornerCommand } from '../model/mcpCornerCommand'
 import { useEditorViewport } from '../lib/useEditorViewport'
+import {
+  changeCameraView,
+  patchEditorViewSettings,
+  visibleViewSettings,
+  type EditorViewSettings,
+} from '../model/editorViewSettings'
 import type { McpStatusInfo } from '@/shared/api/mcp/mcpStatus'
 import { flushSync } from 'react-dom'
 import './editor.css'
@@ -246,7 +252,11 @@ export default function Editor({
     left, toggleLeft, right, toggleRight, leftWidth, setLeftWidth, rightWidth, setRightWidth,
     resizingPanel, workRef, startPanelResize, handleResizerKey,
   } = useEditorPanels(template?.showInspector)
-  const [settings, configure] = useState(initialSettings)
+  const [viewSettings, setViewSettings] = useState<EditorViewSettings>(() => ({
+    working: initialSettings(),
+    view: '3D',
+  }))
+  const settings = visibleViewSettings(viewSettings)
   const [hideSceneObjects, setHideSceneObjects] = useState(false)
   useEffect(() => {
     try {
@@ -258,6 +268,15 @@ export default function Editor({
   const [profile, setProfile] = useState<Profile>(defaultEditorProfile)
   const presets = useRef([{ ...defaultEditorProfile }, { ...defaultEditorProfile, round: true }])
   const [custom, setCustom] = useState<Coord>([0, 0, 0])
+  useLayoutEffect(() => {
+    const axis = normal(settings.plane)
+    setCustom((current) => {
+      if (current[axis] === settings.height) return current
+      const next: Coord = [...current]
+      next[axis] = settings.height
+      return next
+    })
+  }, [settings.plane, settings.height])
   const [modal, open] = useState(''),
     [status, setStatus] = useState(''),
     [note, warn] = useState(''),
@@ -1038,18 +1057,13 @@ export default function Editor({
       else ids.add(id)
     setSelection(ids)
   }
-  function axisSettings(next: Partial<Settings>) {
-    const s = { ...settings, ...next }
+  function axisSettings(next: Partial<Settings>, durable = false) {
+    const s = { ...(durable ? viewSettings.working : settings), ...next }
     if (!(s.step > 0 && s.step <= 1e5 && s.step >= 0.001 && Math.abs(s.height) <= 1e7)) {
       message('Проверьте шаг и высоту сетки')
       return
     }
-    configure(s)
-    if ('plane' in next || 'height' in next) {
-      const a: Coord = [...custom]
-      a[normal(s.plane)] = s.height
-      setCustom(a)
-    }
+    setViewSettings((prev) => patchEditorViewSettings(prev, next, durable))
   }
   const effectiveProfile = useMemo(
     () =>
@@ -1146,7 +1160,7 @@ export default function Editor({
     rotation: setRotation,
     coords: setCoords,
     cancel: reset,
-    onPlane: (plane: Plane) => configure((prev) => ({ ...prev, plane, height: 0 })),
+    onCameraView: (view: CameraView) => setViewSettings((prev) => changeCameraView(prev, view)),
     onZoomSteps: (move: number, angle: number) => setZoomSteps({ move, angle }),
     hoveredParam,
     hoveredPartParam,
@@ -1286,6 +1300,10 @@ export default function Editor({
     }
     close()
   }
+  function orientView(view: CameraView) {
+    if (viewport.current) viewport.current.orient(view)
+    else setViewSettings((prev) => changeCameraView(prev, view))
+  }
   function positionOnPlane(): Coord {
     const pos: Coord = [0, 0, 0]
     pos[normal(settings.plane)] = settings.height
@@ -1331,12 +1349,17 @@ export default function Editor({
     workspace: (params) => {
       if (Object.keys(params).length) tx.assertIdle()
       const { selection, symmetry: enabled, mirrorAxis, mirrorOrigin, ...patch } = params
-      const next = { ...settings, ...patch }
+      // A height-only command refers to the plane reported by the workspace getter.
+      const workingPatch = patch.height !== undefined && patch.plane === undefined
+        ? { ...patch, plane: settings.plane }
+        : patch
+      const changesWorkingPlane = workingPatch.plane !== undefined
+      const next = { ...(changesWorkingPlane ? viewSettings.working : settings), ...workingPatch }
       if (Math.abs(next.height)>1e7 || next.step<0.001 || next.step>1e5) throw Error('Проверьте высоту и шаг сетки')
       if (selection?.some(id=>!p.parts.some(t=>t.id===id)&&!objects.some(o=>o.id===id))) throw Error('Деталь не найдена')
       const sym = {enabled:enabled??symmetry.enabled,axis:mirrorAxis??symmetry.axis,origin:mirrorOrigin??symmetry.origin}
       if(Object.keys(params).length)flushSync(()=>{
-        if(Object.keys(patch).length)axisSettings(patch)
+        if(Object.keys(workingPatch).length)axisSettings(workingPatch, changesWorkingPlane)
         setSymmetry(sym)
         if(selection)setSelection(new Set(selection))
       })
@@ -1397,7 +1420,7 @@ export default function Editor({
       })
     },
     select: ids => { tx.assertIdle(); setSelection(ids) },
-    orient: (view) => { tx.assertIdle(); viewport.current?.orient(view) },
+    orient: (view) => { tx.assertIdle(); flushSync(() => orientView(view)) },
     frame: (focusSelected = true) => { tx.assertIdle(); viewport.current?.frame(focusSelected) },
     screenshot: () => viewport.current?.screenshot() ?? null,
     notify: message,
@@ -1657,8 +1680,9 @@ export default function Editor({
         <EditorViewport canvas={canvas} inspecting={inspectOpen} showLines={settings.lines}>
           <EditorViewportControls
             settings={settings}
+            cameraView={viewSettings.view}
             axisSettings={axisSettings}
-            orient={(view) => viewport.current?.orient(view)}
+            orient={orientView}
             frameSelection={() => viewport.current?.frame(true)}
             showMeasurementSettings={Boolean(measureMode) && !assemblyOpen}
             objectVisibility={

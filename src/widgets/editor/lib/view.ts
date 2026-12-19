@@ -77,7 +77,7 @@ import {
 import { layoutPointDimension, type MeasurementBounds, type MeasurementOverlay, type MeasurementPlane } from '@/features/inspect-project'
 import { nodeAlignmentAnchors } from '@/features/edit-project'
 
-import { axes, normal, type Plane } from '@/shared/lib/viewport'
+import { axes, normal, type CameraView, type Plane } from '@/shared/lib/viewport'
 import { ViewModelLayer, type AssemblyVisualState } from './viewModelLayer'
 import { ViewSectionLayer, type SectionHandle } from './viewSectionLayer'
 import { ViewSelectionLayer } from './viewSelectionLayer'
@@ -155,7 +155,7 @@ type State = Settings & {
   rotation: (rotation?: Rotation) => void
   coords: (v: Coord) => void
   cancel: () => void
-  onPlane: (plane: Plane) => void
+  onCameraView: (view: CameraView) => void
   onSymmetryOrigin: (origin: Coord) => void
   onRefEdge: (name: string) => void
   onTogglePlatePart?: (partId: string) => void
@@ -259,6 +259,7 @@ export class View {
   private drawGuide = new T.Group()
   private snapGuide = new T.Group()
   private alignmentGuide = new T.Group()
+  private cameraView: CameraView = '3D'
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
   private moveGuide = new T.Group()
@@ -633,7 +634,7 @@ export class View {
     this.updateGizmo3d()
     this.axesWidget()
     this.render()
-    this.state.onPlane((['YZ', 'XZ', 'XY'] as const)[axis])
+    this.reportCameraView((['YZ', 'XZ', 'XY'] as const)[axis])
   }
   private axesWidget() {
     this.axesOverlay.draw()
@@ -747,9 +748,14 @@ export class View {
     const visibleObjects = this.sceneObjectCandidates.filter((o) => !o.hidden)
     return itemsCenter(visibleParts, visibleObjects)
   }
-  orient(plane: Plane | '3D') {
-    this.rig.orient(plane)
+  private reportCameraView(view: CameraView) {
+    this.cameraView = view
+    this.state.onCameraView(view)
+  }
+  orient(view: CameraView) {
+    this.rig.orient(view)
     this.frame(false)
+    this.reportCameraView(view)
   }
   frame(focusSelected = false) {
     this.marker.hidden = true
@@ -1805,9 +1811,11 @@ export class View {
     }
   }
   private orbit(delta: T.Vector2) {
+    if (!delta.lengthSq()) return
     this.marker.hidden = true
     release(this.snapGuide)
     this.rig.orbit(this.orbitPivot(), delta)
+    if (this.cameraView !== '3D') this.reportCameraView('3D')
     this.updateGizmo3d()
     this.render()
   }
