@@ -6,6 +6,7 @@ import {
   sliderBounds,
   validateObjectParams,
 } from '@/entities/project/catalog'
+import { ParameterGroups } from '../parameters/ParameterGroups'
 import { Num } from '../EditorFields'
 import type { SliderEvents } from './sliderEvents'
 
@@ -80,8 +81,13 @@ export function ObjectParameterFields({
           </div>
         </>
       )}
-      <div className="section-fields">
-        {entry.fields.map((f) => {
+      <ParameterGroups
+        key={singleObj.id + ':' + singleObj.type}
+        type={singleObj.type}
+        fields={entry.fields}
+        clearHover={() => setHoveredParam(null)}
+      >
+        {(f) => {
           if (
             singleObj.type === 'chain' &&
             ((f.key === 'diameterA' && chainMates[0]) ||
@@ -189,8 +195,8 @@ export function ObjectParameterFields({
               {f.hint && <small className="param-hint">{f.hint}</small>}
             </div>
           )
-        })}
-      </div>
+        }}
+      </ParameterGroups>
     </>
   )
 }

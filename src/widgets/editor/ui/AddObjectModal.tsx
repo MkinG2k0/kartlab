@@ -53,6 +53,7 @@ import {
 import { ROUTE_CATALOG, getRoutePreset, routeBendLimit } from '@/entities/project/catalog'
 import { Modal } from '@/shared/ui'
 import { ObjectPreview3D } from '@/entities/project/ui'
+import { ParameterGroups } from './parameters/ParameterGroups'
 
 export type AddModalTab = ObjectCategory | 'route'
 
@@ -675,8 +676,13 @@ export function AddObjectModal({
                   </div>
                 )}
 
-                <div className="section-fields">
-                  {entry.fields.map((f) => {
+                <ParameterGroups
+                  key={entry.type + ':' + (activeCustomId ?? '')}
+                  type={entry.type}
+                  fields={entry.fields}
+                  clearHover={() => setHoveredParamKey(null)}
+                >
+                  {(f) => {
                     if (tab !== 'custom' && selectedType === 'skid_plate' && sourcePartIds.length > 0 && (f.key === 'w' || f.key === 'd')) {
                       return null
                     }
@@ -755,8 +761,8 @@ export function AddObjectModal({
                         }
                       />
                     )
-                  })}
-                </div>
+                  }}
+                </ParameterGroups>
 
                 <div className="catalog-appearance">
                   <span className="sub-label">Цвет и прозрачность</span>
