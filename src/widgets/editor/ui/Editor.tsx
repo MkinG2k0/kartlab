@@ -215,14 +215,25 @@ const emptySets = () => new Set<string>()
 const EMPTY_OBJECTS: SceneObject[] = []
 const EMPTY_PINS: PinGroup[] = []
 const EMPTY_LINKS: ObjectLink[] = []
+const validGridStep = (step: number) => Number.isFinite(step) && step >= 0.001 && step <= 1e5
 function initialSettings(): Settings {
   let lines = false
+  let step = 10
   try {
     lines = localStorage.getItem('kartlab.showLines') === '1'
+    const savedStep = Number(localStorage.getItem('kartlab.gridStep'))
+    if (validGridStep(savedStep)) step = savedStep
   } catch {
-    /* Keep the default for this session. */
+    /* Keep the defaults for this session. */
   }
-  return { plane: 'XY', height: 0, step: 10, grid: true, snap: true, lines }
+  return { plane: 'XY', height: 0, step, grid: true, snap: true, lines }
+}
+function initialToolbarIconsOnly() {
+  try {
+    return localStorage.getItem('kartlab.toolbarIconsOnly') === '1'
+  } catch {
+    return false
+  }
 }
 const PROJECTION_3D_PREF = 'kartlab.projection3d'
 function initialProjection3d(): Projection3d {
@@ -276,6 +287,7 @@ export default function Editor({
     }
   }
   const [hideSceneObjects, setHideSceneObjects] = useState(false)
+  const [toolbarIconsOnly, setToolbarIconsOnly] = useState(initialToolbarIconsOnly)
   useEffect(() => {
     try {
       localStorage.setItem('kartlab.showLines', settings.lines ? '1' : '0')
@@ -283,6 +295,21 @@ export default function Editor({
       /* The view works without storage. */
     }
   }, [settings.lines])
+  useEffect(() => {
+    if (!validGridStep(viewSettings.working.step)) return
+    try {
+      localStorage.setItem('kartlab.gridStep', String(viewSettings.working.step))
+    } catch {
+      /* Grid step stays set for this session. */
+    }
+  }, [viewSettings.working.step])
+  useEffect(() => {
+    try {
+      localStorage.setItem('kartlab.toolbarIconsOnly', toolbarIconsOnly ? '1' : '0')
+    } catch {
+      /* The toolbar works even without storage. */
+    }
+  }, [toolbarIconsOnly])
   const [profile, setProfile] = useState<Profile>(defaultEditorProfile)
   const presets = useRef([{ ...defaultEditorProfile }, { ...defaultEditorProfile, round: true }])
   const [custom, setCustom] = useState<Coord>([0, 0, 0])
@@ -1077,7 +1104,7 @@ export default function Editor({
   }
   function axisSettings(next: Partial<Settings>, durable = false) {
     const s = { ...(durable ? viewSettings.working : settings), ...next }
-    if (!(s.step > 0 && s.step <= 1e5 && s.step >= 0.001 && Math.abs(s.height) <= 1e7)) {
+    if (!(validGridStep(s.step) && Math.abs(s.height) <= 1e7)) {
       message('Проверьте шаг и высоту сетки')
       return
     }
@@ -1572,6 +1599,8 @@ export default function Editor({
         axisSettings={axisSettings}
         projection3d={projection3d}
         setProjection3d={changeProjection3d}
+        iconsOnly={toolbarIconsOnly}
+        setIconsOnly={setToolbarIconsOnly}
         symmetric={symmetry.enabled}
         toggleSymmetry={() => {
           setPickMode('')

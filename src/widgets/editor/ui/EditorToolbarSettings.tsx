@@ -127,6 +127,8 @@ type Props = {
   setHeight: (height: number) => void
   projection3d: Projection3d
   setProjection3d: (value: Projection3d) => void
+  iconsOnly: boolean
+  setIconsOnly: (value: boolean) => void
   hasAutoJoint: boolean
   jointStatus?: EditorJointStatus
   toggleAutoJoint: () => void
@@ -140,6 +142,8 @@ export function EditorToolbarSettings({
   setHeight,
   projection3d,
   setProjection3d,
+  iconsOnly,
+  setIconsOnly,
   hasAutoJoint,
   jointStatus,
   toggleAutoJoint,
@@ -183,6 +187,15 @@ export function EditorToolbarSettings({
                 <option value="orthographic">Ортографическая</option>
                 <option value="perspective">Перспективная</option>
               </select>
+            </label>
+            <label className="flex items-center gap-2 px-2 py-1 text-xs text-[#c5cad4]">
+              <input
+                type="checkbox"
+                checked={iconsOnly}
+                onChange={(event) => setIconsOnly(event.target.checked)}
+                className="size-4 shrink-0 accent-[var(--yellow)] focus-visible:ring-2 focus-visible:ring-[var(--yellow)]"
+              />
+              Только иконки в панели
             </label>
           </fieldset>
           <fieldset className="mt-2 grid gap-1">
