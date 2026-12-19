@@ -1,16 +1,15 @@
 import type { ReactNode } from 'react'
-import { ArrowUpRight, ScanEye, X } from 'lucide-react'
+import { ScanEye, X } from 'lucide-react'
 
 type InspectionTab = 'section' | 'kinematics'
 type Props = {
   tab: InspectionTab
   chooseTab: (tab: InspectionTab) => void
   close: () => void
-  openStiffness?: () => void
   children: ReactNode
 }
 
-export function EditorInspectionPanel({ tab, chooseTab, close, openStiffness, children }: Props) {
+export function EditorInspectionPanel({ tab, chooseTab, close, children }: Props) {
   return (
     <div className="inspect-panel" role="region" aria-label="Режим инспекции">
       <div className="inspect-head">
@@ -48,11 +47,6 @@ export function EditorInspectionPanel({ tab, chooseTab, close, openStiffness, ch
           Кинематика
         </button>
       </div>
-      {openStiffness && (
-        <button type="button" className="btn compact mb-2 w-full" onClick={openStiffness}>
-          Жёсткость рамы <ArrowUpRight size={14} aria-hidden="true" />
-        </button>
-      )}
       {children}
     </div>
   )

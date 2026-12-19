@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { LoaderCircle } from 'lucide-react'
 import type { CustomObjectDef, Project } from '@/entities/project'
 import { ProjectsPage, type ProjectsDialog } from '@/pages/projects'
+import { InspectionPage, type InspectionMode } from '@/pages/inspection'
 import { useAppMcpBridge } from './mcp/mcpBridge'
 import type { McpEditorApi } from '@/widgets/editor/mcp'
 import { McpDialog } from '@/widgets/mcp-console'
@@ -59,10 +60,12 @@ export function App() {
     location.hash = p.id + '/photo'
     setRoute({ id: p.id, view: 'photo' })
   }
-  function openFrameStiffness(p: Project) {
+  function openInspection(p: Project, mode: InspectionMode = 'section') {
     setMenu('')
-    location.hash = p.id + '/stiffness'
-    setRoute({ id: p.id, view: 'frameStiffness' })
+    const hash = '#' + p.id + '/inspection' + (mode === 'section' ? '' : '/' + mode)
+    if (route.view === 'inspection' && route.id === p.id) history.replaceState(null, '', hash)
+    else location.hash = hash
+    setRoute({ id: p.id, view: 'inspection', mode })
   }
   function openCustomBuilder(customId?: string, newDef?: CustomObjectDef) {
     const activeProjId = route.view !== 'customBuilder' && route.id ? route.id : ''
@@ -193,8 +196,32 @@ export function App() {
           </aside>
         )}
         <Suspense fallback={loading}>
-          {route.view === 'frameStiffness' ? (
-            <FrameStiffnessPage key={current.id} project={current} back={() => open(current)} />
+          {route.view === 'inspection' ? (
+            <InspectionPage
+              key={current.id}
+              projectName={current.name}
+              mode={route.mode}
+              onModeChange={(mode) => openInspection(current, mode)}
+              onBack={() => open(current)}
+              renderScene={(mode, active) => (
+                <Suspense fallback={loading}>
+                  <Editor
+                    project={current}
+                    failed={failed}
+                    customObjects={customObjects}
+                    inspectionWorkspace={{ mode, active }}
+                    save={() => {}}
+                    onOpenCustomBuilder={() => {}}
+                    back={() => open(current)}
+                  />
+                </Suspense>
+              )}
+              renderStiffness={() => (
+                <Suspense fallback={loading}>
+                  <FrameStiffnessPage project={current} />
+                </Suspense>
+              )}
+            />
           ) : route.view === 'photo' ? (
             <PhotoPage key={current.id} project={current} back={() => open(current)} />
           ) : route.view === 'report' ? (
@@ -228,7 +255,7 @@ export function App() {
               onOpenMcp={() => setMcpOpen(true)}
               openReport={() => openReport(current)}
               openPhoto={() => openPhoto(current)}
-              openFrameStiffness={() => openFrameStiffness(current)}
+              openInspectionWorkspace={() => openInspection(current)}
               registerMcpEditor={registerMcpEditor}
               back={() => goHome()}
             />

@@ -199,7 +199,8 @@ type Props = {
   back: () => void
   openReport?: () => void
   openPhoto?: () => void
-  openFrameStiffness?: () => void
+  openInspectionWorkspace?: () => void
+  inspectionWorkspace?: { mode: 'section' | 'kinematics'; active: boolean }
   customObjects: CustomObjectDef[]
   onOpenCustomBuilder: (customId?: string, newDef?: CustomObjectDef) => void
   mcpStatus?: McpStatusInfo
@@ -258,7 +259,8 @@ export default function Editor({
   back,
   openReport,
   openPhoto,
-  openFrameStiffness,
+  openInspectionWorkspace,
+  inspectionWorkspace,
   customObjects,
   onOpenCustomBuilder,
   mcpStatus,
@@ -400,10 +402,22 @@ export default function Editor({
     kinTrack, setKinTrack, kinT, setKinT, kinTRef, setSecT, secTRef,
     kinBookmarks, secBookmarks, setKinBookmarks, setSecBookmarks,
     modelBounds, secMin, secMax, activeSecT, suspSummary, kinResult, kinMarkers,
-    inspectParts, inspectObjects, applySectionT, applyKinematicsT,
+    inspectParts, inspectObjects, kinematicsVisible, applySectionT, applyKinematicsT,
     toggleTimelinePlay, stepTimeline, scrubTimeline, resetTimelineStart,
     toggleTimelineBookmark, removeTimelineBookmark, closeInspect, startInspect,
-  } = useInspectionTimeline(p, objects)
+  } = useInspectionTimeline(p, objects, inspectionWorkspace)
+  const startedWorkspaceModes = useRef(new Set<'section' | 'kinematics'>())
+  useLayoutEffect(() => {
+    if (!inspectionWorkspace) return
+    setTimelinePlaying(false)
+    if (!inspectionWorkspace.active || startedWorkspaceModes.current.has(inspectionWorkspace.mode)) return
+    startedWorkspaceModes.current.add(inspectionWorkspace.mode)
+    if (inspectionWorkspace.mode === 'section') {
+      setSection((prev) => ({ ...prev, enabled: true, offset: Math.round(modelBounds.center[0]) }))
+    } else {
+      setKinematics((prev) => ({ ...prev, enabled: true }))
+    }
+  }, [inspectionWorkspace?.mode, inspectionWorkspace?.active, modelBounds.center[0]])
   const {
     assemblyOpen, assemblyProgress, setAssemblyProgress,
     assemblyPlan, assemblyDoneSet, currentAssemblyStep, assemblySummary,
@@ -429,7 +443,7 @@ export default function Editor({
     () => projectContinuousMirrors(p),
     [p.parts, p.joints, p.objects],
   )
-  const showPhysicalMirrors = !assemblyOpen && !kinematics.enabled && physicalMirrors.byPhysicalId.size > 0
+  const showPhysicalMirrors = !assemblyOpen && !kinematicsVisible && physicalMirrors.byPhysicalId.size > 0
   const sceneCutProject = useMemo(() => showPhysicalMirrors
     ? { ...p, parts: physicalMirrors.parts, joints: physicalMirrors.joints }
     : { ...p, parts: EMPTY_SCENE_CUT_PARTS, joints: undefined },
@@ -496,6 +510,7 @@ export default function Editor({
     },
   })
   function openInspect() {
+    if (openInspectionWorkspace && !inspectOpen) return openInspectionPage(openInspectionWorkspace)
     if (inspectOpen) return closeInspect()
     setHideSceneObjects(false)
     if (measureMode) closeMeasurements()
@@ -1154,13 +1169,13 @@ export default function Editor({
     [tool, pendingRoute, profile],
   )
   const inspectCuts = useMemo(() => {
-    if (!kinematics.enabled || !cad.cuts.size) return cad.cuts
+    if (!kinematicsVisible || !cad.cuts.size) return cad.cuts
     const cuts = new Map(cad.cuts)
     inspectParts.forEach((part, i) => {
       if (part !== p.parts[i]) cuts.delete(part.id)
     })
     return cuts
-  }, [kinematics.enabled, cad.cuts, inspectParts, p.parts])
+  }, [kinematicsVisible, cad.cuts, inspectParts, p.parts])
   const state = {
     ...settings,
     projection3d,
@@ -1183,11 +1198,11 @@ export default function Editor({
     pins: p.pins ?? EMPTY_PINS,
     links: p.links ?? EMPTY_LINKS,
     constructionPoints: template?.points,
-    section,
+    section: inspectionWorkspace && (!inspectOpen || inspectTab !== 'section') ? undefined : section,
     assembly: assemblyVisual,
     measurementOverlays,
     measurePlane,
-    measureNavigate: measureMode === 'navigate',
+    measureNavigate: Boolean(inspectionWorkspace) || measureMode === 'navigate',
     selectedMeasurementId,
     onMeasureItem,
     onMeasurePoints,
@@ -1331,7 +1346,7 @@ export default function Editor({
     copy,
     removeNode,
     remove,
-  })
+  }, inspectionWorkspace)
   async function exportFile(format: string) {
     try {
       assertExportReady(committedProject, format, { ...cad, hasPreview: Boolean(tx.kind), busy: Boolean(busy) })
@@ -1578,9 +1593,88 @@ export default function Editor({
     )
   }
   const Drawing = tool === 'pen' ? PenTool : tool === 'curve' ? Spline : Slash
+  const inspectionControls = inspectTab === 'section' ? (
+    <EditorSectionPanel
+      section={section}
+      bounds={{ min: secMin, max: secMax }}
+      onEnabledChange={(checked) => {
+        if (!checked) setTimelinePlaying(false)
+        setSection((prev) => ({ ...prev, enabled: checked }))
+      }}
+      onAxisChange={(axis) => {
+        setTimelinePlaying(false)
+        secTRef.current = 0.5
+        setSecT(0.5)
+        const idx = axis === 'Y' ? 1 : axis === 'Z' ? 2 : 0
+        setSection((prev) => ({ ...prev, enabled: true, axis, offset: Math.round(modelBounds.center[idx]) }))
+      }}
+      onOffsetChange={(offset) => {
+        setTimelinePlaying(false)
+        setSection((prev) => ({ ...prev, enabled: true, offset }))
+      }}
+      onOptionsChange={(options) => setSection((prev) => ({ ...prev, ...options }))}
+      reset={() => {
+        setTimelinePlaying(false)
+        secTRef.current = 0.5
+        setSecT(0.5)
+        setSection((prev) => ({
+          ...defaultSectionConfig(), enabled: prev.enabled, offset: Math.round(modelBounds.center[0]),
+        }))
+      }}
+      close={inspectionWorkspace ? undefined : closeInspect}
+    />
+  ) : (
+    <EditorKinematicsPanel
+      kinematics={kinematics}
+      suspension={suspSummary}
+      telemetry={kinResult.telemetry}
+      playing={timelinePlaying && inspectTab === 'kinematics'}
+      changeBump={(corner, bump) => {
+        setTimelinePlaying(false)
+        setKinematics((prev) => {
+          if (corner === 'swingarm') return { ...prev, enabled: true, rearLeft: bump, rearRight: bump }
+          const next = { ...prev, enabled: true, [corner]: bump }
+          if (prev.linkFront && corner === 'frontLeft') next.frontRight = bump
+          if (prev.linkFront && corner === 'frontRight') next.frontLeft = bump
+          if (prev.linkRear && corner === 'rearLeft') next.rearRight = bump
+          if (prev.linkRear && corner === 'rearRight') next.rearLeft = bump
+          return next
+        })
+      }}
+      linkAxle={(axle, linked) =>
+        setKinematics((prev) =>
+          axle === 'front'
+            ? { ...prev, linkFront: linked, ...(linked ? { frontRight: prev.frontLeft } : {}) }
+            : { ...prev, linkRear: linked, ...(linked ? { rearRight: prev.rearLeft } : {}) },
+        )
+      }
+      applyPreset={(preset) => {
+        setTimelinePlaying(false)
+        setKinTrack(preset)
+        const position = preset === 'roll' ? 0.75 : 0.25
+        kinTRef.current = position
+        setKinT(position)
+        const values =
+          preset === 'bump' ? { frontLeft: 80, frontRight: 80, rearLeft: 80, rearRight: 80 }
+            : preset === 'diagonal' ? { frontLeft: 85, frontRight: -45, rearLeft: -45, rearRight: 85 }
+              : { frontLeft: -60, frontRight: 60, rearLeft: -60, rearRight: 60 }
+        setKinematics((prev) => ({ ...prev, enabled: true, ...values }))
+      }}
+      togglePlay={toggleTimelinePlay}
+      reset={() => {
+        setTimelinePlaying(false)
+        kinTRef.current = 0
+        setKinT(0)
+        setKinematics((prev) => ({
+          ...defaultKinematicsConfig(), enabled: true, linkFront: prev.linkFront, linkRear: prev.linkRear,
+        }))
+      }}
+      close={inspectionWorkspace ? undefined : closeInspect}
+    />
+  )
   return (
-    <div className="editor">
-      <EditorHeader
+    <div className={inspectionWorkspace ? 'editor editor-inspection-workspace' : 'editor'}>
+      {!inspectionWorkspace && <EditorHeader
         projectName={p.name}
         iconsOnly={toolbarIconsOnly && !template}
         template={template ? { show: template.showInspector, toggle: template.toggleInspector } : undefined}
@@ -1613,8 +1707,8 @@ export default function Editor({
         openReport={openReport}
         openPhoto={openPhoto && (() => openInspectionPage(openPhoto))}
         openExport={() => open('export')}
-      />
-      <EditorToolbar
+      />}
+      {!inspectionWorkspace && <EditorToolbar
         hidden={Boolean(assemblyOpen || measureMode)}
         left={left}
         right={right}
@@ -1674,8 +1768,9 @@ export default function Editor({
         }
         toggleAutoJoint={toggleAutoJoint}
         openJoints={() => open('joints')}
-      />
+      />}
       <main
+        aria-label={inspectionWorkspace ? (inspectTab === 'section' ? 'Сечение' : 'Кинематика') : undefined}
         ref={workRef}
         className={'work' + (resizingPanel ? ' is-resizing' : '')}
         style={
@@ -1685,7 +1780,7 @@ export default function Editor({
           } as CSSProperties
         }
       >
-        {left && (
+        {!inspectionWorkspace && left && (
           <aside className="tree">
             {assemblyOpen ? (
               <EditorAssemblyTree
@@ -1765,7 +1860,7 @@ export default function Editor({
             {template?.leftFooter}
           </aside>
         )}
-        {left && (
+        {!inspectionWorkspace && left && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -1811,7 +1906,7 @@ export default function Editor({
               done={() => setPickMode('')}
             />
           )}
-          {!assemblyOpen && symmetry.enabled && (
+          {!inspectionWorkspace && !assemblyOpen && symmetry.enabled && (
             <EditorSymmetryControls
               symmetry={symmetry}
               setAxis={(axis) => setSymmetry((prev) => ({ ...prev, axis }))}
@@ -1852,7 +1947,7 @@ export default function Editor({
               onResetProgress={resetAssemblyProgress}
             />
           )}
-          {inspectOpen && (
+          {inspectOpen && !inspectionWorkspace && (
             <EditorInspectionPanel
               tab={inspectTab}
               chooseTab={(tab) => {
@@ -1861,87 +1956,8 @@ export default function Editor({
                 if (tab === 'kinematics') setKinematics((prev) => ({ ...prev, enabled: true }))
               }}
               close={closeInspect}
-              openStiffness={openFrameStiffness && (() => openInspectionPage(openFrameStiffness))}
             >
-              {inspectTab === 'section' ? (
-                <EditorSectionPanel
-                  section={section}
-                  bounds={{ min: secMin, max: secMax }}
-                  onEnabledChange={(checked) => {
-                    if (!checked) setTimelinePlaying(false)
-                    setSection((prev) => ({ ...prev, enabled: checked }))
-                  }}
-                  onAxisChange={(axis) => {
-                    setTimelinePlaying(false)
-                    secTRef.current = 0.5
-                    setSecT(0.5)
-                    const idx = axis === 'Y' ? 1 : axis === 'Z' ? 2 : 0
-                    setSection((prev) => ({ ...prev, enabled: true, axis, offset: Math.round(modelBounds.center[idx]) }))
-                  }}
-                  onOffsetChange={(offset) => {
-                    setTimelinePlaying(false)
-                    setSection((prev) => ({ ...prev, enabled: true, offset }))
-                  }}
-                  onOptionsChange={(options) => setSection((prev) => ({ ...prev, ...options }))}
-                  reset={() => {
-                    setTimelinePlaying(false)
-                    secTRef.current = 0.5
-                    setSecT(0.5)
-                    setSection((prev) => ({
-                      ...defaultSectionConfig(), enabled: prev.enabled, offset: Math.round(modelBounds.center[0]),
-                    }))
-                  }}
-                  close={closeInspect}
-                />
-              ) : (
-                <EditorKinematicsPanel
-                  kinematics={kinematics}
-                  suspension={suspSummary}
-                  telemetry={kinResult.telemetry}
-                  playing={timelinePlaying && inspectTab === 'kinematics'}
-                  changeBump={(corner, bump) => {
-                    setTimelinePlaying(false)
-                    setKinematics((prev) => {
-                      if (corner === 'swingarm') return { ...prev, enabled: true, rearLeft: bump, rearRight: bump }
-                      const next = { ...prev, enabled: true, [corner]: bump }
-                      if (prev.linkFront && corner === 'frontLeft') next.frontRight = bump
-                      if (prev.linkFront && corner === 'frontRight') next.frontLeft = bump
-                      if (prev.linkRear && corner === 'rearLeft') next.rearRight = bump
-                      if (prev.linkRear && corner === 'rearRight') next.rearLeft = bump
-                      return next
-                    })
-                  }}
-                  linkAxle={(axle, linked) =>
-                    setKinematics((prev) =>
-                      axle === 'front'
-                        ? { ...prev, linkFront: linked, ...(linked ? { frontRight: prev.frontLeft } : {}) }
-                        : { ...prev, linkRear: linked, ...(linked ? { rearRight: prev.rearLeft } : {}) },
-                    )
-                  }
-                  applyPreset={(preset) => {
-                    setTimelinePlaying(false)
-                    setKinTrack(preset)
-                    const position = preset === 'roll' ? 0.75 : 0.25
-                    kinTRef.current = position
-                    setKinT(position)
-                    const values =
-                      preset === 'bump' ? { frontLeft: 80, frontRight: 80, rearLeft: 80, rearRight: 80 }
-                        : preset === 'diagonal' ? { frontLeft: 85, frontRight: -45, rearLeft: -45, rearRight: 85 }
-                          : { frontLeft: -60, frontRight: 60, rearLeft: -60, rearRight: 60 }
-                    setKinematics((prev) => ({ ...prev, enabled: true, ...values }))
-                  }}
-                  togglePlay={toggleTimelinePlay}
-                  reset={() => {
-                    setTimelinePlaying(false)
-                    kinTRef.current = 0
-                    setKinT(0)
-                    setKinematics((prev) => ({
-                      ...defaultKinematicsConfig(), enabled: true, linkFront: prev.linkFront, linkRear: prev.linkRear,
-                    }))
-                  }}
-                  close={closeInspect}
-                />
-              )}
+              {inspectionControls}
             </EditorInspectionPanel>
           )}
           {note && <div className="toast warning">{note}</div>}
@@ -2023,7 +2039,13 @@ export default function Editor({
             </>
           )}
         </EditorViewport>
-        {(right || measureMode) && !assemblyOpen && (
+        {inspectionWorkspace && (
+          <aside className="inspection-workspace-controls" aria-label="Настройки режима">
+            <h2>{inspectTab === 'section' ? 'Сечение' : 'Кинематика'}</h2>
+            {inspectionControls}
+          </aside>
+        )}
+        {!inspectionWorkspace && (right || measureMode) && !assemblyOpen && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -2039,7 +2061,7 @@ export default function Editor({
             onKeyDown={(e) => handleResizerKey('right', e)}
           />
         )}
-        {(right || measureMode) && !assemblyOpen && (
+        {!inspectionWorkspace && (right || measureMode) && !assemblyOpen && (
           <aside className="inspector">
             {measureMode ? (
               <MeasurementsPanel
@@ -2564,7 +2586,7 @@ export default function Editor({
           </aside>
         )}
       </main>
-      <EditorStatusBar settings={settings} zoomSteps={zoomSteps} coords={coords} />
+      {!inspectionWorkspace && <EditorStatusBar settings={settings} zoomSteps={zoomSteps} coords={coords} />}
       {['help', 'keys'].includes(modal) && <Help keys={modal === 'keys'} close={close} />}
       {modal === 'joints' && (
         <JointDialog

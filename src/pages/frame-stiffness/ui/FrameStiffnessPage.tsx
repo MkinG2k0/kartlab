@@ -1,12 +1,12 @@
-import { ArrowLeft, Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
 import type { Project } from '@/entities/project'
 import { buildFrameModel, solveFrameStiffness, type FrameNode } from '@/features/frame-stiffness'
 import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
 import { demoFrame } from '../model/demo'
 import { StiffnessViewport } from './StiffnessViewport'
 
-type Props = { project: Project; back: () => void }
+type Props = { project: Project }
 type State = { model: ReturnType<typeof buildFrameModel>; conditions: Conditions; outcome: ReturnType<typeof solveFrameStiffness> }
 type Picks = [string, string, string, string]
 
@@ -21,13 +21,12 @@ const readInput = (n: string) => Number(n.replace(',', '.'))
 const describeNode = (node: FrameNode, labels: Record<string, string>) =>
   `${labels[node.id] ?? node.id} · ${node.position.map(fmt).join('; ')} мм`
 
-export default function FrameStiffnessPage({ project, back }: Props) {
+export default function FrameStiffnessPage({ project }: Props) {
   const [demo, setDemo] = useState(false)
-  useEffect(() => window.scrollTo(0, 0), [project.id])
-  return <FrameStiffnessScreen key={demo ? 'demo' : 'project'} project={project} back={back} demo={demo} toggleDemo={() => setDemo((on) => !on)} />
+  return <FrameStiffnessScreen key={demo ? 'demo' : 'project'} project={project} demo={demo} toggleDemo={() => setDemo((on) => !on)} />
 }
 
-function FrameStiffnessScreen({ project, back, demo, toggleDemo }: Props & { demo: boolean; toggleDemo: () => void }) {
+function FrameStiffnessScreen({ project, demo, toggleDemo }: Props & { demo: boolean; toggleDemo: () => void }) {
   const model = useMemo(() => demo ? demoFrame : buildFrameModel(project), [demo, project])
   const [reference, setReference] = useState<Reference | null>(() => demo ? null : loadReference(project.id))
   const [picks, setPicks] = useState<Picks>(() => {
@@ -98,15 +97,13 @@ function FrameStiffnessScreen({ project, back, demo, toggleDemo }: Props & { dem
   }
 
   return (
-    <main className="min-h-dvh bg-neutral-950 text-neutral-50">
+    <main className="bg-neutral-950 text-neutral-50">
       <div className="mx-auto max-w-[1500px] px-4 py-5 sm:px-7">
         <header className="mb-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <button type="button" className="btn" onClick={back}><ArrowLeft size={17} /> В редактор</button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-semibold sm:text-2xl">Жёсткость рамы на кручение</h2>
             <button type="button" className="btn" onClick={toggleDemo}>{demo ? 'Вернуться к проекту' : 'Учебный пример'}</button>
           </div>
-          <div className="mb-1 text-[13px] text-neutral-400">Инспекция / {demo ? 'Учебный пример' : project.name}</div>
-          <h1 className="text-2xl font-semibold sm:text-3xl">Жёсткость рамы на кручение</h1>
           <p className="mt-2 text-sm text-neutral-300">{
             demo ? 'Условная рама с выбранными точками. Пример не меняет проект и не сохраняет базу.'
               : 'Виртуальный стенд для сравнения вариантов голой рамы.'
@@ -159,29 +156,44 @@ function FrameStiffnessScreen({ project, back, demo, toggleDemo }: Props & { dem
           <div className="space-y-4">
             <form className={infoClass} onSubmit={calculate}>
               <h2 className="mb-2 text-base font-semibold">Опоры и нагрузка</h2>
-              <p className="mb-3 text-sm text-neutral-300">Задай две задние опоры и пару передних точек на одном поперечнике. Используй списки или точки на схеме.</p>
-              <div className="grid gap-3">
-                {pickNames.map((name, i) => (
-                  <div key={name}>
-                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
-                      <label className="text-xs font-medium text-neutral-200" htmlFor={`stiffness-pick-${i}`}>{name}</label>
-                      <button type="button" disabled={!model.ok}
-                        className={`rounded px-1 text-xs disabled:opacity-40 ${active === i ? 'font-medium text-yellow-300' : 'text-neutral-300 hover:text-neutral-50'}`}
-                        aria-pressed={active === i} aria-label={`Указать на схеме: ${name}`}
-                        onClick={() => setActive(active === i ? null : i)}>
-                        {active === i ? 'Выбор на схеме…' : 'Указать на схеме'}
-                      </button>
-                    </div>
-                    <select id={`stiffness-pick-${i}`} className={inputClass} disabled={!model.ok}
-                      value={chosen[i]?.id ?? ''} onChange={(e) => pickNode(i, e.target.value, true)}>
-                      <option value="">Не выбрано</option>
-                      {nodes.map((node) => <option key={node.id} value={node.id} disabled={picks.some((id, idx) => idx !== i && id === node.id)}>
-                        {describeNode(node, labels)}
-                      </option>)}
-                    </select>
-                  </div>
-                ))}
+              <p className="mb-3 text-sm text-neutral-300">Считается вся связанная рама; здесь только 4 точки стенда. Нажми нужную балку на схеме ближе к её концу.</p>
+              <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Точки стенда">
+                {pickNames.map((name, i) => {
+                  const node = chosen[i]
+                  const label = node ? describeNode(node, labels) : 'Не выбрано'
+                  return (
+                    <button key={name} type="button" disabled={!model.ok} aria-pressed={i === active}
+                      className={`min-w-0 rounded-lg border p-2 text-left focus-visible:outline-2 focus-visible:outline-yellow-300 disabled:opacity-40 ${i === active
+                        ? 'border-yellow-300/70 bg-yellow-300/10' : 'border-neutral-700 bg-neutral-950 hover:border-neutral-500'}`}
+                      onClick={() => setActive(i)}>
+                      <span className={`block text-xs font-medium ${i === active ? 'text-yellow-300' : 'text-neutral-100'}`}>{i + 1}. {name}</span>
+                      <span className="mt-1 block truncate text-xs text-neutral-400" title={label}>{label}</span>
+                    </button>
+                  )
+                })}
               </div>
+
+              <details className="mt-3 text-sm text-neutral-300">
+                <summary className="cursor-pointer">Выбрать узлы из списка</summary>
+                <div className="mt-2 grid gap-2">
+                  {pickNames.map((name, i) => (
+                    <label className="text-xs" key={name}>
+                      {name}
+                      <select className={`mt-1 ${inputClass}`} disabled={!model.ok}
+                        value={chosen[i]?.id ?? ''} onChange={(e) => pickNode(i, e.target.value, true)}>
+                        <option value="">Не выбрано</option>
+                        {nodes.map((node) => <option key={node.id} value={node.id} disabled={picks.some((id, idx) => idx !== i && id === node.id)}>
+                          {describeNode(node, labels)}
+                        </option>)}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </details>
+
+              <p className="mt-4 rounded-lg bg-neutral-950 p-2 text-xs text-neutral-300">
+                У каждой балки учитываются форма профиля, наружные размеры и толщина стенок. Материал задаётся один для всей рамы.
+              </p>
 
               <label className="mt-4 block text-xs text-neutral-300">
                 Сила на каждую переднюю точку, Н

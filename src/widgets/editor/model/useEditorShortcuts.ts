@@ -20,12 +20,20 @@ type Actions = Omit<
   handleViewportKey: (event: KeyboardEvent) => boolean
 }
 
-export function useEditorShortcuts(state: State, actions: Actions) {
+export function useEditorShortcuts(state: State, actions: Actions, inspectionOnly?: { active: boolean }) {
   // Like the original listener, capture this render's selection, mode and callbacks.
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       // Local controls own handled keys; dialogs outside Editor own their entire scope.
       if (event.defaultPrevented || event.isComposing || hasActiveModal()) return
+      if (inspectionOnly) {
+        if (!inspectionOnly.active || event.altKey || event.ctrlKey || event.metaKey || targetKind(event.target) !== 'other') return
+        if (event.code === 'KeyF') actions.frameSelection()
+        else if (event.code === 'Space' && !event.repeat) actions.toggleTimeline()
+        else return
+        event.preventDefault()
+        return
+      }
       const handled = dispatchEditorShortcut(
         {
           code: event.code,
