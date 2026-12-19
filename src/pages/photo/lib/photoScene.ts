@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import type { Project } from '@/entities/project'
+import type { Part, Project } from '@/entities/project'
 import { buildSceneObjectMesh } from '@/entities/project/catalog'
 import { iso, lighting, member, release, type CutMesh } from '@/entities/project/geometry'
 import type { Projection3d } from '@/shared/lib/viewport'
@@ -165,14 +165,14 @@ export function createPhotoScene(host: HTMLDivElement, contextLost: () => void) 
     if (planar) planarOrientation = orthographic.quaternion.clone()
     paint()
   }
-  function setProject(project: Project, cuts: ReadonlyMap<string, CutMesh>) {
+  function setProject(project: Project, cuts: ReadonlyMap<string, CutMesh>, objectContext: Part[]) {
     release(root)
     try {
       for (const part of project.parts) {
         if (!part.hidden) root.add(member(part, false, cuts.get(part.id)))
       }
       for (const object of project.objects ?? []) {
-        if (!object.hidden) root.add(buildSceneObjectMesh(object, false, { fine: true }, project.parts))
+        if (!object.hidden) root.add(buildSceneObjectMesh(object, false, { fine: true }, objectContext))
       }
       box.setFromObject(root)
     } catch (error) {

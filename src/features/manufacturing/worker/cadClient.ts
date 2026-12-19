@@ -11,6 +11,7 @@ export function computeCad(
   changed?: Set<string>,
   objects: SceneObject[] = [],
   cutContours = false,
+  objectContextParts?: Part[],
 ) {
   const worker = new Worker(new URL('./step.worker.ts', import.meta.url), { type: 'module' })
   const customObjects = step ? getCustomObjectRegistry() : []
@@ -23,6 +24,6 @@ export function computeCad(
       else resolve(data.result)
     }
     worker.onerror = () => reject(Error('Не удалось загрузить ядро CAD'))
-    worker.postMessage({ parts, objects, rules, step, changed, customObjects, cutContours })
+    worker.postMessage({ parts, objects, rules, step, changed, customObjects, cutContours, objectContextParts })
   }).finally(() => worker.terminate())
 }

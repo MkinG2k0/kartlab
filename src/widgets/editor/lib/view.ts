@@ -2,7 +2,7 @@ import * as T from 'three'
 import { driveTarget, endPoints, fitEnds, twoPoint, endLabel } from '@/entities/project'
 import { driveError } from '@/entities/project/catalog'
 import type { CutMesh } from '@/entities/project/geometry'
-import { lighting, member, release } from '@/entities/project/geometry'
+import { lighting, member, projectContinuousMirrors, release } from '@/entities/project/geometry'
 import { mirrored, near, reversePath, toPath } from '@/entities/project/geometry'
 import { CameraRig } from './CameraRig'
 import { AxesOverlay } from './AxesOverlay'
@@ -16,6 +16,7 @@ import {
   bezier,
   segments,
   type Knot,
+  type JointRule,
   type Path,
   type Symmetry,
   center,
@@ -104,6 +105,9 @@ const NO_SCENE_OBJECTS: SceneObject[] = []
 type State = Settings & {
   projection3d?: Projection3d
   cuts: Map<string, CutMesh>
+  physicalMirrors?: ReturnType<typeof projectContinuousMirrors>
+  physicalCuts?: ReadonlyMap<string, CutMesh>
+  mirrorRules?: JointRule[]
   parts: Part[]
   objects: SceneObject[]
   hideSceneObjects?: boolean
@@ -483,6 +487,8 @@ export class View {
       objectVisibilityChanged ||
       prev.lines !== s.lines ||
       prev.cuts !== s.cuts ||
+      prev.physicalMirrors !== s.physicalMirrors ||
+      prev.physicalCuts !== s.physicalCuts ||
       prev.pins !== s.pins ||
       prev.links !== s.links ||
       prev.assembly !== s.assembly ||
@@ -831,6 +837,11 @@ export class View {
   private rebuild(parts: Part[], objects: SceneObject[] = this.state.objects) {
     const state = this.state
     const renderedParts = state.hideSceneObjects ? parts.filter((part) => !part.route) : parts
+    const physicalMirrors = !state.physicalMirrors || state.assembly?.active
+      ? undefined
+      : parts === state.parts
+        ? state.physicalMirrors
+        : projectContinuousMirrors({ parts, joints: state.mirrorRules, objects })
     this.modelLayer.rebuild(renderedParts, state.hideSceneObjects ? NO_SCENE_OBJECTS : objects, state, Boolean(this.motion), {
       reset: () => this.selectionLayer.reset(state.constructionPoints),
       part: (part) =>
@@ -838,7 +849,7 @@ export class View {
           this.penMarkers(path, group, active, selectedNodes),
         ),
       object: (object, modelParts) => this.selectionLayer.showObject(object, modelParts, state),
-    })
+    }, physicalMirrors?.bySourceId, parts === state.parts ? state.physicalCuts : undefined)
     this.updateGizmo3d()
     this.applySection()
   }

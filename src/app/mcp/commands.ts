@@ -83,6 +83,7 @@ import {
   computeCad,
   cutEdgeSizes,
   cutPlanInputs,
+  manufacturingProject,
   DEFAULT_REPORT_CUT_MODE,
   formatCutAngle,
   prepareCutPlan,
@@ -367,14 +368,15 @@ function reportCutMode(value: unknown): CutPlanningMode {
 }
 
 async function materialReport(project: Project, wastePct: number, mode: CutPlanningMode) {
-  const { contextParts, outputParts, rules, plan } = prepareCutPlan(cutPlanInputs(project, mode))
+  const model = manufacturingProject(project)
+  const { contextParts, outputParts, rules, plan } = prepareCutPlan(cutPlanInputs(model, mode))
   const notches = new Set(outputParts.filter((part) =>
     plan.ends.get(part.id)?.some((end) => end.cutters?.length),
   ).map((part) => part.id))
   const cuts = notches.size
     ? (await computeCad(contextParts, rules, false, undefined, undefined, notches, [], true)).meshes
     : undefined
-  return buildProjectReport(project, wastePct, cuts, mode)
+  return buildProjectReport(model, wastePct, cuts, mode)
 }
 
 export async function executeMcpMethod(

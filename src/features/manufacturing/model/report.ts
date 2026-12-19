@@ -19,6 +19,7 @@ import { cornerCutPlane, endDirection, partGeometry, type CornerCutPlane, type C
 import { cadCutContour, planarCutContour, type CutContour } from './cutContour'
 import { cutPlanInputs, prepareCutPlan, DEFAULT_REPORT_CUT_MODE, type CutPlanningMode } from './cutPlanning'
 import { getRoutePreset, routeBendLimit, routeMinBendRadius } from '@/entities/project/catalog'
+import { manufacturingProject } from './manufacturingProject'
 import { cutPieceFingerprint } from './cutProgress'
 import { estimateStock6m, fitsStock6m, SAW_KERF_MM, STOCK_LENGTH_MM, type Stock6mEstimate } from './stockPacking'
 
@@ -636,10 +637,12 @@ export function buildProjectReport(
   wastePct = 10,
   cuts?: Map<string, CutMesh>,
   mode: CutPlanningMode = DEFAULT_REPORT_CUT_MODE,
+  options: { physicalMirrors?: boolean } = {},
 ): ProjectReport {
-  const { contextParts, outputParts, plan } = prepareCutPlan(cutPlanInputs(project, mode))
+  const model = options.physicalMirrors === false ? project : manufacturingProject(project)
+  const { contextParts, outputParts, plan } = prepareCutPlan(cutPlanInputs(model, mode))
   const visible = outputParts.filter((part) => !part.route)
-  const hiddenParts = project.parts.filter((part) => part.hidden && !part.route).length
+  const hiddenParts = model.parts.filter((part) => part.hidden && !part.route).length
   const byId = new Map(contextParts.filter((part) => !part.route).map((part) => [part.id, part]))
   const allFrames = new Map([...byId.values()].map((part) => [part.id, buildFrames(part)]))
 

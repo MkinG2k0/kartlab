@@ -18,6 +18,7 @@ self.onmessage = async ({
     changed?: Set<string>
     customObjects?: CustomObjectDef[]
     cutContours?: boolean
+    objectContextParts?: Part[]
   }
 }) => {
   let current = ''
@@ -59,7 +60,7 @@ self.onmessage = async ({
     for (const [index, o] of objJobs.entries()) {
       current = o.name
       try {
-        solids.push(buildSceneObjectCad(o, parts))
+        solids.push(buildSceneObjectCad(o, data.objectContextParts ?? parts))
       } catch (e) {
         const reason =
           e instanceof Error && /^[А-Я]/.test(e.message) ? e.message : 'Не удалось построить объект для STEP'

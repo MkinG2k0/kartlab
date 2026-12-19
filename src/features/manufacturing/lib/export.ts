@@ -5,6 +5,7 @@ import { tube, release, cutGeometry } from '@/entities/project/geometry'
 import { buildSceneObjectMesh } from '@/entities/project/catalog'
 import { computeCad } from '../worker/cadClient'
 import { cutPlanInputs } from '../model/cutPlanning'
+import { manufacturingProject } from '../model/manufacturingProject'
 import type { CutMesh } from '@/entities/project/geometry'
 import { assertExportReady, normalizeExportFormat, type ExportCadState } from '../model/exportReadiness'
 export async function export3d(
@@ -17,12 +18,14 @@ export async function export3d(
   assertExportReady(p, format, { ...state, cuts })
   const normalized = normalizeExportFormat(format)
   if (!normalized || normalized === 'json') throw Error('Для JSON используйте экспорт проекта')
-  const { contextParts, outputParts: parts, rules } = cutPlanInputs(p)
+  const model = normalized === 'step' ? manufacturingProject(p) : p
+  const { contextParts, outputParts: parts, rules } = cutPlanInputs(model)
   const objects = (p.objects ?? []).filter((obj) => !obj.hidden)
   if (!parts.length && !objects.length) throw Error('Нет видимых деталей')
   const file = p.name + '.' + normalized
   if (normalized === 'step') {
-    const result = await computeCad(contextParts, rules, true, progress, undefined, undefined, p.objects ?? [])
+    const result = await computeCad(contextParts, rules, true, progress, undefined, undefined, p.objects ?? [], false,
+      model === p ? undefined : p.parts)
     if (!result.blob) throw Error(result.warnings[0] ?? 'Ошибка STEP')
     download(result.blob, file)
     return

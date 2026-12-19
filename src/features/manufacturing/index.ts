@@ -15,3 +15,4 @@ export {
 export type { CutEnd, CutInstance, CutPiece, PartReport, ProjectReport } from './model/report'
 export { computeCad } from './worker/cadClient'
 export { cutPlanInputs, prepareCutPlan, DEFAULT_REPORT_CUT_MODE, type CutPlanningMode } from './model/cutPlanning'
+export { manufacturingProject } from './model/manufacturingProject'

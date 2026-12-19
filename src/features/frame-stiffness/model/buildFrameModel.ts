@@ -1,5 +1,6 @@
 import { Quaternion } from 'three'
 import { segments, sideAxes, validPart, vec, xyz, type Part, type Project } from '@/entities/project'
+import { projectContinuousMirrors } from '@/entities/project/geometry'
 import type { FrameBeam, FrameNode, FrameSection } from './solveFrameStiffness'
 
 export type FrameModel =
@@ -84,6 +85,13 @@ export function buildFrameModel(project: Project): FrameModel {
         return fail(`Привязанные точки не совпадают: ${first.label} и ${anchor.label}. Проверьте их в редакторе.`)
       }
       welds.join(first.node.id, anchor.node.id)
+    }
+  }
+  // Keep the editable half-node IDs and all authored pins. A physically
+  // continuous mirror seam shares the same beam node, just like a rigid pin.
+  for (const { seams } of projectContinuousMirrors(project).byPhysicalId.values()) {
+    for (const { refs: [a, b] } of seams) {
+      welds.join(anchorId(a.part, a.index), anchorId(b.part, b.index))
     }
   }
   const nodes: FrameNode[] = []
