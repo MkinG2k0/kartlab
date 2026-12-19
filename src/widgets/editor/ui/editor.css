@@ -77,7 +77,7 @@
   width: 15px;
 }
 .toolbar {
-  height: 62px;
+  height: 48px;
 }
 .toolbar > .icon {
   flex-shrink: 0;
@@ -130,11 +130,17 @@
   background: var(--panel);
   border-color: var(--line);
 }
+.stage-top .toolbar-settings-stage {
+  inset-inline: 0 auto;
+}
 .toolbar-settings button {
   justify-content: flex-start;
 }
 .toolbar-settings-indicator {
   background: var(--yellow);
+}
+.toolbar-settings-indicator.warning {
+  background: #ffad98;
 }
 .editor .enabled {
   color: var(--yellow);
@@ -1042,15 +1048,6 @@
   pointer-events: none;
   font-style: normal;
 }
-.stage-top .number input {
-  width: 90px;
-  padding-block: 5px;
-}
-.stage-top .number input {
-  padding-left: 22px;
-  background: #202228;
-}
-.stage-top .number span,
 .triple .number span {
   position: absolute;
   left: 7px;
