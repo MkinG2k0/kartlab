@@ -197,6 +197,7 @@ type Props = {
   failed: boolean
   back: () => void
   openReport?: () => void
+  openPhoto?: () => void
   customObjects: CustomObjectDef[]
   onOpenCustomBuilder: (customId?: string, newDef?: CustomObjectDef) => void
   mcpStatus?: McpStatusInfo
@@ -253,6 +254,7 @@ export default function Editor({
   failed,
   back,
   openReport,
+  openPhoto,
   customObjects,
   onOpenCustomBuilder,
   mcpStatus,
@@ -1584,6 +1586,13 @@ export default function Editor({
         showKeys={() => open('keys')}
         showHelp={() => open('help')}
         openReport={openReport}
+        openPhoto={openPhoto && (() => {
+          if (tx.kind || rotation || pickMode || penCount || tool !== 'select') {
+            message('Сначала завершите текущее действие в редакторе')
+            return
+          }
+          openPhoto()
+        })}
         openExport={() => open('export')}
       />
       <EditorToolbar

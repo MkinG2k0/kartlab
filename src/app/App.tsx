@@ -13,6 +13,7 @@ import { useProjectRepository } from './providers/useProjectRepository'
 
 const Editor = lazy(() => import('@/pages/editor'))
 const ReportPage = lazy(() => import('@/pages/report'))
+const PhotoPage = lazy(() => import('@/pages/photo'))
 const ObjectBuilder = lazy(() => import('@/pages/object-builder').then((m) => ({ default: m.ObjectBuilder })))
 
 const loading = (
@@ -51,6 +52,11 @@ export function App() {
     setMenu('')
     location.hash = p.id + '/report'
     setRoute({ id: p.id, view: 'report' })
+  }
+  function openPhoto(p: Project) {
+    setMenu('')
+    location.hash = p.id + '/photo'
+    setRoute({ id: p.id, view: 'photo' })
   }
   function openCustomBuilder(customId?: string, newDef?: CustomObjectDef) {
     const activeProjId = route.view !== 'customBuilder' && route.id ? route.id : ''
@@ -181,7 +187,9 @@ export function App() {
           </aside>
         )}
         <Suspense fallback={loading}>
-          {route.view === 'report' ? (
+          {route.view === 'photo' ? (
+            <PhotoPage key={current.id} project={current} back={() => open(current)} />
+          ) : route.view === 'report' ? (
             <ReportPage
               key={current.id}
               project={current}
@@ -211,6 +219,7 @@ export function App() {
               mcpLogCount={mcp.logs.length}
               onOpenMcp={() => setMcpOpen(true)}
               openReport={() => openReport(current)}
+              openPhoto={() => openPhoto(current)}
               registerMcpEditor={registerMcpEditor}
               back={() => goHome()}
             />
