@@ -1,0 +1,24 @@
+.work {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  position: relative;
+}
+.work.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+.work.is-resizing .stage canvas {
+  pointer-events: none;
+}
+.work aside {
+  background: var(--panel);
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tree {
+  width: var(--tree-w, 245px);
+  border-right: 1px solid var(--line);
+}

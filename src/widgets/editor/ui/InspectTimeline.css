@@ -1,0 +1,151 @@
+.inspect-timeline {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(740px, calc(100% - 28px));
+  z-index: 26;
+  background: rgba(24, 26, 32, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid #353a46;
+  border-radius: 12px;
+  padding: 9px 12px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
+  color: #e6e9ef;
+  font-size: 12px;
+}
+.inspect-tl-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inspect-tl-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.inspect-tl-transport button,
+.tl-bookmark-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: #232730;
+  border: 1px solid #323744;
+  color: #cfd5e0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+.inspect-tl-transport button:hover,
+.tl-bookmark-btn:hover {
+  background: #2c313d;
+  color: #ffffff;
+}
+.inspect-tl-transport button.tl-play {
+  background: #59efb422;
+  border-color: #59efb480;
+  color: #59efb4;
+}
+.inspect-tl-transport button.tl-play.on {
+  background: #59efb438;
+  border-color: #59efb4;
+  color: #ffffff;
+}
+.tl-bookmark-btn.on {
+  background: #ffca2824;
+  border-color: #ffca2880;
+  color: var(--yellow);
+}
+.inspect-tl-mode {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.inspect-tl-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: #14161b;
+  border: 1px solid #2b303a;
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+.inspect-tl-status .tl-axis {
+  color: #9ba4b5;
+}
+.inspect-tl-status .tl-state-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #232730;
+  color: #8c95a6;
+}
+.inspect-tl-status .tl-state-badge.on {
+  background: #59efb422;
+  color: #59efb4;
+}
+.inspect-tl-status .tl-coord {
+  color: #e6e9ef;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.inspect-tl-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #14161b;
+  border: 1px solid #2b303a;
+  border-radius: 7px;
+  padding: 2px;
+}
+.inspect-tl-seg button {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #aeb6c4;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.inspect-tl-seg button:hover {
+  color: #ffffff;
+  background: #232730;
+}
+.inspect-tl-seg button.on {
+  background: #59efb422;
+  border-color: #59efb480;
+  color: #59efb4;
+  font-weight: 600;
+}
+.inspect-tl-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.inspect-tl-time {
+  font-size: 11px;
+  color: #b7c0cf;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.inspect-tl-scrubber {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.inspect-tl-track-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}

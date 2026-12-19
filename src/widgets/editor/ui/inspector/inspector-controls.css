@@ -1,0 +1,57 @@
+.inspector h3 {
+  margin-bottom: 11px;
+  font-weight: 600;
+}
+.inspector .btn,
+.inspector .switch {
+  font-size: 13px;
+  height: 36px;
+}
+.inspector .switch {
+  gap: 4px;
+  background: #111316;
+  border-radius: 8px;
+}
+.inspector .switch button {
+  gap: 7px;
+}
+.inspector .switch svg,
+.inspector .btn svg {
+  width: 16px;
+  height: 16px;
+}
+.inspector .wide {
+  width: 100%;
+}
+.inspector .btn {
+  margin-top: 8px;
+  background: #24272e;
+  justify-content: start;
+  padding: 0 12px;
+}
+.inspector .btn:hover {
+  background: #32353b;
+}
+.inspector .btn.primary {
+  background: var(--yellow);
+  border-color: transparent;
+  color: #151310;
+  font-weight: 670;
+}
+.inspector .btn.primary:hover:not(:disabled) {
+  background: #ffda5b;
+}
+.fillet-actions .btn {
+  justify-content: center;
+}
+.inspector .btn kbd {
+  margin-left: auto;
+}
+.ins-name button {
+  max-width: 100%;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.ins-name button:disabled {
+  opacity: 1;
+}

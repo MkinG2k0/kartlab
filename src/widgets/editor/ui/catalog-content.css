@@ -1,0 +1,16 @@
+.sub-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.catalog-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.catalog-actions .btn {
+  flex: 1;
+  height: 38px;
+  font-size: 13px;
+  padding: 0 10px;
+}

@@ -1,0 +1,137 @@
+.stage-top {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  pointer-events: none;
+}
+.stage-top > * {
+  pointer-events: auto;
+}
+.view-buttons,
+.symmetry-bar,
+.gizmo-bar,
+.hint,
+.toast,
+.no-gl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #202228f5;
+  border: 1px solid #393c44;
+  border-radius: 9px;
+  box-shadow: 0 3px 15px #0002;
+  padding: 3px;
+}
+.symmetry-bar {
+  position: absolute;
+  top: 58px;
+  left: 14px;
+  z-index: 2;
+  gap: 6px;
+  padding: 4px 6px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 125px);
+}
+.symmetry-bar .bar-label {
+  font-size: 11px;
+  color: var(--muted);
+  padding-left: 4px;
+}
+.symmetry-bar .seg {
+  display: flex;
+  gap: 2px;
+  background: #131519;
+  border-radius: 6px;
+  padding: 2px;
+}
+.symmetry-bar .triple {
+  margin-top: 0;
+  width: 210px;
+}
+.symmetry-bar .triple .number input {
+  padding: 4px 4px 4px 18px;
+  font-size: 11.5px;
+}
+.symmetry-bar button,
+.gizmo-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: #c5cad4;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.symmetry-bar button:hover,
+.gizmo-bar button:hover {
+  background: #ffffff0d;
+  color: white;
+}
+.symmetry-bar button.on,
+.gizmo-bar button.on {
+  color: var(--yellow);
+  background: #ffca281a;
+}
+.gizmo-bar button.pin-btn {
+  color: #59efb4;
+  background: #59efb418;
+}
+.gizmo-bar button.pin-btn.warn {
+  color: #ffba9b;
+  background: #ffba9b18;
+}
+.gizmo-bar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 58px;
+  z-index: 2;
+  gap: 3px;
+  padding: 3px;
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.gizmo-bar i {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+.view-buttons button {
+  font-size: 12px;
+  height: 28px;
+  padding-inline: 8px;
+  font-weight: 550;
+  gap: 5px;
+}
+.view-buttons svg {
+  width: 16px;
+}
+.hint,
+.toast,
+.no-gl {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 18px;
+  padding: 8px 14px;
+  font-size: 12px;
+  color: #dddfe3;
+  gap: 10px;
+  max-width: 95%;
+  width: max-content;
+  text-align: center;
+  pointer-events: none;
+}
+.hint button {
+  pointer-events: auto;
+}

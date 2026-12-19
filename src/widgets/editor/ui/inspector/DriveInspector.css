@@ -1,0 +1,32 @@
+.drive-panel, .drive-mate, .drive-stats {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.drive-panel {
+  margin-bottom: 16px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.drive-panel p, .drive-stats {
+  color: var(--muted);
+}
+.drive-stats {
+  padding: 10px;
+  background: #171a21;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.drive-stats span {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.drive-stats b {
+  font-variant-numeric: tabular-nums;
+  color: #f3f5f8;
+}
+.drive-warning {
+  color: #ffc461;
+  font-size: 12px;
+}

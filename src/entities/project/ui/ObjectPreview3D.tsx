@@ -383,7 +383,7 @@ export function ObjectPreview3D({
 
   return (
     <div className="catalog-preview">
-      <div className="preview-head">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[#15171c] px-3 py-[10px]">
         <div className="preview-dims" aria-label="Габариты превью">
           <span className="axis-x">X {fmt(dims[0], 1)}</span>
           <em>×</em>
@@ -392,7 +392,7 @@ export function ObjectPreview3D({
           <span className="axis-z">Z {fmt(dims[2], 1)}</span>
           <small>мм</small>
         </div>
-        <div className="preview-views">
+        <div className="preview-views inline-flex gap-1">
           {(
             [
               ['iso', 'Изо'],
@@ -422,7 +422,7 @@ export function ObjectPreview3D({
         {invalid && !noGL && <div className="preview-invalid">Проверьте параметры</div>}
       </div>
 
-      <div className="preview-foot">
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--line)] bg-[#15171c] px-3 py-2 text-[11px] text-[var(--muted)]">
         <span>Сетка {gridStep} мм</span>
         <span>ЛКМ — вращение · Колесо — зум</span>
       </div>

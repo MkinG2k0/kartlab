@@ -17,7 +17,7 @@ export function EditorViewPresets({
 }: EditorViewPresetsOptions) {
   return (
     <fieldset className="mt-2 grid gap-1">
-      <legend className="toolbar-group-label px-2 py-1">Пресеты вида</legend>
+      <legend className="px-2 py-1 text-[10px] leading-[14px] font-[650] tracking-[0.035em] text-[var(--muted)]">Пресеты вида</legend>
       <button
         type="button"
         className={objectsHidden ? 'chosen' : ''}

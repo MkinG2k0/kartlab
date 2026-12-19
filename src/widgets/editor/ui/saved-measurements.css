@@ -1,0 +1,15 @@
+.measure-saved-item + .measure-saved-item {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.measure-saved-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.measure-saved-heading .icon {
+  width: 28px;
+  height: 28px;
+}

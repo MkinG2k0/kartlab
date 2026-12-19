@@ -113,7 +113,7 @@ export function EditorMeasurementViewSettings(props: PlaneOffsetProps) {
     <ToolSettingsDisclosure stage>
       {() => (
         <fieldset>
-          <legend className="toolbar-group-label px-2 py-1">Рабочая плоскость</legend>
+          <legend className="px-2 py-1 text-[10px] leading-[14px] font-[650] tracking-[0.035em] text-[var(--muted)]">Рабочая плоскость</legend>
           <PlaneOffset {...props} />
         </fieldset>
       )}
@@ -163,7 +163,7 @@ export function EditorToolbarSettings({
       {(close) => (
         <>
           <fieldset className="grid gap-1">
-            <legend className="toolbar-group-label px-2 py-1">Вид и привязка</legend>
+            <legend className="px-2 py-1 text-[10px] leading-[14px] font-[650] tracking-[0.035em] text-[var(--muted)]">Вид и привязка</legend>
             <button
               type="button"
               className={settings.lines ? 'chosen' : ''}
@@ -215,7 +215,7 @@ export function EditorToolbarSettings({
             />
           )}
           <fieldset className="mt-2 grid gap-1">
-            <legend className="toolbar-group-label px-2 py-1">Стыки труб</legend>
+            <legend className="px-2 py-1 text-[10px] leading-[14px] font-[650] tracking-[0.035em] text-[var(--muted)]">Стыки труб</legend>
             <button
               type="button"
               className={hasAutoJoint ? 'chosen' : ''}

@@ -1,0 +1,10 @@
+.ed-foot {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  font-size: 11px;
+  color: #a4aab7;
+  gap: 20px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}

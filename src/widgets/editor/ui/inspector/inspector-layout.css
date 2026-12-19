@@ -1,0 +1,28 @@
+.inspector {
+  width: var(--inspector-w, 286px);
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #3a3d45 transparent;
+}
+.inspector .number span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inspector .number input {
+  flex-shrink: 0;
+}
+.inspector .param-hint {
+  overflow-wrap: anywhere;
+}
+.inspector section {
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.inspector section p {
+  color: #aaafbc;
+  font-size: 12px;
+  line-height: 1.55;
+  margin-top: 10px;
+}

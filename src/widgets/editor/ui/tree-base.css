@@ -1,0 +1,106 @@
+.tree-tabs {
+  display: flex;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
+  background: #14161a;
+}
+.tree-tab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tree-tab:hover {
+  color: #e3e5e9;
+  background: #ffffff06;
+}
+.tree-tab[aria-selected='true'] {
+  color: var(--yellow);
+}
+.tree-tab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 10px 0;
+  border-block-end: 2px solid var(--yellow);
+}
+.tree-tabpanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.tree-measure-toggle {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 5px;
+}
+.tree-measures {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tree-measure-note {
+  margin: 2px 4px 4px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #ffffff07;
+  border: 1px solid var(--line);
+  color: #aaafbc;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.tree-measure-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #17191e;
+}
+.tree-measure-item.is-selected {
+  border-color: #ffca2870;
+  background: #ffca2810;
+}
+.tree-measure-item .measure-values {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+.tree-measure-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.tree-measure-select strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+.measure-plane-badge {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #72deef1e;
+  border: 1px solid #72deef45;
+  color: #72deef;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.measure-summary {
+  margin-left: auto;
+  color: #e3e5e9;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

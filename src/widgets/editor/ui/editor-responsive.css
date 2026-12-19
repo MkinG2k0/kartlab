@@ -1,0 +1,106 @@
+@media (max-width: 1250px) {
+  .ed-head,
+  .toolbar {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+}
+@media (max-width: 1000px) {
+  .tree {
+    position: absolute;
+    z-index: 5;
+    inset: 0 auto 0 0;
+    width: min(var(--tree-w, 245px), 85vw);
+  }
+  .panel-resizer-left {
+    display: none;
+  }
+  .save-status {
+    display: none;
+  }
+  .tools > div > button > span {
+    display: none;
+  }
+  .tools > div > button {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .inspector {
+    position: absolute;
+    z-index: 5;
+    inset: 0 0 0 auto;
+    width: min(var(--inspector-w, 286px), 90vw);
+  }
+  .panel-resizer-right {
+    display: none;
+  }
+  .ed-head img,
+  .ed-head > div > i,
+  .ed-head .shortcuts,
+  .ed-head .measure-mode-label,
+  .ed-foot > span:nth-child(2) {
+    display: none;
+  }
+  .ed-head {
+    height: 50px;
+  }
+  .ed-head .btn {
+    padding-inline: 8px;
+    font-size: 12px;
+    margin-left: 0;
+  }
+  .ed-head .btn svg {
+    width: 15px;
+  }
+  .project-title {
+    font-size: 13px;
+  }
+  .ed-head .icon {
+    width: 28px;
+  }
+  .toolbar {
+    height: 55px;
+  }
+  .toolbar .scrollbar {
+    scrollbar-width: thin;
+    scrollbar-color: #3a414c transparent;
+  }
+  .toolbar-settings {
+    inset-inline-end: 12px;
+  }
+  .stage-top {
+    left: 8px;
+    top: 8px;
+  }
+  .symmetry-bar {
+    left: 8px;
+    top: 50px;
+    max-width: calc(100% - 16px);
+  }
+  .gizmo-bar {
+    bottom: 50px;
+  }
+  .hint {
+    font-size: 11px;
+  }
+  .work aside {
+    box-shadow: 0 10px 24px #0004;
+  }
+  .ed-foot {
+    font-size: 10px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .ed-foot div {
+    gap: 8px;
+  }
+  .toast.warning {
+    position: fixed;
+    bottom: 40px;
+  }
+}
+
+.ed-head .mcp-badge {
+  margin-left: 8px;
+}

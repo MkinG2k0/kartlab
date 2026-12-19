@@ -1,0 +1,92 @@
+.stage {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  background: #121417;
+  overflow: hidden;
+}
+.stage canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  display: block;
+}
+.stage canvas.guides {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.stage canvas.guides[hidden] {
+  display: none;
+}
+.measurement-labels {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.measurement-labels span {
+  position: absolute;
+  max-width: min(320px, 85%);
+  translate: -50% calc(-100% - 7px);
+  overflow: hidden;
+  padding: 3px 7px;
+  border: 1px solid #47737c;
+  border-radius: 5px;
+  background: #10191e;
+  color: #b7eef7;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.measurement-labels span.is-selected {
+  border-color: var(--yellow);
+  background: #1d1a10;
+  color: #ffe8a3;
+}
+.measurement-labels span.is-selected {
+  border-color: #ffca28;
+  color: #fff2bf;
+}
+.snap-marker {
+  position: absolute;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  width: 19px;
+  height: 19px;
+  border: 2px solid #65ffba;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px #0a2427,
+    inset 0 0 0 1.5px #0a2427;
+  z-index: 1;
+}
+.snap-marker:after {
+  position: absolute;
+  content: attr(data-label);
+  bottom: 21px;
+  left: 13px;
+  background: #102621;
+  border: 1px solid #55bd94;
+  border-radius: 5px;
+  color: #90fccc;
+  font-size: 11px;
+  padding: 3px 7px;
+  white-space: nowrap;
+}
+.snap-marker.flip-x:after {
+  right: 13px;
+  left: auto;
+}
+.snap-marker.flip-y:after {
+  top: 21px;
+  bottom: auto;
+}
+.stage .hint {
+  z-index: 2;
+}
+.stage .stage-top {
+  z-index: 2;
+}

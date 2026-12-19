@@ -1,0 +1,62 @@
+.rotation-panel {
+  position: absolute;
+  z-index: 2;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 526px;
+  max-width: calc(100% - 20px);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  background: #202228f7;
+  border: 1px solid #444750;
+  padding: 9px;
+  border-radius: 11px;
+  box-shadow: 0 6px 20px #0005;
+}
+.rotation-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.rotation-row button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  height: 32px;
+  min-width: 32px;
+  font-size: 12px;
+  padding: 0 8px;
+  gap: 5px;
+  border-radius: 6px;
+}
+.rotation-row button:hover {
+  background: #32363f;
+}
+.rotation-row button[aria-pressed='true'] {
+  color: var(--yellow);
+  background: #403721;
+  box-shadow: inset 0 0 0 1px #8e742d;
+}
+.rotation-row svg {
+  width: 16px;
+  height: 16px;
+}
+.rotation-panel small {
+  width: 100%;
+  text-align: center;
+  color: #b9bfca;
+  font-size: 11px;
+}
+.rotation-panel .number input {
+  padding-right: 21px;
+  width: 94px;
+}
+.rotation-panel .number em {
+  font-size: 14px;
+}

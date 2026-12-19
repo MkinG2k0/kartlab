@@ -437,7 +437,7 @@ export function AddObjectModal({
                   />
                 </label>
 
-                <div className="section-fields">
+                <div className="mt-3 grid gap-[7px]">
                   <ParamField
                     key={'route:' + selectedRoute}
                     label="Диаметр Ø"
@@ -451,7 +451,7 @@ export function AddObjectModal({
                   />
                 </div>
 
-                <div className="catalog-appearance">
+                <div className="flex flex-col gap-[10px] border-t border-[var(--line)] pt-2">
                   <span className="sub-label">Цвет изоляции / оболочки</span>
                   <div className="colors">
                     {palette.map((c) => (
@@ -765,7 +765,7 @@ export function AddObjectModal({
                   }}
                 </ParameterGroups>
 
-                <div className="catalog-appearance">
+                <div className="flex flex-col gap-[10px] border-t border-[var(--line)] pt-2">
                   <span className="sub-label">Цвет и прозрачность</span>
                   <div className="colors">
                     {palette.map((c) => (
@@ -801,7 +801,7 @@ export function AddObjectModal({
                   </div>
                 </div>
 
-                {error && <p className="warning catalog-error">{error}</p>}
+                {error && <p className="warning m-0! text-[12px]!">{error}</p>}
 
                 <div className="catalog-actions">
                   {pickerMode ? (

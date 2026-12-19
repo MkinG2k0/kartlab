@@ -37,7 +37,7 @@ export function ProfileInspector({
         </button>
       </div>
       {mixed && <p>Показано сечение первой детали. Изменения применятся ко всем выбранным.</p>}
-      <div className="section-fields">
+      <div className="mt-3 grid gap-[7px]">
         <div
           onMouseEnter={() => setHoveredPartParam('w')}
           onMouseLeave={() => setHoveredPartParam((prev) => (prev === 'w' ? null : prev))}

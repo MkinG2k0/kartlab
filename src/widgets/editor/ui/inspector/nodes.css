@@ -1,0 +1,58 @@
+.node-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0 6px;
+}
+.node-chip {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: #14161a;
+  color: #9ba3b2;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.node-chip:hover {
+  color: #fff;
+  border-color: #495163;
+}
+.node-chip.on {
+  background: #183640;
+  border-color: #63ecff;
+  color: #63ecff;
+}
+.node-reset {
+  font-size: 11.5px;
+  color: #8f98a8;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #1a1d23;
+  border: 1px solid var(--line);
+}
+.node-reset:hover {
+  color: #fff;
+}
+.node-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.node-actions .btn {
+  padding: 0 10px;
+  font-size: 12.5px;
+  height: 34px;
+}
+.multi-node-box {
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.point-row p {
+  cursor: pointer;
+}
+.point-row.picked p {
+  color: #63ecff;
+}

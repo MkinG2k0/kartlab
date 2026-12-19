@@ -1,0 +1,49 @@
+.builder-name-input {
+  background: #1b1e25;
+  border: 1px solid #303440;
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: #ffffff;
+  font-weight: 620;
+  font-size: 14px;
+  width: min(260px, 45%);
+}
+.builder-name-input:focus {
+  border-color: var(--yellow);
+}
+.builder-desc-input {
+  background: #16181e;
+  border: 1px solid #2a2e38;
+  border-radius: 7px;
+  padding: 6px 10px;
+  color: #cfd6e3;
+  font-size: 12.5px;
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+.builder-desc-input:focus {
+  border-color: var(--yellow);
+}
+.builder-shell > .editor {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+.builder-tree-settings, .builder-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.builder-tree-settings { flex-shrink: 0; }
+.builder-inspector .builder-param-add-row {
+  display: flex;
+  flex-wrap: wrap;
+}
+.builder-inspector .builder-promote {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  margin-top: 5px;
+}
