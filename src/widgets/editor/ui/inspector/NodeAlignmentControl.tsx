@@ -7,9 +7,53 @@ type Props = {
   referenceIndex?: number
   start: (plane: Plane) => void
   cancel: () => void
+  allowAxis?: boolean
+  partKey?: string
+  span?: { count: number; totalNodes: number; apply: (first: number, second: number) => void }
 }
 
-export function NodeAlignmentControl({ plane, start, cancel, referenceIndex }: Props) {
+export function NodeAlignmentControl({ allowAxis = true, span, partKey, ...axisProps }: Props) {
+  return (
+    <>
+      {allowAxis && <AxisAlignment {...axisProps} />}
+      {span && <SpanAlignment key={partKey} {...span} />}
+    </>
+  )
+}
+
+function SpanAlignment({ count, totalNodes, apply }: NonNullable<Props['span']>) {
+  const [first, setFirst] = useState('')
+  const [second, setSecond] = useState('')
+  const valid = first !== '' && second !== '' && Number(first) < count && Number(second) < count &&
+    Math.abs(Number(first) - Number(second)) >= 3
+  const select = (label: string, value: string, set: (value: string) => void) => (
+    <label className="min-w-0">
+      {label}
+      <select className="field" aria-label={label} value={value} onChange={(event) => set(event.target.value)}>
+        <option value="">Выбрать</option>
+        {Array.from({ length: count }, (_, i) => (
+          <option value={i} key={i}>{i + 1}–{((i + 1) % totalNodes) + 1}</option>
+        ))}
+      </select>
+    </label>
+  )
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer">Выпрямить между участками</summary>
+      <p>Выбери пары узлов начала и конца. Сами крайние участки не сдвинутся.</p>
+      <div className="grid grid-cols-2 gap-2">
+        {select('Первый участок', first, setFirst)}
+        {select('Второй участок', second, setSecond)}
+      </div>
+      {!valid && first !== '' && second !== '' && <p>Между участками нужен хотя бы один промежуточный узел.</p>}
+      <button type="button" className="btn wide mt-2" disabled={!valid} onClick={() => apply(Number(first), Number(second))}>
+        На прямую между участками
+      </button>
+    </details>
+  )
+}
+
+function AxisAlignment({ plane, start, cancel, referenceIndex }: Props) {
   const [choosing, setChoosing] = useState(false)
   const choicesId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
