@@ -32,6 +32,7 @@ import { customObjectJointRules, evaluateCustomObject } from '@/entities/project
 import { getCustomObjectDef } from '@/entities/project/catalog'
 import { buildLongitudinalRibIntervals, resolveSkidPlateFrame } from '@/entities/project/geometry'
 import { type Ends, type Trim, type Plan, endDirection, planJoints } from '@/entities/project/geometry'
+import { buildPlateCad } from './plateCad'
 
 const empty: Ends = [{}, {}]
 const sides = [0, 1] as const
@@ -479,9 +480,7 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
       break
     }
     case 'plate': {
-      let d2 = p.cornerRadius > 0 ? drawRoundedRectangle(p.w, p.d, p.cornerRadius) : drawRectangle(p.w, p.d)
-      if (p.holeDiameter > 0) d2 = d2.cut(drawCircle(p.holeDiameter / 2))
-      shape = d2.sketchOnPlane('XY', -p.thickness / 2).extrude(p.thickness) as Shape3D
+      shape = buildPlateCad(p)
       break
     }
     case 'wheel': {

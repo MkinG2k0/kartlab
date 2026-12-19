@@ -1,4 +1,5 @@
 import type { SceneObjectType } from '@/entities/project'
+import { plateHoleSlots } from '@/entities/project/catalog'
 
 type GroupDefinition = {
   id: string
@@ -27,6 +28,9 @@ const groups: Record<Exclude<SceneObjectType, 'custom'>, GroupDefinition[]> = {
   plate: [
     primary('w', 'd', 'thickness'),
     group('shape', 'Форма и отверстие', 'cornerRadius', 'holeDiameter'),
+    ...plateHoleSlots.map((i) => group(
+      'hole' + i, 'Монтажное отверстие ' + i, `hole${i}Diameter`, `hole${i}X`, `hole${i}Y`,
+    )),
   ],
   wheel: [
     primary('diameter', 'width'),
