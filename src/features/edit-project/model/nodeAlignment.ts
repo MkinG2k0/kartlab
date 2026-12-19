@@ -34,44 +34,53 @@ export function alignPartNode(
   target: PinRef,
   plane: Plane,
 ): Partial<Project> | null {
-  const partById = new Map(project.parts.map((part) => [part.id, part]))
-  const sourcePart = partById.get(reference.part)
-  const targetPart = partById.get(target.part)
-  if (
-    !sourcePart ||
-    !targetPart ||
-    !nodeAlignmentAnchors(sourcePart).includes(reference.index) ||
-    !nodeAlignmentAnchors(targetPart).includes(target.index)
-  ) {
-    throw Error('Выберите опорный и целевой узлы трубы или контура')
-  }
-  if (reference.part === target.part && reference.index === target.index) {
-    throw Error('Щёлкните по другому узлу: опорный узел остаётся на месте')
-  }
-  const sourcePoint = sourcePart.pts[reference.index]
-  const targetPoint = targetPart.pts[target.index]
-  const axis = normal(plane)
-  if (sourcePoint[axis] === targetPoint[axis]) return null
+  return alignPartNodes(project, objects, reference, [target], plane)
+}
 
-  const expected: Coord = [...targetPoint]
-  expected[axis] = sourcePoint[axis]
-  const edited = new Set([target.part])
-  const mapped = transform(
-    project.parts,
-    edited,
-    vec(expected).sub(vec(targetPoint)),
-    undefined,
-    0,
-    target.index,
-  ).map((part) =>
-    part.id !== target.part
-      ? part
-      : {
-          ...part,
-          // Preserve the copied coordinate exactly, regardless of subtraction/addition rounding.
-          pts: part.pts.map((point, index) => (index === target.index ? expected : point)),
-        },
-  )
+export function alignPartNodes(
+  project: Project,
+  objects: SceneObject[],
+  reference: PinRef,
+  targets: readonly PinRef[],
+  plane: Plane,
+): Partial<Project> | null {
+  const partById = new Map(project.parts.map((part) => [part.id, part]))
+  function requirePoint(node: PinRef) {
+    const part = partById.get(node.part)
+    if (!part || !nodeAlignmentAnchors(part).includes(node.index)) {
+      throw Error('Выберите опорный и целевые узлы трубы или контура')
+    }
+    return part.pts[node.index]
+  }
+  const sourcePoint = requirePoint(reference)
+  const axis = normal(plane)
+  const seen = new Set<string>()
+  const edits = targets.map((target) => {
+    const key = JSON.stringify([target.part, target.index])
+    if (reference.part === target.part && reference.index === target.index) {
+      throw Error('Выберите другой узел: опорный узел остаётся на месте')
+    }
+    if (seen.has(key)) throw Error('Узел выбран дважды')
+    seen.add(key)
+    const point = requirePoint(target)
+    const expected: Coord = [...point]
+    expected[axis] = sourcePoint[axis]
+    return { target, point, expected }
+  })
+
+  let mapped = project.parts
+  const edited = new Set<string>()
+  for (const { target, point, expected } of edits) {
+    if (samePoint(point, expected)) continue
+    const id = new Set([target.part])
+    edited.add(target.part)
+    mapped = transform(mapped, id, vec(expected).sub(vec(point)), undefined, 0, target.index)
+      .map((part) => part.id !== target.part ? part : {
+        ...part,
+        pts: part.pts.map((point, index) => index === target.index ? expected : point),
+      })
+  }
+  if (!edited.size) return null
   const parts = syncAll(mapped, project.parts, project.pins, edited)
   const nextObjects = syncObjectLinks(objects, objects, parts, project.parts, project.links, new Set(), edited)
   const change = { parts, ...(nextObjects !== objects ? { objects: nextObjects } : {}) }
@@ -79,11 +88,15 @@ export function alignPartNode(
   const next = applyProjectRevision(project, change)
   const nextById = new Map(next.parts.map((part) => [part.id, part]))
   const nextPoint = (node: PinRef) => nextById.get(node.part)?.pts[node.index]
-  if (!samePoint(nextPoint(reference)!, sourcePoint)) {
+  const kept = nextPoint(reference)
+  if (!kept || !samePoint(kept, sourcePoint)) {
     throw Error('Связь или симметрия сдвигает опорный узел. Выберите другой узел.')
   }
-  if (!samePoint(nextPoint(target)!, expected)) {
-    throw Error('Существующая привязка не позволяет выровнять этот узел')
+  for (const { target, expected } of edits) {
+    const aligned = nextPoint(target)
+    if (!aligned || !samePoint(aligned, expected)) {
+      throw Error('Существующая привязка не позволяет выровнять выбранные узлы')
+    }
   }
 
   for (const pin of project.pins ?? []) {
