@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { LoaderCircle, Scissors, SlidersHorizontal, TriangleAlert, Waypoints } from 'lucide-react'
-import { axes, normal } from '@/shared/lib/viewport'
+import { axes, normal, type Projection3d } from '@/shared/lib/viewport'
 import type { Settings } from '../lib/view'
 import { Num } from './EditorFields'
 
@@ -51,7 +51,7 @@ function ToolSettingsDisclosure({ stage, indicator, children }: DisclosureProps)
       onKeyDown={(event) => {
         if (!expanded || event.key !== 'Escape') return
         event.stopPropagation()
-        close()
+        if (!(event.target instanceof HTMLSelectElement)) close()
       }}
     >
       <button
@@ -125,6 +125,8 @@ type Props = {
   setLines: (lines: boolean) => void
   setStep: (step: number) => void
   setHeight: (height: number) => void
+  projection3d: Projection3d
+  setProjection3d: (value: Projection3d) => void
   hasAutoJoint: boolean
   jointStatus?: EditorJointStatus
   toggleAutoJoint: () => void
@@ -136,6 +138,8 @@ export function EditorToolbarSettings({
   setLines,
   setStep,
   setHeight,
+  projection3d,
+  setProjection3d,
   hasAutoJoint,
   jointStatus,
   toggleAutoJoint,
@@ -167,6 +171,19 @@ export function EditorToolbarSettings({
               <Num label="Шаг" unit="мм" value={settings.step} set={setStep} />
             </div>
             <PlaneOffset settings={settings} setHeight={setHeight} />
+            <label className="grid gap-1 px-2 py-1 text-xs text-[var(--muted)]">
+              <span>Проекция 3D</span>
+              <select
+                className="min-w-0 rounded-md border border-[var(--line)] bg-[#131519] px-2 py-1.5 text-[#f2f4f8]"
+                value={projection3d}
+                onChange={(event) =>
+                  setProjection3d(event.target.value === 'perspective' ? 'perspective' : 'orthographic')
+                }
+              >
+                <option value="orthographic">Ортографическая</option>
+                <option value="perspective">Перспективная</option>
+              </select>
+            </label>
           </fieldset>
           <fieldset className="mt-2 grid gap-1">
             <legend className="toolbar-group-label px-2 py-1">Стыки труб</legend>

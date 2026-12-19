@@ -141,7 +141,7 @@ import {
   type Tool,
   type Settings,
 } from '../lib/view'
-import { axes, normal, type CameraView, type Plane } from '@/shared/lib/viewport'
+import { axes, normal, type CameraView, type Plane, type Projection3d } from '@/shared/lib/viewport'
 import { backup } from '@/entities/project/repository'
 import {
   export3d,
@@ -224,6 +224,15 @@ function initialSettings(): Settings {
   }
   return { plane: 'XY', height: 0, step: 10, grid: true, snap: true, lines }
 }
+const PROJECTION_3D_PREF = 'kartlab.projection3d'
+function initialProjection3d(): Projection3d {
+  try {
+    if (localStorage.getItem(PROJECTION_3D_PREF) === 'perspective') return 'perspective'
+  } catch {
+    /* Keep the default for this session. */
+  }
+  return 'orthographic'
+}
 const defaultEditorProfile: Profile = { ...base, color: '#c7d0de' }
 
 export default function Editor({
@@ -257,6 +266,15 @@ export default function Editor({
     view: '3D',
   }))
   const settings = visibleViewSettings(viewSettings)
+  const [projection3d, setProjection3d] = useState(initialProjection3d)
+  function changeProjection3d(value: Projection3d) {
+    setProjection3d(value)
+    try {
+      localStorage.setItem(PROJECTION_3D_PREF, value)
+    } catch {
+      /* The preference remains usable without storage. */
+    }
+  }
   const [hideSceneObjects, setHideSceneObjects] = useState(false)
   useEffect(() => {
     try {
@@ -1082,6 +1100,7 @@ export default function Editor({
   }, [kinematics.enabled, cad.cuts, inspectParts, p.parts])
   const state = {
     ...settings,
+    projection3d,
     cuts: inspectCuts,
     parts: inspectParts,
     objects: inspectObjects,
@@ -1551,6 +1570,8 @@ export default function Editor({
         removeSelection={remove}
         settings={settings}
         axisSettings={axisSettings}
+        projection3d={projection3d}
+        setProjection3d={changeProjection3d}
         symmetric={symmetry.enabled}
         toggleSymmetry={() => {
           setPickMode('')

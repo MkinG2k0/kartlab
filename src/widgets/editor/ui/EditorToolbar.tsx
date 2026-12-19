@@ -16,6 +16,7 @@ import {
   Spline,
   Trash2,
 } from 'lucide-react'
+import type { Projection3d } from '@/shared/lib/viewport'
 import type { Settings, Tool } from '../lib/view'
 import { EditorToolbarSettings, type EditorJointStatus } from './EditorToolbarSettings'
 
@@ -47,6 +48,8 @@ type Props = {
   removeSelection: () => void
   settings: GridSettings
   axisSettings: (change: Partial<GridSettings>) => void
+  projection3d: Projection3d
+  setProjection3d: (value: Projection3d) => void
   symmetric: boolean
   toggleSymmetry: () => void
   hasAutoJoint: boolean
@@ -81,6 +84,8 @@ export function EditorToolbar({
   removeSelection,
   settings,
   axisSettings,
+  projection3d,
+  setProjection3d,
   symmetric,
   toggleSymmetry,
   hasAutoJoint,
@@ -189,6 +194,8 @@ export function EditorToolbar({
             setLines={(lines) => axisSettings({ lines })}
             setStep={(step) => axisSettings({ step })}
             setHeight={(height) => axisSettings({ height })}
+            projection3d={projection3d}
+            setProjection3d={setProjection3d}
             hasAutoJoint={hasAutoJoint}
             jointStatus={jointStatus}
             toggleAutoJoint={toggleAutoJoint}

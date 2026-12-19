@@ -1,13 +1,23 @@
 import * as T from 'three'
 import { fit, iso } from '@/entities/project/geometry'
-import { axes, normal, type Plane } from '@/shared/lib/viewport'
+import { axes, normal, type Plane, type Projection3d } from '@/shared/lib/viewport'
 
 const vectors = axes.map((_, i) => new T.Vector3().setComponent(i, 1))
 const eyeDistance = 10000
+const minPerspectiveDistance = 2
+const maxPerspectiveDistance = 2e7
 
 // No input listeners or redraws here: View decides when overlays and editor state update.
 export class CameraRig {
-  readonly camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 50000)
+  private readonly orthographic = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 50000)
+  private readonly perspective = new T.PerspectiveCamera(42, 1, 0.1, 50000)
+  private active: T.OrthographicCamera | T.PerspectiveCamera = this.orthographic
+  private perspectiveDistance = eyeDistance
+
+  get camera() { return this.active }
+  private get distance() { return this.active === this.perspective ? this.perspectiveDistance : eyeDistance }
+  private get halfFovTangent() { return Math.tan(T.MathUtils.degToRad(this.perspective.fov / 2)) }
+
   width = 0
   height = 0
 
@@ -18,12 +28,51 @@ export class CameraRig {
   resize(w: number, h: number) {
     this.width = w
     this.height = h
-    Object.assign(this.camera, { left: -w / 2, right: w / 2, top: h / 2, bottom: -h / 2 })
-    this.camera.updateProjectionMatrix()
+    Object.assign(this.orthographic, { left: -w / 2, right: w / 2, top: h / 2, bottom: -h / 2 })
+    this.orthographic.updateProjectionMatrix()
+    this.perspective.aspect = Math.max(w, 1) / Math.max(h, 1)
+    this.perspective.updateProjectionMatrix()
+  }
+
+  private setPerspectiveDistance(distance: number) {
+    this.perspectiveDistance = T.MathUtils.clamp(distance, minPerspectiveDistance, maxPerspectiveDistance)
+    // Keep useful depth precision without clipping the area around the focal plane.
+    this.perspective.near = Math.max(0.1, this.perspectiveDistance / 10000)
+    this.perspective.far = Math.max(50000, this.perspectiveDistance * 64)
+    this.perspective.updateProjectionMatrix()
+  }
+
+  pixelsPerUnit(point?: T.Vector3) {
+    if (this.active === this.orthographic) return this.orthographic.zoom
+    const depth = point
+      ? point.clone().sub(this.camera.position).dot(this.camera.getWorldDirection(new T.Vector3()))
+      : this.perspectiveDistance
+    return Math.max(this.height, 1) / (2 * this.halfFovTangent * Math.max(depth, this.perspective.near))
+  }
+
+  setProjection(projection: Projection3d) {
+    const next = projection === 'perspective' ? this.perspective : this.orthographic
+    if (this.active === next) return false
+    const target = this.target()
+    const previous = this.active
+    const scale = this.pixelsPerUnit()
+    const direction = previous.getWorldDirection(new T.Vector3())
+    if (next === this.perspective) {
+      this.setPerspectiveDistance(Math.max(this.height, 1) / (2 * this.halfFovTangent * scale))
+    } else {
+      this.orthographic.zoom = scale
+      this.orthographic.updateProjectionMatrix()
+    }
+    this.active = next
+    next.quaternion.copy(previous.quaternion)
+    next.up.copy(previous.up)
+    next.position.copy(target).addScaledVector(direction, -this.distance)
+    next.updateMatrixWorld()
+    return true
   }
 
   target() {
-    return this.camera.position.clone().addScaledVector(this.camera.getWorldDirection(new T.Vector3()), eyeDistance)
+    return this.camera.position.clone().addScaledVector(this.camera.getWorldDirection(new T.Vector3()), this.distance)
   }
 
   orient(plane: Plane | '3D') {
@@ -36,7 +85,7 @@ export class CameraRig {
             ? new T.Vector3(0, -1, 0)
             : vectors[0]
     this.camera.up.set(0, plane === 'XY' ? 1 : 0, plane === 'XY' ? 0 : 1)
-    this.camera.position.copy(d).multiplyScalar(eyeDistance)
+    this.camera.position.copy(d).multiplyScalar(this.distance)
     this.camera.lookAt(0, 0, 0)
   }
 
@@ -47,18 +96,42 @@ export class CameraRig {
     const dir = vectors[axis].clone().multiplyScalar(sign)
     const up = axis === 2 ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1)
     this.camera.up.copy(up)
-    this.camera.position.copy(pivot).addScaledVector(dir, eyeDistance)
+    this.camera.position.copy(pivot).addScaledVector(dir, this.distance)
     this.camera.lookAt(pivot)
     this.camera.updateMatrixWorld()
   }
 
   frame(objects: T.Group, margin: number) {
-    if (objects.children.length) fit(this.camera, objects, margin)
-    else {
-      this.camera.position.copy(this.camera.getWorldDirection(new T.Vector3())).multiplyScalar(-eyeDistance)
-      this.camera.zoom = Math.min(this.width / 2100, this.height / 1300)
-      this.camera.updateProjectionMatrix()
+    if (this.active === this.orthographic) {
+      if (objects.children.length) fit(this.orthographic, objects, margin)
+      else {
+        this.orthographic.position.copy(this.orthographic.getWorldDirection(new T.Vector3())).multiplyScalar(-eyeDistance)
+        this.orthographic.zoom = Math.max(0.005, Math.min(this.width / 2100, this.height / 1300))
+        this.orthographic.updateProjectionMatrix()
+      }
+    } else {
+      // Fit every corner of the bounding box in camera space, including depth.
+      const bounds = new T.Box3().setFromObject(objects)
+      const center = bounds.getCenter(new T.Vector3())
+      const inv = this.camera.quaternion.clone().invert()
+      const v = this.halfFovTangent * margin
+      const h = v * this.perspective.aspect
+      let distance = 0
+      if (bounds.isEmpty()) {
+        const scale = Math.max(0.005, Math.min(this.width / 2100, this.height / 1300))
+        distance = Math.max(this.height, 1) / (2 * this.halfFovTangent * scale)
+      } else {
+        for (const x of [bounds.min.x, bounds.max.x])
+          for (const y of [bounds.min.y, bounds.max.y])
+            for (const z of [bounds.min.z, bounds.max.z]) {
+              const point = new T.Vector3(x, y, z).sub(center).applyQuaternion(inv)
+              distance = Math.max(distance, point.z + Math.max(Math.abs(point.x) / h, Math.abs(point.y) / v, 2))
+            }
+      }
+      this.setPerspectiveDistance(distance)
+      this.camera.position.copy(center).addScaledVector(this.camera.getWorldDirection(new T.Vector3()), -this.distance)
     }
+    this.camera.updateMatrixWorld()
   }
 
   orbit(pivot: T.Vector3, delta: T.Vector2) {
@@ -72,7 +145,7 @@ export class CameraRig {
     } else {
       theta0 = Math.atan2(viewVec.x, -viewVec.y)
     }
-    const orbitSpeed = 0.008 * Math.max(0.35, Math.min(1.25, 1 / Math.pow(Math.max(this.camera.zoom, 0.2), 0.2)))
+    const orbitSpeed = 0.008 * Math.max(0.35, Math.min(1.25, 1 / Math.pow(Math.max(this.pixelsPerUnit(), 0.2), 0.2)))
     const theta = theta0 - delta.x * orbitSpeed
     const phi = T.MathUtils.clamp(phi0 + delta.y * orbitSpeed, -1.569, 1.569)
     const newView = new T.Vector3(
@@ -85,24 +158,34 @@ export class CameraRig {
     const deltaQ = newQuat.clone().multiply(oldQuat.clone().invert())
     const rel = this.camera.position.clone().sub(pivot).applyQuaternion(deltaQ)
     const perp = rel.clone().addScaledVector(newView, -rel.dot(newView))
-    this.camera.position.copy(pivot).add(perp).addScaledVector(newView, eyeDistance)
+    const depth = this.active === this.perspective
+      ? Math.max(this.perspective.near, rel.dot(newView))
+      : eyeDistance
+    this.camera.position.copy(pivot).add(perp).addScaledVector(newView, depth)
     this.camera.quaternion.copy(newQuat)
     this.camera.up.set(0, 0, 1)
     this.camera.updateMatrixWorld()
   }
 
   pan(delta: T.Vector2) {
-    this.camera.translateX(-delta.x / this.camera.zoom)
-    this.camera.translateY(delta.y / this.camera.zoom)
+    this.camera.translateX(-delta.x / this.pixelsPerUnit())
+    this.camera.translateY(delta.y / this.pixelsPerUnit())
   }
 
   zoomAt(pos: T.Vector2, factor: number) {
-    const before = 1 / this.camera.zoom
-    this.camera.zoom = T.MathUtils.clamp(this.camera.zoom * factor, 0.005, 100)
-    this.camera.updateProjectionMatrix()
-    const change = before - 1 / this.camera.zoom
+    const before = 1 / this.pixelsPerUnit()
+    if (this.active === this.perspective) {
+      const previousDistance = this.perspectiveDistance
+      this.setPerspectiveDistance(previousDistance / factor)
+      this.camera.position.addScaledVector(this.camera.getWorldDirection(new T.Vector3()), previousDistance - this.perspectiveDistance)
+    } else {
+      this.orthographic.zoom = T.MathUtils.clamp(this.orthographic.zoom * factor, 0.005, 100)
+      this.orthographic.updateProjectionMatrix()
+    }
+    const change = before - 1 / this.pixelsPerUnit()
     this.camera.translateX((pos.x - this.width / 2) * change)
     this.camera.translateY((this.height / 2 - pos.y) * change)
+    this.camera.updateMatrixWorld()
   }
 
   private setRay(ray: T.Raycaster, pos: T.Vector2) {
@@ -147,6 +230,11 @@ export class CameraRig {
     if (Math.abs(ray.ray.direction.dot(n)) < 0.001) return null
     const point = ray.ray.intersectPlane(new T.Plane(n, -h), new T.Vector3())
     return point ? { point, planeAxis: axis } : null
+  }
+
+  intersectPlane(ray: T.Raycaster, pos: T.Vector2, plane: T.Plane) {
+    this.setRay(ray, pos)
+    return ray.ray.intersectPlane(plane, new T.Vector3())
   }
 
   projectOnRay(ray: T.Raycaster, pos: T.Vector2, origin: T.Vector3, dir: T.Vector3) {

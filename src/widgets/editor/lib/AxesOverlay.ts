@@ -10,7 +10,7 @@ type AxisNavigation = {
 }
 
 // The overlay owns its hit regions, hover/drag state and DOM subscriptions.
-// A stable quaternion is read at draw time; camera commands are routed through View.
+// The active camera quaternion is read at draw time; camera commands are routed through View.
 export class AxesOverlay {
   private hoveredAxis?: AxisBubble
   private gizmoHits: AxisHit[] = []
@@ -18,7 +18,7 @@ export class AxesOverlay {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly orientation: T.Quaternion,
+    private readonly orientation: () => T.Quaternion,
     private readonly navigation: AxisNavigation,
   ) {
     this.canvas.addEventListener('pointerdown', this.gizmoPress)
@@ -104,7 +104,7 @@ export class AxesOverlay {
       c.fillStyle = '#ffffff10'
       c.fill()
     }
-    const inv = this.orientation.clone().invert()
+    const inv = this.orientation().clone().invert()
     const items: AxisHit[] = []
     for (let axis = 0; axis < 3; axis++) {
       for (const sign of [1, -1] as const) {
