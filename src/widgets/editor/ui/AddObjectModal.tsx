@@ -260,6 +260,8 @@ export function AddObjectModal({
     safeInitialTab !== 'custom' && initialList[0].type === 'skid_plate' ? prelinkedParts : [],
   )
 
+  const isLinkedPlate = tab !== 'custom' && selectedType === 'skid_plate' && sourcePartIds.length > 0
+
   const [selectedRoute, setSelectedRoute] = useState<RouteKind>('brake_hose')
   const routePreset = getRoutePreset(selectedRoute)
   const [routeDiameter, setRouteDiameter] = useState(routePreset.defaultDiameter)
@@ -679,13 +681,12 @@ export function AddObjectModal({
                 <ParameterGroups
                   key={entry.type + ':' + (activeCustomId ?? '')}
                   type={entry.type}
-                  fields={entry.fields}
+                  fields={
+                    isLinkedPlate ? entry.fields.filter((field) => field.key !== 'w' && field.key !== 'd') : entry.fields
+                  }
                   clearHover={() => setHoveredParamKey(null)}
                 >
                   {(f) => {
-                    if (tab !== 'custom' && selectedType === 'skid_plate' && sourcePartIds.length > 0 && (f.key === 'w' || f.key === 'd')) {
-                      return null
-                    }
                     const curVal = params[f.key] ?? entry.defaults[f.key]
                     if (f.kind === 'toggle') {
                       const on = curVal >= 0.5

@@ -84,7 +84,7 @@ export function ObjectParameterFields({
       <ParameterGroups
         key={singleObj.id + ':' + singleObj.type}
         type={singleObj.type}
-        fields={entry.fields}
+        fields={isLinkedPlate ? entry.fields.filter((field) => field.key !== 'w' && field.key !== 'd') : entry.fields}
         clearHover={() => setHoveredParam(null)}
       >
         {(f) => {
@@ -105,7 +105,6 @@ export function ObjectParameterFields({
                 set={() => {}}
               />
             )
-          if (isLinkedPlate && (f.key === 'w' || f.key === 'd')) return null
           const cur = normParams[f.key] ?? entry.defaults[f.key]
           if (f.kind === 'toggle') {
             const on = cur >= 0.5
