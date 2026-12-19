@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from 'react'
+import { axisCubeFaces } from '../lib/AxesOverlay'
 
 type Props = {
   canvas: Ref<HTMLCanvasElement>
@@ -13,7 +14,26 @@ export function EditorViewport({ canvas, inspecting, showLines, children }: Prop
       <canvas aria-label="Рабочая область 3D" ref={canvas} onContextMenu={(e) => e.preventDefault()} />
       <canvas className="guides" hidden={!showLines} aria-hidden="true" />
       <div className="snap-marker" hidden />
-      <canvas className="axes" width={180} height={180} aria-hidden="true" />
+      <div
+        className="axes-cube"
+        role="group"
+        aria-label="Куб навигации"
+        title="Перетащите куб для поворота вида"
+        hidden
+      >
+        {axisCubeFaces.map(({ caption, label }, index) => (
+          <button
+            key={label}
+            type="button"
+            className="axes-cube-face"
+            data-cube-face={index}
+            aria-label={label}
+            title={label}
+          >
+            {caption}
+          </button>
+        ))}
+      </div>
       {children}
     </div>
   )

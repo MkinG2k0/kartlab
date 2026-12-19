@@ -1,158 +1,135 @@
 import * as T from 'three'
-import { axes } from '@/shared/lib/viewport'
+import type { CameraView } from '@/shared/lib/viewport'
 
-type AxisBubble = { axis: number; sign: 1 | -1 }
-type AxisHit = AxisBubble & { x: number; y: number; z: number }
+const planesByAxis = ['YZ', 'XZ', 'XY'] as const
+export const axisCubeFaces = [
+  { axis: 2, sign: 1, caption: 'Верх', label: 'Сверху (+Z)' },
+  { axis: 1, sign: -1, caption: 'Фронт', label: 'Спереди (−Y)' },
+  { axis: 0, sign: 1, caption: 'Право', label: 'Справа (+X)' },
+  { axis: 2, sign: -1, caption: 'Низ', label: 'Снизу (−Z)' },
+  { axis: 1, sign: 1, caption: 'Тыл', label: 'Сзади (+Y)' },
+  { axis: 0, sign: -1, caption: 'Лево', label: 'Слева (−X)' },
+] as const
 
 type AxisNavigation = {
   orbit(delta: T.Vector2): void
   orientAxis(axis: number, sign: 1 | -1): void
 }
 
-// The overlay owns its hit regions, hover/drag state and DOM subscriptions.
-// The active camera quaternion is read at draw time; camera commands are routed through View.
+const orthographicTilt = new T.Quaternion().setFromEuler(new T.Euler(-0.49, -0.5, 0))
+
+// The cube projects native button faces; browser hit testing uses the same geometry users see.
 export class AxesOverlay {
-  private hoveredAxis?: AxisBubble
-  private gizmoHits: AxisHit[] = []
-  private gizmoDown?: { from: T.Vector2; last: T.Vector2; moved: boolean }
+  private readonly buttons: HTMLButtonElement[]
+  private readonly previousOrientation = new T.Quaternion(0, 0, 0, 0)
+  private previousView?: CameraView
+  private down?: { pointer: number; from: T.Vector2; last: T.Vector2; moved: boolean }
+  private suppressClick = false
 
   constructor(
-    private readonly canvas: HTMLCanvasElement,
+    private readonly root: HTMLDivElement,
     private readonly orientation: () => T.Quaternion,
+    private readonly view: () => CameraView,
     private readonly navigation: AxisNavigation,
   ) {
-    this.canvas.addEventListener('pointerdown', this.gizmoPress)
-    this.canvas.addEventListener('pointermove', this.gizmoMove)
-    this.canvas.addEventListener('pointerup', this.gizmoUp)
-    this.canvas.addEventListener('pointerleave', this.gizmoLeave)
+    this.buttons = Array.from(root.querySelectorAll('button[data-cube-face]'))
+    root.hidden = false
+    root.addEventListener('pointerdown', this.press)
+    root.addEventListener('pointermove', this.move)
+    root.addEventListener('pointerup', this.release)
+    root.addEventListener('pointercancel', this.release)
+    root.addEventListener('pointerleave', this.leave)
+    root.addEventListener('lostpointercapture', this.lostCapture)
+    root.addEventListener('keydown', this.key)
+    root.addEventListener('click', this.pick)
   }
 
   destroy() {
-    this.canvas.removeEventListener('pointerdown', this.gizmoPress)
-    this.canvas.removeEventListener('pointermove', this.gizmoMove)
-    this.canvas.removeEventListener('pointerup', this.gizmoUp)
-    this.canvas.removeEventListener('pointerleave', this.gizmoLeave)
+    this.root.removeEventListener('pointerdown', this.press)
+    this.root.removeEventListener('pointermove', this.move)
+    this.root.removeEventListener('pointerup', this.release)
+    this.root.removeEventListener('pointercancel', this.release)
+    this.root.removeEventListener('pointerleave', this.leave)
+    this.root.removeEventListener('lostpointercapture', this.lostCapture)
+    this.root.removeEventListener('keydown', this.key)
+    this.root.removeEventListener('click', this.pick)
+    this.root.hidden = true
   }
 
-  private gizmoCoords(e: PointerEvent) {
-    const r = this.canvas.getBoundingClientRect()
-    return new T.Vector2(((e.clientX - r.left) / r.width) * 180, ((e.clientY - r.top) / r.height) * 180)
+  private point(event: PointerEvent) {
+    return new T.Vector2(event.clientX, event.clientY)
   }
-  private hitAxisBubble(p: T.Vector2) {
-    for (let i = this.gizmoHits.length - 1; i >= 0; i--) {
-      const h = this.gizmoHits[i]
-      if (Math.hypot(p.x - h.x, p.y - h.y) <= 18) return { axis: h.axis, sign: h.sign }
+  private press = (event: PointerEvent) => {
+    if (event.button !== 0 || this.down) return
+    this.suppressClick = false
+    const point = this.point(event)
+    this.down = { pointer: event.pointerId, from: point, last: point.clone(), moved: false }
+  }
+  private move = (event: PointerEvent) => {
+    const down = this.down
+    if (!down || down.pointer !== event.pointerId) return
+    const point = this.point(event)
+    if (!down.moved) {
+      if (point.distanceTo(down.from) < 4) return
+      down.moved = true
+      this.suppressClick = true
+      this.root.setPointerCapture(event.pointerId)
+      this.root.dataset.dragging = 'true'
     }
-    return undefined
+    const factor = 216 / Math.max(1, this.root.clientWidth)
+    this.navigation.orbit(point.clone().sub(down.last).multiplyScalar(factor))
+    down.last.copy(point)
+    this.draw()
   }
-  private gizmoPress = (e: PointerEvent) => {
-    if (e.button !== 0) return
-    e.stopPropagation()
-    this.canvas.setPointerCapture(e.pointerId)
-    const p = this.gizmoCoords(e)
-    this.gizmoDown = { from: p.clone(), last: p.clone(), moved: false }
+  private release = (event: PointerEvent) => {
+    if (this.down?.pointer !== event.pointerId) return
+    this.down = undefined
+    delete this.root.dataset.dragging
   }
-  private gizmoMove = (e: PointerEvent) => {
-    const p = this.gizmoCoords(e)
-    if (this.gizmoDown) {
-      const delta = p.clone().sub(this.gizmoDown.last)
-      this.gizmoDown.last.copy(p)
-      if (p.distanceTo(this.gizmoDown.from) > 4) this.gizmoDown.moved = true
-      if (this.gizmoDown.moved) {
-        this.navigation.orbit(delta.multiplyScalar(1.2))
-        this.hoveredAxis = undefined
-        this.draw()
-      }
-      return
-    }
-    const hit = this.hitAxisBubble(p)
-    const changed = hit?.axis !== this.hoveredAxis?.axis || hit?.sign !== this.hoveredAxis?.sign
-    this.hoveredAxis = hit
-    const labels = [
-      ['Слева (-X)', 'Справа (+X)'],
-      ['Спереди (-Y)', 'Сзади (+Y)'],
-      ['Снизу (-Z)', 'Сверху (+Z)'],
-    ]
-    this.canvas.title = hit ? labels[hit.axis][hit.sign > 0 ? 1 : 0] : 'Повернуть вид · Оси'
-    this.canvas.style.cursor = hit ? 'pointer' : 'grab'
-    if (changed) this.draw()
+  private leave = (event: PointerEvent) => {
+    if (!this.down?.moved) this.release(event)
   }
-  private gizmoUp = (e: PointerEvent) => {
-    if (!this.gizmoDown) return
-    const { moved } = this.gizmoDown
-    this.gizmoDown = undefined
-    if (!moved) {
-      const hit = this.hitAxisBubble(this.gizmoCoords(e))
-      if (hit) this.navigation.orientAxis(hit.axis, hit.sign)
-    }
+  private lostCapture = (event: PointerEvent) => {
+    // Touch starts with implicit capture on the face; ignore that face's transfer to the cube.
+    if (event.target === this.root) this.release(event)
   }
-  private gizmoLeave = () => {
-    this.gizmoDown = undefined
-    if (this.hoveredAxis) {
-      this.hoveredAxis = undefined
-      this.draw()
-    }
+  private key = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
   }
+  private pick = (event: MouseEvent) => {
+    if (this.suppressClick && event.detail > 0) return
+    if (!(event.target instanceof Element)) return
+    const target = event.target.closest<HTMLButtonElement>('[data-cube-face]')
+    const face = target ? axisCubeFaces[Number(target.dataset.cubeFace)] : undefined
+    if (face) this.navigation.orientAxis(face.axis, face.sign)
+  }
+
   draw() {
-    const c = this.canvas.getContext('2d')!
-    c.clearRect(0, 0, 180, 180)
-    c.textAlign = 'center'
-    c.textBaseline = 'middle'
-    if (this.hoveredAxis || this.gizmoDown) {
-      c.beginPath()
-      c.arc(90, 90, 84, 0, Math.PI * 2)
-      c.fillStyle = '#ffffff10'
-      c.fill()
-    }
-    const inv = this.orientation().clone().invert()
-    const items: AxisHit[] = []
-    for (let axis = 0; axis < 3; axis++) {
-      for (const sign of [1, -1] as const) {
-        const dir = new T.Vector3().setComponent(axis, 1).multiplyScalar(sign).applyQuaternion(inv)
-        items.push({ axis, sign, x: 90 + dir.x * 62, y: 90 - dir.y * 62, z: dir.z })
-      }
-    }
-    items.sort((a, b) => a.z - b.z)
-    this.gizmoHits = items
-    const colors = ['#ef7372', '#61cf94', '#73aaff']
-    for (const { axis, sign, x, y } of items) {
-      const hovered = this.hoveredAxis?.axis === axis && this.hoveredAxis?.sign === sign
-      const col = colors[axis]
-      c.strokeStyle = col
-      c.globalAlpha = sign > 0 ? 1 : hovered ? 0.9 : 0.45
-      c.lineWidth = sign > 0 ? 4 : 2
-      c.beginPath()
-      c.moveTo(90, 90)
-      c.lineTo(x, y)
-      c.stroke()
-      c.globalAlpha = 1
-      if (sign > 0) {
-        c.beginPath()
-        c.arc(x, y, hovered ? 17 : 15, 0, Math.PI * 2)
-        c.fillStyle = col
-        c.fill()
-        if (hovered) {
-          c.strokeStyle = '#ffffff'
-          c.lineWidth = 2.5
-          c.stroke()
-        }
-        c.font = 'bold 22px Arial'
-        c.fillStyle = '#101114'
-        c.fillText(axes[axis], x, y + 1)
-      } else {
-        c.beginPath()
-        c.arc(x, y, hovered ? 14 : 10, 0, Math.PI * 2)
-        c.fillStyle = '#181a20'
-        c.fill()
-        c.strokeStyle = hovered ? '#ffffff' : col
-        c.lineWidth = hovered ? 2.5 : 2.2
-        c.stroke()
-        if (hovered) {
-          c.font = 'bold 14px Arial'
-          c.fillStyle = col
-          c.fillText('-' + axes[axis], x, y + 1)
-        }
-      }
+    const camera = this.orientation()
+    const view = this.view()
+    if (view === this.previousView && camera.equals(this.previousOrientation)) return
+    this.previousView = view
+    this.previousOrientation.copy(camera)
+
+    const inverse = camera.clone().invert()
+    const projection = view === '3D' ? inverse : inverse.clone().premultiply(orthographicTilt)
+    for (const [index, face] of axisCubeFaces.entries()) {
+      const button = this.buttons[index]
+      if (!button) continue
+      const worldNormal = new T.Vector3().setComponent(face.axis, face.sign)
+      const normal = worldNormal.clone().applyQuaternion(projection)
+      const up = face.axis === 2 ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1)
+      const right = up.clone().cross(worldNormal).applyQuaternion(projection)
+      const down = up.negate().applyQuaternion(projection)
+      button.dataset.visible = String(normal.z > 0.06)
+      button.setAttribute(
+        'aria-pressed',
+        String(view === planesByAxis[face.axis] && worldNormal.applyQuaternion(inverse).z > 0.995),
+      )
+      button.style.transform =
+        'translate(-50%, -50%) ' +
+        `translate(calc(var(--cube-half) * ${normal.x}), calc(var(--cube-half) * ${-normal.y})) ` +
+        `matrix(${right.x}, ${-right.y}, ${down.x}, ${-down.y}, 0, 0)`
     }
   }
 }

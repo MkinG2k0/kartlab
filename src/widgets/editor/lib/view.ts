@@ -364,8 +364,9 @@ export class View {
     this.canvas.addEventListener('pointerleave', this.leave)
     this.canvas.addEventListener('wheel', this.wheel, { passive: false })
     this.axesOverlay = new AxesOverlay(
-      canvas.parentElement!.querySelector('canvas.axes')!,
+      canvas.parentElement!.querySelector<HTMLDivElement>('.axes-cube')!,
       () => this.camera.quaternion,
+      () => this.cameraView,
       { orbit: (delta) => this.orbit(delta), orientAxis: (axis, sign) => this.orientAxis(axis, sign) },
     )
     this.observer = new ResizeObserver(this.resize)
@@ -645,9 +646,9 @@ export class View {
     this.grid()
     this.notifyZoomSteps()
     this.updateGizmo3d()
+    this.reportCameraView((['YZ', 'XZ', 'XY'] as const)[axis])
     this.axesWidget()
     this.render()
-    this.reportCameraView((['YZ', 'XZ', 'XY'] as const)[axis])
   }
   private axesWidget() {
     this.axesOverlay.draw()
