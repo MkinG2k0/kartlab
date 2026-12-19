@@ -57,6 +57,40 @@
   opacity: 1;
   z-index: 1;
 }
+.axes-cube-arrow {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #b7c4d2;
+  cursor: pointer;
+}
+.axes-cube-arrow[hidden] { display: none; }
+.axes-cube-arrow:hover,
+.axes-cube-arrow:focus-visible { color: var(--yellow); }
+.axes-cube-arrow::before {
+  content: '';
+  width: 10px;
+  height: 7px;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.axes-cube-arrow[data-direction='up'] {
+  left: 50%; bottom: calc(50% + var(--cube-half)); transform: translateX(-50%);
+}
+.axes-cube-arrow[data-direction='down'] {
+  left: 50%; top: calc(50% + var(--cube-half)); transform: translateX(-50%) rotate(180deg);
+}
+.axes-cube-arrow[data-direction='left'] {
+  right: calc(50% + var(--cube-half)); top: 50%; transform: translateY(-50%) rotate(-90deg);
+}
+.axes-cube-arrow[data-direction='right'] {
+  left: calc(50% + var(--cube-half)); top: 50%; transform: translateY(-50%) rotate(90deg);
+}
 .axes-cube[data-dragging='true'],
 .axes-cube[data-dragging='true'] .axes-cube-face {
   cursor: grabbing;

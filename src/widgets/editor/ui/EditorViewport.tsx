@@ -1,5 +1,5 @@
 import type { ReactNode, Ref } from 'react'
-import { axisCubeFaces } from '../lib/AxesOverlay'
+import { axisCubeFaces, cubeArrows } from '../lib/AxesOverlay'
 
 type Props = {
   canvas: Ref<HTMLCanvasElement>
@@ -32,6 +32,16 @@ export function EditorViewport({ canvas, inspecting, showLines, children }: Prop
           >
             {caption}
           </button>
+        ))}
+        {cubeArrows.map(({ direction }, index) => (
+          <button
+            key={direction}
+            type="button"
+            className="axes-cube-arrow"
+            data-cube-arrow={index}
+            data-direction={direction}
+            hidden
+          />
         ))}
       </div>
       {children}

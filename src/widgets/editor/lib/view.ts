@@ -376,7 +376,7 @@ export class View {
       canvas.parentElement!.querySelector<HTMLDivElement>('.axes-cube')!,
       () => this.camera.quaternion,
       () => this.cameraView,
-      { orbit: (delta) => this.orbit(delta), orientAxis: (axis, sign) => this.orientAxis(axis, sign) },
+      { orbit: (delta) => this.orbit(delta), orientAxis: (axis, sign, up) => this.orientAxis(axis, sign, up) },
     )
     this.observer = new ResizeObserver(this.resize)
     this.observer.observe(canvas)
@@ -671,9 +671,9 @@ export class View {
     }
     this.render()
   }
-  orientAxis(axis: number, sign: 1 | -1 = 1) {
+  orientAxis(axis: number, sign: 1 | -1 = 1, up?: T.Vector3) {
     this.rig.setProjection('orthographic')
-    this.rig.orientAxis(this.orbitPivot(), axis, sign)
+    this.rig.orientAxis(this.orbitPivot(), axis, sign, up)
     this.grid()
     this.notifyZoomSteps()
     this.updateGizmo3d()

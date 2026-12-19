@@ -89,12 +89,12 @@ export class CameraRig {
     this.camera.lookAt(0, 0, 0)
   }
 
-  orientAxis(pivot: T.Vector3, axis: number, sign: 1 | -1) {
+  orientAxis(pivot: T.Vector3, axis: number, sign: 1 | -1, screenUp?: T.Vector3) {
     const currentView = this.camera.position.clone().sub(pivot).normalize()
     const targetDir = vectors[axis].clone().multiplyScalar(sign)
     if (currentView.dot(targetDir) > 0.995) sign = -sign as 1 | -1
     const dir = vectors[axis].clone().multiplyScalar(sign)
-    const up = axis === 2 ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1)
+    const up = screenUp ?? (axis === 2 ? new T.Vector3(0, 1, 0) : new T.Vector3(0, 0, 1))
     this.camera.up.copy(up)
     this.camera.position.copy(pivot).addScaledVector(dir, this.distance)
     this.camera.lookAt(pivot)
