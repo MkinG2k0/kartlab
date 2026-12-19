@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Part, PinRef, Project, SceneObject } from '@/entities/project'
-import { alignPartNode, alignPartNodes, nodeAlignmentAnchors } from '@/features/edit-project'
+import { alignPartNode, alignPartNodes, nodeAlignmentAnchors, straightenBetweenSegments } from '@/features/edit-project'
 import { axes, normal, type Plane } from '@/shared/lib/viewport'
 import type { MoveTarget, Tool } from '../lib/view'
 import type { EditorPickMode } from '../ui/EditorStageHint'
@@ -32,8 +32,11 @@ export function useEditorNodeAlignment({
 }: AlignmentInputs) {
   const [nodeAlignment, setNodeAlignment] = useState<{ plane: Plane; source: PinRef; revision: number }>()
   const anchors = single ? nodeAlignmentAnchors(single) : []
-  const canAlign = tool === 'select' && moveTarget === 'node' && anchors.includes(active) &&
-    !assemblyOpen && !inspectOpen && !measuring && !hasPreview && !rotating && !noGL
+  const editable = tool === 'select' && !assemblyOpen && !inspectOpen && !measuring && !hasPreview && !rotating && !noGL
+  const canAlign = editable && moveTarget === 'node' && anchors.includes(active)
+  const segmentCount = editable && single?.knots && !single.route && !single.hidden
+    ? single.pts.length - (single.closed ? 0 : 1)
+    : 0
   const canAlignNode = canAlign && selectedNodes.length === 1
   const selectionReference = selectedNodes[0]
   const canAlignSelection = canAlign && selectedNodes.length > 1 &&
@@ -82,5 +85,18 @@ export function useEditorNodeAlignment({
       message(error instanceof Error ? error.message : 'Не удалось выровнять узел')
     }
   }
-  return { canAlignNode, canAlignSelection, selectionReference, activeAlignment, scenePickMode, startAlignment, cancelAlignment, applyAlignment }
+  function applyStraightening(first: number, second: number) {
+    if (!single || segmentCount < 4) return
+    try {
+      const change = straightenBetweenSegments(p, objects, single.id, first, second)
+      if (change) commit(change)
+      message(change ? 'Контур выпрямлен между участками' : 'Промежуток уже прямой')
+    } catch (error) {
+      message(error instanceof Error ? error.message : 'Не удалось выпрямить контур')
+    }
+  }
+  return {
+    canAlignNode, canAlignSelection, selectionReference, activeAlignment, scenePickMode,
+    startAlignment, cancelAlignment, applyAlignment, segmentCount, applyStraightening,
+  }
 }
