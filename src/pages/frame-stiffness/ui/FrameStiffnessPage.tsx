@@ -1,15 +1,18 @@
 import { Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { Project } from '@/entities/project'
-import { buildFrameModel, solveFrameStiffness, type FrameNode, type SwingarmFrame } from '@/features/frame-stiffness'
+import { buildFrameModel, type FrameNode, type SwingarmFrame } from '@/features/frame-stiffness'
 import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
+import { useStiffnessRun, validTestLoad } from '../model/useStiffnessRun'
+import { loadRig, restoreRigPicks, saveRig } from '../model/rigMemory'
+import { ForceControl } from './ForceControl'
+import { rearSuspensionContext, type SuspensionGuideSpan } from '../model/rearSuspensionContext'
 import { demoFrame } from '../model/demo'
 import { DisconnectedPartsPanel } from './DisconnectedPartsPanel'
 import { FrameAnalysisScope, useFrameAnalysisScope } from './FrameAnalysisScope'
 import { StiffnessViewport } from './StiffnessViewport'
 
 type Props = { project: Project }
-type State = { model: ReturnType<typeof buildFrameModel>; conditions: Conditions; outcome: ReturnType<typeof solveFrameStiffness> }
 type Picks = [string, string, string, string]
 
 const chassisPickNames = ['Задняя опора 1', 'Задняя опора 2', 'Передняя нагрузка ↑', 'Передняя нагрузка ↓']
@@ -26,23 +29,29 @@ const describeNode = (node: FrameNode, labels: Record<string, string>) =>
 export default function FrameStiffnessPage({ project }: Props) {
   const [demo, setDemo] = useState(false)
   const scope = useFrameAnalysisScope(project)
+  const suspensionGuide = useMemo(() => rearSuspensionContext(project), [project])
   return <>
     <FrameAnalysisScope scope={scope} onChange={() => setDemo(false)} />
     {(!scope.arm || scope.isolated || demo) && <FrameStiffnessScreen
-      key={demo ? 'demo' : scope.arm?.id ?? 'project'} project={scope.isolated ?? project} demo={demo}
-      swingarm={demo ? undefined : scope.frame?.geometry ?? undefined} toggleDemo={() => setDemo((on) => !on)}
+      key={demo ? 'demo' : (scope.isolated ?? project).id} project={scope.isolated ?? project} demo={demo}
+      swingarm={demo ? undefined : scope.frame?.geometry ?? undefined}
+      suspensionGuide={!demo && !scope.arm ? suspensionGuide : undefined} toggleDemo={() => setDemo((on) => !on)}
     />}
   </>
 }
 
-function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & { demo: boolean; toggleDemo: () => void; swingarm?: SwingarmFrame }) {
-  const [autoJoin, setAutoJoin] = useState(true)
+function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm, suspensionGuide }: Props & {
+  demo: boolean; toggleDemo: () => void; swingarm?: SwingarmFrame; suspensionGuide?: SuspensionGuideSpan[]
+}) {
+  const [saved] = useState(() => demo ? {} as ReturnType<typeof loadRig> : loadRig(project.id))
+  const [autoJoin, setAutoJoin] = useState(saved.autoJoin ?? true)
   const model = useMemo(() => demo ? demoFrame : buildFrameModel(project, !swingarm && autoJoin), [demo, project, autoJoin, swingarm])
   const pickNames = swingarm ? ['Опора у втулки 1', 'Опора у втулки 2', 'Нагрузка у вала ↑', 'Нагрузка у вала ↓'] : chassisPickNames
   const [reference, setReference] = useState<Reference | null>(() => demo ? null : loadReference(project.id))
   const [picks, setPicks] = useState<Picks>(() => {
     if (demo) return ['rl', 'rr', 'fl', 'fr']
     if (!model.ok) return initialPicks
+    if (saved.sites) return restoreRigPicks(saved.sites, model.nodes)
     if (swingarm) return [...swingarm.markers.pivotFrameSites, ...swingarm.markers.axleFrameSites].map((point) =>
       model.nodes.find((node) => node.position.every((x, i) => Math.abs(x - point[i]) < 1e-5))?.id ?? '',
     ) as Picks
@@ -55,12 +64,14 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
     const first = picks.findIndex((id) => !id)
     return first < 0 ? null : first
   })
-  const [force, setForce] = useState(() => String(reference?.conditions.forceN ?? 100))
-  const [elastic, setElastic] = useState(() => String(reference?.conditions.elasticModulusMPa ?? 210000))
-  const [shear, setShear] = useState(() => String(reference?.conditions.shearModulusMPa ?? 81000))
-  const [run, setRun] = useState<State | null>(null)
+  const [force, setForce] = useState(() => String(saved.force ?? reference?.conditions.forceN ?? 100))
+  const [elastic, setElastic] = useState(() => String(saved.elastic ?? reference?.conditions.elasticModulusMPa ?? 210000))
+  const [shear, setShear] = useState(() => String(saved.shear ?? reference?.conditions.shearModulusMPa ?? 81000))
   const [storageFailed, setStorageFailed] = useState(false)
-  const [scale, setScale] = useState(50)
+  const [scale, setScale] = useState(saved.scale ?? 50)
+  useEffect(() => {
+    if (!demo && model.ok) saveRig(project.id, { autoJoin, force, elastic, shear, scale }, picks, model.nodes)
+  }, [demo, model, project.id, autoJoin, force, elastic, shear, scale, picks])
   const [selectedProblem, setSelectedProblem] = useState<string>()
   const disconnectedParts = model.ok ? model.disconnectedParts : []
   const selectedPart = disconnectedParts.find((part) => part.id === selectedProblem)
@@ -75,12 +86,12 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
     elasticModulusMPa: readInput(elastic),
     shearModulusMPa: readInput(shear),
   }
-  const numbersValid = [conditions.forceN, conditions.elasticModulusMPa, conditions.shearModulusMPa]
-    .every((n) => Number.isFinite(n) && n > 0)
-  const ready = model.ok && conditions.nodes.length === 4 && new Set(picks).size === 4 && numbersValid
-  const validRun = run && run.model === model && sameConditions(run.conditions, conditions) &&
-    run.conditions.nodes.every((node, i) => node.id === picks[i]) ? run : null
-  const result = validRun?.outcome.ok ? validRun.outcome : null
+  const materialValid = [conditions.elasticModulusMPa, conditions.shearModulusMPa].every((n) => Number.isFinite(n) && n > 0)
+  const numbersValid = validTestLoad(conditions.forceN) && materialValid
+  const canCalculate = model.ok && conditions.nodes.length === 4 && new Set(picks).size === 4 && materialValid
+  const ready = canCalculate && numbersValid
+  const { outcome, calculate, stale, hasBasis } = useStiffnessRun(model, picks, conditions, canCalculate)
+  const result = outcome?.ok ? outcome : null
   const comparable = result && reference && sameConditions(conditions, reference.conditions)
   const delta = comparable ? (result.stiffnessNmPerDeg / reference.stiffness - 1) * 100 : null
 
@@ -95,19 +106,9 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
     }
   }
 
-  function calculate(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    if (!ready || !model.ok) return
-    const outcome = solveFrameStiffness({
-      nodes: model.nodes,
-      beams: model.beams,
-      rear: [picks[0], picks[1]],
-      front: [picks[2], picks[3]],
-      forceN: conditions.forceN,
-      elasticModulusMPa: conditions.elasticModulusMPa,
-      shearModulusMPa: conditions.shearModulusMPa,
-    })
-    setRun({ model, conditions, outcome })
+  function changeForce(value: string) {
+    setForce(value)
+    if (!hasBasis && validTestLoad(readInput(value))) calculate()
   }
 
   function setBaseline(value: Reference | null) {
@@ -144,7 +145,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
             <StiffnessViewport
               nodes={nodes} beams={model.ok ? model.beams : []} labels={labels} picks={picks} active={active}
               onPick={(id) => { if (active !== null) pickNode(active, id, true) }}
-              disconnectedParts={disconnectedParts} selectedProblem={selectedPart}
+              suspensionGuide={suspensionGuide} disconnectedParts={disconnectedParts} selectedProblem={selectedPart}
               displacements={result?.displacements} rotations={result?.rotations} deformationScale={scale}
             />
 
@@ -183,7 +184,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
               </span>
             </label>}
             <DisconnectedPartsPanel parts={disconnectedParts} selected={selectedPart?.id} onSelect={setSelectedProblem} />
-            <form className={infoClass} onSubmit={calculate}>
+            <form className={infoClass} onSubmit={(e: FormEvent<HTMLFormElement>) => { e.preventDefault(); calculate() }}>
               <h2 className="mb-2 text-base font-semibold">Опоры и нагрузка</h2>
               <p className="mb-3 text-sm text-neutral-300">Считается вся связанная рама; здесь только 4 точки стенда. Нажми нужную балку на схеме ближе к её концу.</p>
               <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Точки стенда">
@@ -224,10 +225,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
                 У каждой балки учитываются форма профиля, наружные размеры и толщина стенок. Материал задаётся один для всей рамы.
               </p>
 
-              <label className="mt-4 block text-xs text-neutral-300">
-                Сила на каждую точку нагрузки, Н
-                <input className={`mt-1 ${inputClass}`} inputMode="decimal" value={force} onChange={(e) => setForce(e.target.value)} />
-              </label>
+              <ForceControl force={force} load={conditions.forceN} onChange={changeForce} inputClass={inputClass} />
               <details className="mt-3 text-sm text-neutral-300">
                 <summary className="cursor-pointer">Материал · E и G</summary>
                 <p className="my-2 text-xs">По умолчанию типовые модули стали, одинаковые для всех труб.</p>
@@ -240,14 +238,14 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm }: Props & {
                   </label>
                 </div>
               </details>
-              {!numbersValid && <p className="mt-3 text-xs text-red-300">Сила и модули материала должны быть положительными числами.</p>}
+              {!numbersValid && <p className="mt-3 text-xs text-red-300">Допустимая сила: больше 0 и до 1 000 000 Н. Модули материала должны быть положительными.</p>}
               <button type="submit" className="btn primary mt-4 w-full justify-center" disabled={!ready}>
                 <Calculator size={16} /> Рассчитать
               </button>
-              {run && !validRun && <p className="mt-2 text-xs text-neutral-300">Условия изменились. Запусти расчёт заново.</p>}
-              {validRun && !validRun.outcome.ok && (
+              {stale && <p className="mt-2 text-xs text-neutral-300">Условия изменились. Запусти расчёт заново.</p>}
+              {outcome && !outcome.ok && (
                 <div role="alert" className="mt-2 space-y-1 text-sm text-red-300">
-                  <p>{validRun.outcome.error}</p>
+                  <p>{outcome.error}</p>
                   {!demo && <p className="text-xs text-neutral-300">Проверь выделенные трубы на схеме. Автостыки действуют только в расчёте и не подтверждают прочность реальной сварки.</p>}
                 </div>
               )}
