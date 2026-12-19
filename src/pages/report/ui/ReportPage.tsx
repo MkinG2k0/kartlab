@@ -30,6 +30,7 @@ import {
 import { CutMarking, CutTemplatePreview, type CutTemplate } from './CutMarking'
 import { PartPreviewModal } from './PartPreviewModal'
 import { ProfileStockSection } from './ProfileStockSection'
+import { ReportDisclosure } from './ReportDisclosure'
 import { useCutChecklist } from '../model/useCutChecklist'
 import type { McpStatusInfo } from '@/shared/api/mcp/mcpStatus'
 import './report.css'
@@ -70,6 +71,7 @@ export default function ReportPage({
   const [search, setSearch] = useState('')
   const [copied, setCopied] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [openParts, setOpenParts] = useState<Set<string>>(() => new Set())
   const checklist = useCutChecklist(project.id)
   const { enabled: todoMode, done: doneSet } = checklist
   const [preview, setPreview] = useState<{ part: PartReport; piece?: CutPiece } | null>(null)
@@ -120,6 +122,7 @@ export default function ReportPage({
     [project.parts],
   )
   const waitingForMarking = cad.pending && cad.plan.notches > 0
+  const tightRoutes = report.routes.filter((route) => route.tightBend).length
   const progressKeys = useMemo(() => cutProgressKeys(report.parts, cutMode), [report.parts, cutMode])
   const reportFilename = project.name + (cutMode === 'authored' ? '_otchet_model' : '_otchet_predlozhenie')
   const previewPart = preview && report.parts.find((part) => part.id === preview.part.id)
@@ -146,18 +149,21 @@ export default function ReportPage({
     })
   }, [report.parts, onlyMulti, query, project.groups])
 
+  const visiblePartIds = useMemo(() => new Set(visibleParts.map((part) => part.id)), [visibleParts])
+
+  // Keep the full report available for printing, independent of screen filters and disclosures.
   const grouped = useMemo(() => {
     const groups = Object.entries(project.groups)
       .map(([id, name]) => {
-        const parts = visibleParts.filter((p) => p.groupId === id)
+        const parts = report.parts.filter((p) => p.groupId === id)
         const totalLength = parts.reduce((s, p) => s + p.totalLength, 0)
         const pieces = parts.reduce((s, p) => s + p.totalPieces, 0)
         return { id, name, parts, totalLength, pieces }
       })
       .filter((g) => g.parts.length > 0)
-    const ungrouped = visibleParts.filter((p) => !p.groupId)
+    const ungrouped = report.parts.filter((p) => !p.groupId)
     return { groups, ungrouped }
-  }, [project.groups, visibleParts])
+  }, [project.groups, report.parts])
 
   function toggleGroup(id: string) {
     setCollapsed((prev) => {
@@ -168,11 +174,29 @@ export default function ReportPage({
     })
   }
 
-  const allCollapsed = grouped.groups.length > 0 && grouped.groups.every((g) => collapsed.has(g.id))
+  const visibleGroupIds = grouped.groups
+    .filter((group) => group.parts.some((part) => visiblePartIds.has(part.id)))
+    .map((group) => group.id)
+  const allCollapsed = visibleGroupIds.length > 0 && visibleGroupIds.every((id) => collapsed.has(id))
 
   function toggleAllGroups() {
-    if (allCollapsed) setCollapsed(new Set())
-    else setCollapsed(new Set(grouped.groups.map((g) => g.id)))
+    setCollapsed((previous) => {
+      const next = new Set(previous)
+      for (const id of visibleGroupIds) {
+        if (allCollapsed) next.delete(id)
+        else next.add(id)
+      }
+      return next
+    })
+  }
+
+  function togglePart(id: string) {
+    setOpenParts((previous) => {
+      const next = new Set(previous)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
 
   async function copyText() {
@@ -197,9 +221,25 @@ export default function ReportPage({
       ? part.pieces.reduce((s, pc) => s + (doneSet.has(progressKeys.get(pc)!) ? pc.qty : 0), 0)
       : 0
     const allPartDone = todoMode && partDone === part.totalPieces
+    const expanded = todoMode || openParts.has(part.id)
+    const panelId = 'report-part-' + part.id
+    const visible = visiblePartIds.has(part.id)
     return (
-      <div className={'report-part' + (allPartDone ? ' is-done' : '')} key={part.id}>
+      <div className={'report-part' + (allPartDone ? ' is-done' : '') + (visible ? '' : ' report-screen-filtered')} key={part.id}>
         <div className="report-part-head">
+          {!todoMode && (
+            <button
+              type="button"
+              className="report-part-toggle report-screen-only"
+              aria-expanded={expanded}
+              aria-controls={panelId}
+              aria-label={`Резы: ${part.name}`}
+              title={expanded ? 'Свернуть резы' : 'Показать резы'}
+              onClick={() => togglePart(part.id)}
+            >
+              {expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+            </button>
+          )}
           {editingId === part.id ? (
             <form
               className="report-rename-form"
@@ -258,7 +298,14 @@ export default function ReportPage({
           )}
           <span className="report-part-len">{fmt(part.totalLength, 1)} мм</span>
         </div>
-        <div className="report-table-wrap" tabIndex={0} role="region" aria-label={`Карта резки: ${part.name}`}>
+        <div
+          id={panelId}
+          className="report-table-wrap report-expanded-only"
+          data-collapsed={!expanded}
+          tabIndex={0}
+          role="region"
+          aria-label={`Карта резки: ${part.name}`}
+        >
           <table className="report-table compact">
             <thead>
               <tr>
@@ -499,60 +546,81 @@ export default function ReportPage({
           )}
         </div>
 
-        {report.routes.length > 0 && (
-          <section className="report-section">
-            <div className="report-section-head">
-              <h2 id="report-routes-heading">Магистрали и проводка ({report.routes.length})</h2>
-            </div>
-            <div className="report-table-wrap" tabIndex={0} role="region" aria-labelledby="report-routes-heading">
-              <table className="report-table">
-                <thead>
-                  <tr>
-                    <th>Трасса</th>
-                    <th>Тип</th>
-                    <th>Ø</th>
-                    <th>Длина</th>
-                    <th>Мин. радиус</th>
-                    <th>Фитинги</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.routes.map((rt) => (
-                    <tr key={rt.id}>
-                      <td>
-                        <strong>{rt.name}</strong>
-                      </td>
-                      <td>{rt.kindLabel}</td>
-                      <td>Ø{fmt(rt.diameter, 1)} мм</td>
-                      <td>{fmt(rt.lengthMm, 1)} мм</td>
-                      <td>
-                        {rt.minBendRadiusMm === null ? (
-                          'прямая'
-                        ) : rt.tightBend ? (
-                          <span className="warning" title={`Рекомендуется ≥ ${fmt(rt.limitBendRadiusMm)} мм`}>
-                            R{fmt(rt.minBendRadiusMm, 1)} мм (мало!)
-                          </span>
-                        ) : (
-                          `R${fmt(rt.minBendRadiusMm, 1)} мм`
-                        )}
-                      </td>
-                      <td>
-                        {rt.fittingsCount}× {rt.fittingLabel}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+        {(waitingForMarking || report.stock6m.overlengthQty > 0 || tightRoutes > 0) && (
+          <div className="report-alerts grid gap-1 text-sm">
+            {waitingForMarking && (
+              <p role="status">Рассчитываем контуры реза. Печать, выгрузка и отметки станут доступны после расчёта.</p>
+            )}
+            {report.stock6m.overlengthQty > 0 && (
+              <p className="warning print:text-black" role="status">
+                Заготовок длиннее 6 м: {report.stock6m.overlengthQty} шт. Для них нужны хлысты другой длины;
+                в расчёт хлыстов 6 м они не включены.
+              </p>
+            )}
+            {tightRoutes > 0 && (
+              <p className="warning print:text-black" role="status">
+                Трасс с малым радиусом изгиба: {tightRoutes}. Проверьте раздел «Магистрали и проводка».
+              </p>
+            )}
+          </div>
         )}
 
-        <ProfileStockSection report={report} onWasteChange={setWastePct} />
+        <div className="report-secondary">
+          <ProfileStockSection report={report} onWasteChange={setWastePct} />
+          {report.routes.length > 0 && (
+            <ReportDisclosure
+              headingId="report-routes-heading"
+              title={`Магистрали и проводка (${report.routes.length})`}
+            >
+              <div className="report-table-wrap" tabIndex={0} role="region" aria-labelledby="report-routes-heading">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>Трасса</th>
+                      <th>Тип</th>
+                      <th>Ø</th>
+                      <th>Длина</th>
+                      <th>Мин. радиус</th>
+                      <th>Фитинги</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.routes.map((rt) => (
+                      <tr key={rt.id}>
+                        <td>
+                          <strong>{rt.name}</strong>
+                        </td>
+                        <td>{rt.kindLabel}</td>
+                        <td>Ø{fmt(rt.diameter, 1)} мм</td>
+                        <td>{fmt(rt.lengthMm, 1)} мм</td>
+                        <td>
+                          {rt.minBendRadiusMm === null ? (
+                            'прямая'
+                          ) : rt.tightBend ? (
+                            <span className="warning" title={`Рекомендуется ≥ ${fmt(rt.limitBendRadiusMm)} мм`}>
+                              R{fmt(rt.minBendRadiusMm, 1)} мм (мало!)
+                            </span>
+                          ) : (
+                            `R${fmt(rt.minBendRadiusMm, 1)} мм`
+                          )}
+                        </td>
+                        <td>
+                          {rt.fittingsCount}× {rt.fittingLabel}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </ReportDisclosure>
+          )}
+
+        </div>
 
         <section className="report-section">
           <div className="report-section-head">
             <h2>
-              Карта резки ({visibleParts.length} из {report.parts.length})
+              Карта резки <span className="report-screen-only">({visibleParts.length} из {report.parts.length})</span>
             </h2>
             <div className="report-controls">
               {report.parts.length > 0 && (
@@ -570,7 +638,7 @@ export default function ReportPage({
                   )}
                 </label>
               )}
-              {grouped.groups.length > 0 && (
+              {!todoMode && visibleGroupIds.length > 0 && (
                 <button type="button" className="report-link" onClick={toggleAllGroups}>
                   {allCollapsed ? 'Развернуть группы' : 'Свернуть группы'}
                 </button>
@@ -581,19 +649,25 @@ export default function ReportPage({
               </label>
             </div>
           </div>
-          {visibleParts.length > 0 ? (
+          {report.parts.length > 0 ? (
             <div className="report-parts">
               {grouped.groups.map((g) => {
-                const isCollapsed = collapsed.has(g.id)
+                const isCollapsed = !todoMode && collapsed.has(g.id)
+                const hasVisibleParts = g.parts.some((part) => visiblePartIds.has(part.id))
+                const panelId = 'report-group-' + g.id
                 return (
-                  <div className="report-group" key={g.id}>
+                  <div className={'report-group' + (hasVisibleParts ? '' : ' report-screen-filtered')} key={g.id}>
                     <button
                       type="button"
                       className="report-group-head"
                       onClick={() => toggleGroup(g.id)}
                       aria-expanded={!isCollapsed}
+                      aria-controls={panelId}
+                      disabled={todoMode}
                     >
-                      {isCollapsed ? <ChevronRight /> : <ChevronDown />}
+                      {!todoMode && (isCollapsed
+                        ? <ChevronRight className="report-disclosure-icon" aria-hidden="true" />
+                        : <ChevronDown className="report-disclosure-icon" aria-hidden="true" />)}
                       <Folder />
                       <span className="report-group-name">{g.name}</span>
                       <small className="report-group-count">
@@ -601,16 +675,19 @@ export default function ReportPage({
                       </small>
                       <span className="report-group-len">{fmt(g.totalLength / 1000, 1)} м</span>
                     </button>
-                    {!isCollapsed && <div className="report-group-leaves">{g.parts.map(renderPart)}</div>}
+                    <div id={panelId} className="report-group-leaves report-expanded-only" data-collapsed={isCollapsed}>
+                      {g.parts.map(renderPart)}
+                    </div>
                   </div>
                 )
               })}
               {grouped.ungrouped.map(renderPart)}
             </div>
           ) : (
-            report.parts.length > 0 && (
-              <p className="report-empty">По текущему фильтру детали не найдены.</p>
-            )
+            <p className="report-empty">В проекте нет видимых деталей для карты резки.</p>
+          )}
+          {visibleParts.length === 0 && report.parts.length > 0 && (
+            <p className="report-empty report-screen-only">По текущему фильтру детали не найдены.</p>
           )}
         </section>
 
