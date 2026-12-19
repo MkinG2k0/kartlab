@@ -54,7 +54,7 @@ export function useEditorEditing(
     setFilletDraft,
     open,
     setTool,
-    preferences: { settings },
+    preferences: { settings, viewSettings },
     panels: { toggleLeft },
   } = session
   const {
@@ -87,6 +87,7 @@ export function useEditorEditing(
     single,
     active,
     selectedNodes: [...activeNodeSet],
+    cameraView: viewSettings.view,
     tool,
     moveTarget,
     pickMode,

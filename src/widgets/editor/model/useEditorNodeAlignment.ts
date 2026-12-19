@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Part, PinRef, Project, SceneObject } from '@/entities/project'
 import { alignPartNode, alignPartNodes, nodeAlignmentAnchors, straightenBetweenNodes, straightenBetweenSegments } from '@/features/edit-project'
-import { axes, normal, type Plane } from '@/shared/lib/viewport'
+import { axes, normal, type CameraView, type Plane } from '@/shared/lib/viewport'
 import type { MoveTarget, Tool } from '../lib/view'
 import type { EditorPickMode } from '../ui/EditorStageHint'
 
@@ -11,6 +11,7 @@ type AlignmentInputs = {
   single?: Part
   active: number
   selectedNodes: readonly number[]
+  cameraView: CameraView
   tool: Tool
   moveTarget: MoveTarget
   pickMode: EditorPickMode
@@ -27,7 +28,7 @@ type AlignmentInputs = {
 }
 
 export function useEditorNodeAlignment({
-  p, objects, single, active, selectedNodes, tool, moveTarget, pickMode, setPickMode,
+  p, objects, single, active, selectedNodes, cameraView, tool, moveTarget, pickMode, setPickMode,
   assemblyOpen, inspectOpen, measuring, hasPreview, rotating, noGL, commit, message, clearViewport,
 }: AlignmentInputs) {
   const [nodeAlignment, setNodeAlignment] = useState<{ plane: Plane; source: PinRef; revision: number }>()
@@ -89,10 +90,11 @@ export function useEditorNodeAlignment({
       message(error instanceof Error ? error.message : 'Не удалось выровнять узел')
     }
   }
+  const straightenPlane = cameraView === '3D' ? undefined : cameraView
   function applyStraightening(first: number, second: number) {
     if (!single || segmentCount < 4) return
     try {
-      const change = straightenBetweenSegments(p, objects, single.id, first, second)
+      const change = straightenBetweenSegments(p, objects, single.id, first, second, straightenPlane)
       if (change) commit(change)
       message(change ? 'Контур выпрямлен между участками' : 'Промежуток уже прямой')
     } catch (error) {
@@ -102,7 +104,7 @@ export function useEditorNodeAlignment({
   function applyNodeStraightening() {
     if (!single || !nodeSpan) return
     try {
-      const change = straightenBetweenNodes(p, objects, single.id, nodeSpan[0], nodeSpan[1])
+      const change = straightenBetweenNodes(p, objects, single.id, nodeSpan[0], nodeSpan[1], straightenPlane)
       if (change) commit(change)
       message(change ? 'Контур выпрямлен между выбранными узлами' : 'Промежуток уже прямой')
     } catch (error) {
@@ -110,7 +112,7 @@ export function useEditorNodeAlignment({
     }
   }
   return {
-    nodeSpan, applyNodeStraightening,
+    nodeSpan, applyNodeStraightening, straightenPlane,
     canAlignNode, canAlignSelection, selectionReference, activeAlignment, scenePickMode,
     startAlignment, cancelAlignment, applyAlignment, segmentCount, applyStraightening,
   }

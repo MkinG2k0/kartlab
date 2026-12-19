@@ -4,6 +4,7 @@ import { axes, normal, planes, type Plane } from '@/shared/lib/viewport'
 
 type Props = {
   plane?: Plane
+  straightenPlane?: Plane
   referenceIndex?: number
   start: (plane: Plane) => void
   cancel: () => void
@@ -13,21 +14,22 @@ type Props = {
   nodeSpan?: { range: readonly [number, number]; apply: () => void }
 }
 
-export function NodeAlignmentControl({ allowAxis = true, span, partKey, nodeSpan, ...axisProps }: Props) {
+export function NodeAlignmentControl({ allowAxis = true, span, partKey, nodeSpan, straightenPlane, ...axisProps }: Props) {
   return (
     <>
       {allowAxis && <AxisAlignment {...axisProps} />}
-      {nodeSpan && (
+      {nodeSpan && <div>
         <button type="button" className="btn wide mt-2" onClick={nodeSpan.apply}>
-          Выпрямить между узлами {nodeSpan.range[0] + 1} и {nodeSpan.range[1] + 1}
+          Выпрямить между узлами {nodeSpan.range[0] + 1} и {nodeSpan.range[1] + 1} · {straightenPlane ?? '3D'}
         </button>
-      )}
-      {span && <SpanAlignment key={partKey} {...span} />}
+        {straightenPlane && <p>Только в виде {straightenPlane}. Координата {axes[normal(straightenPlane)]} сохранится.</p>}
+      </div>}
+      {span && <SpanAlignment key={partKey} {...span} plane={straightenPlane} />}
     </>
   )
 }
 
-function SpanAlignment({ count, totalNodes, apply }: NonNullable<Props['span']>) {
+function SpanAlignment({ count, totalNodes, apply, plane }: NonNullable<Props['span']> & { plane?: Plane }) {
   const [first, setFirst] = useState('')
   const [second, setSecond] = useState('')
   const valid = first !== '' && second !== '' && Number(first) < count && Number(second) < count &&
@@ -53,7 +55,7 @@ function SpanAlignment({ count, totalNodes, apply }: NonNullable<Props['span']>)
       </div>
       {!valid && first !== '' && second !== '' && <p>Между участками нужен хотя бы один промежуточный узел.</p>}
       <button type="button" className="btn wide mt-2" disabled={!valid} onClick={() => apply(Number(first), Number(second))}>
-        На прямую между участками
+        На прямую между участками · {plane ?? '3D'}
       </button>
     </details>
   )

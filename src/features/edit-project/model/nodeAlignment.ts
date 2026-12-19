@@ -14,6 +14,7 @@ import {
 } from '@/entities/project'
 import { normal, type Plane } from '@/shared/lib/viewport'
 import { applyProjectRevision } from './applyProjectRevision'
+import { straightenInView } from './straightenInView'
 
 export function nodeAlignmentAnchors(part: Part): number[] {
   if (part.hidden || part.route) return []
@@ -78,6 +79,7 @@ export function straightenBetweenSegments(
   partId: string,
   first: number,
   second: number,
+  plane?: Plane,
 ): Partial<Project> | null {
   const part = project.parts.find(({ id }) => id === partId)
   if (!part?.knots || part.hidden || part.route) throw Error('Выберите контур')
@@ -88,7 +90,7 @@ export function straightenBetweenSegments(
     throw Error('Между выбранными участками должен быть хотя бы один промежуточный узел')
   }
 
-  return straightenBetweenNodes(project, objects, partId, lo + 1, hi)
+  return straightenBetweenNodes(project, objects, partId, lo + 1, hi, plane)
 }
 
 export function straightenBetweenNodes(
@@ -97,6 +99,7 @@ export function straightenBetweenNodes(
   partId: string,
   first: number,
   second: number,
+  plane?: Plane,
 ): Partial<Project> | null {
   const part = project.parts.find(({ id }) => id === partId)
   if (!part?.knots || part.hidden || part.route) throw Error('Выберите два узла одного контура')
@@ -109,6 +112,18 @@ export function straightenBetweenNodes(
   const span = part.pts.slice(start, end + 1)
   if (span.some((_, i) => !anchors.has(start + i))) {
     throw Error('Сначала уберите скругление внутри выбранного промежутка')
+  }
+  const fixed = part.pts.flatMap((point, index) =>
+    index <= start || index >= end ? [{ node: { part: partId, index }, point }] : [],
+  )
+  if (plane) {
+    const { projected, knots } = straightenInView(part, start, end, plane)
+    const edits = span.slice(1, -1).map((point, i) => ({
+      target: { part: partId, index: start + 1 + i },
+      point, expected: projected[i + 1],
+    }))
+    const changed = knots.some((knot, i) => knot !== part.knots![i])
+    return applyNodeAlignment(project, objects, fixed, edits, changed ? { id: partId, knots } : undefined)
   }
   const a = vec(span[0])
   const dir = vec(span[span.length - 1]).sub(a)
@@ -128,9 +143,6 @@ export function straightenBetweenNodes(
     cumulative.forEach((value, i) => { fractions[i] = value / total })
   }
 
-  const fixed = part.pts.flatMap((point, index) =>
-    index <= start || index >= end ? [{ node: { part: partId, index }, point }] : [],
-  )
   const edits = span.slice(1, -1).map((point, i) => {
     const projected = xyz(a.clone().addScaledVector(dir, fractions[i + 1]))
     return {
