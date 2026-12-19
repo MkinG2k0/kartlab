@@ -9,9 +9,15 @@ import {
 
 // Inspection is a transient projection of the project. Its cursor refs are synchronous
 // for viewport/MCP commands; animation never writes into the saved geometry.
-export function useInspectionTimeline(p: Project, objects: SceneObject[]) {
-  const [inspectOpen, setInspectOpen] = useState(false)
-  const [inspectTab, setInspectTab] = useState<'section' | 'kinematics'>('section')
+export function useInspectionTimeline(
+  p: Project,
+  objects: SceneObject[],
+  workspace?: { mode: 'section' | 'kinematics'; active: boolean },
+) {
+  const [panelOpen, setInspectOpen] = useState(false)
+  const [panelTab, setInspectTab] = useState<'section' | 'kinematics'>('section')
+  const inspectOpen = workspace?.active ?? panelOpen
+  const inspectTab = workspace?.mode ?? panelTab
   const [section, setSection] = useState<SectionConfig>(() => defaultSectionConfig())
   const [kinematics, setKinematics] = useState<KinematicsConfig>(() => defaultKinematicsConfig())
   const kinematicsRef = useRef(kinematics)
@@ -63,13 +69,14 @@ export function useInspectionTimeline(p: Project, objects: SceneObject[]) {
       suspSummary.hasRearIndep,
     ],
   )
+  const kinematicsVisible = kinematics.enabled && (!workspace || (workspace.active && inspectTab === 'kinematics'))
   const inspectObjects = useMemo(
-    () => (kinematics.enabled ? kinResult.objects : objects),
-    [kinematics.enabled, kinResult.objects, objects],
+    () => (kinematicsVisible ? kinResult.objects : objects),
+    [kinematicsVisible, kinResult.objects, objects],
   )
   const inspectParts = useMemo(
-    () => (kinematics.enabled ? kinResult.parts : p.parts),
-    [kinematics.enabled, kinResult.parts, p.parts],
+    () => (kinematicsVisible ? kinResult.parts : p.parts),
+    [kinematicsVisible, kinResult.parts, p.parts],
   )
   const applySectionT = (nextT: number, enable = true) => {
     const clamped = Math.max(0, Math.min(1, nextT))
@@ -201,7 +208,7 @@ export function useInspectionTimeline(p: Project, objects: SceneObject[]) {
     kinTrack, setKinTrack, kinT, setKinT, kinTRef, setSecT, secTRef,
     kinBookmarks, secBookmarks, setKinBookmarks, setSecBookmarks,
     modelBounds, secMin, secMax, activeSecT, suspSummary, kinResult, kinMarkers,
-    inspectParts, inspectObjects, applySectionT, applyKinematicsT,
+    inspectParts, inspectObjects, kinematicsVisible, applySectionT, applyKinematicsT,
     toggleTimelinePlay, stepTimeline, scrubTimeline, resetTimelineStart,
     toggleTimelineBookmark, removeTimelineBookmark, closeInspect, startInspect,
   }

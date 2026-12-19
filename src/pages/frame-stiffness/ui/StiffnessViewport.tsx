@@ -1,20 +1,28 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Box, Minus, Plus } from 'lucide-react'
 import type { FrameBeam, FrameNode, Vec3 } from '@/features/frame-stiffness'
+import { endpointAt, type Point2, type ProjectedBeam } from '../model/viewportPicking'
 
 const W = 720
 const H = 480
-const SQRT2 = Math.sqrt(2)
-const SQRT6 = Math.sqrt(6)
-const views = {
-  '3D': ([x, y, z]: Vec3) => [(x - y) / SQRT2, (x + y - 2 * z) / SQRT6] as const,
-  XY: ([x, y]: Vec3) => [x, -y] as const,
-  XZ: ([x, , z]: Vec3) => [x, -z] as const,
-  YZ: ([, y, z]: Vec3) => [y, -z] as const,
+const DEFAULT_ORBIT = { yaw: Math.PI / 4, pitch: Math.atan(Math.SQRT1_2) }
+const ORBIT_LIMIT = Math.PI / 2 - 0.015
+const projectedViews = {
+  XY: { screen: ([x, y]: Vec3) => [x, -y] as const, depth: ([, , z]: Vec3) => z },
+  XZ: { screen: ([x, , z]: Vec3) => [x, -z] as const, depth: ([, y]: Vec3) => -y },
+  YZ: { screen: ([, y, z]: Vec3) => [y, -z] as const, depth: ([x]: Vec3) => x },
 }
-type View = keyof typeof views
-const viewNames: Record<View, string> = { '3D': 'Изометрия', XY: 'Сверху: XY', XZ: 'Сбоку: XZ', YZ: 'Спереди: YZ' }
+const viewNames = { '3D': 'Свободный 3D-вид', XY: 'Сверху: XY', XZ: 'Сбоку: XZ', YZ: 'Спереди: YZ' }
+type View = keyof typeof viewNames
+type Drag = { id: number; x: number; y: number; yaw: number; pitch: number; moved: boolean }
 const markerColors = ['#93c5fd', '#93c5fd', '#86efac', '#fca5a5']
+const fmtSection = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 })
+function sectionLabel(section: FrameBeam['section']) {
+  const fmt = (n: number) => fmtSection.format(n)
+  const size = section.kind === 'round'
+    ? `Ø${fmt(section.diameter)} мм` : `${fmt(section.width)} × ${fmt(section.height)} мм`
+  return section.wall === 0 ? `${size} · сплошной профиль` : `${size} · стенка ${fmt(section.wall)} мм`
+}
 const roleNames = ['Опора 1', 'Опора 2', 'Нагрузка ↑', 'Нагрузка ↓']
 
 type Props = {
@@ -32,7 +40,20 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
   const patternId = useId()
   const [view, setView] = useState<View>('3D')
   const [zoom, setZoom] = useState(1)
-  const project = views[view]
+  const [orbit, setOrbit] = useState(DEFAULT_ORBIT)
+  const [dragging, setDragging] = useState(false)
+  const [hover, setHover] = useState<{ beamId: string; nodeId: string }>()
+  const drag = useRef<Drag | null>(null)
+  const camera = useMemo(() => {
+    if (view !== '3D') return projectedViews[view]
+    const cy = Math.cos(orbit.yaw), sy = Math.sin(orbit.yaw)
+    const cp = Math.cos(orbit.pitch), sp = Math.sin(orbit.pitch)
+    return {
+      screen: ([x, y, z]: Vec3) => [x * cy - y * sy, (x * sy + y * cy) * sp - z * cp] as const,
+      depth: ([x, y, z]: Vec3) => -(x * sy + y * cy) * cp + z * sp,
+    }
+  }, [view, orbit])
+  const project = camera.screen
   const original = useMemo(() => nodes.map((node) => project(node.position)), [nodes, project])
   const deformed = useMemo(() => displacements && nodes.map((node) => {
     const d = displacements[node.id]
@@ -60,6 +81,68 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
   const positions = original.map(fit)
   const deformedPositions = deformed?.map(fit)
   const byId = useMemo(() => new Map(nodes.map((node, i) => [node.id, i])), [nodes])
+  const beamCandidates: ProjectedBeam[] = beams.flatMap(({ id, from, to }) => {
+    const i = byId.get(from), j = byId.get(to)
+    if (i === undefined || j === undefined) return []
+    return [{ id, from, to, a: positions[i], b: positions[j], depths: [camera.depth(nodes[i].position), camera.depth(nodes[j].position)] }]
+  })
+  const hoveredBeam = hover ? beamCandidates.find(({ id }) => hover.beamId === id) : undefined
+  const hoveredProfile = hoveredBeam && beams.find(({ id }) => id === hoveredBeam.id)
+  const hoveredNode = hover ? (byId.get(hover.nodeId) ?? -1) : -1
+  const hoverReserved = active !== null && hoveredNode >= 0 && picks.some((id, i) => i !== active && id === nodes[hoveredNode].id)
+  const hoverColor = hoverReserved ? '#f87171' : '#facc15'
+
+  function hit(event: PointerEvent<SVGSVGElement>) {
+    const matrix = event.currentTarget.getScreenCTM()
+    if (!matrix) return undefined
+    const scale = Math.hypot(matrix.a, matrix.b)
+    if (scale === 0) return undefined
+    const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
+    return endpointAt(beamCandidates, [cursor.x, cursor.y] satisfies Point2, (event.pointerType === 'touch' ? 22 : 14) / scale)
+  }
+
+  function pointerDown(event: PointerEvent<SVGSVGElement>) {
+    if (!event.isPrimary || event.button !== 0 || drag.current) return
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, ...orbit, moved: false }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function pointerMove(event: PointerEvent<SVGSVGElement>) {
+    const held = drag.current
+    if (held?.id === event.pointerId) {
+      const dx = event.clientX - held.x, dy = event.clientY - held.y
+      if (held.moved || Math.hypot(dx, dy) >= (event.pointerType === 'touch' ? 8 : 5)) {
+        held.moved = true
+        setHover(undefined)
+        if (view === '3D') {
+          setDragging(true)
+          setOrbit({
+            yaw: held.yaw - dx * 0.008,
+            pitch: Math.min(ORBIT_LIMIT, Math.max(-ORBIT_LIMIT, held.pitch + dy * 0.008)),
+          })
+        }
+        return
+      }
+    }
+    if (event.pointerType !== 'touch') {
+      const target = hit(event)
+      setHover((prev) => prev?.beamId === target?.beamId && prev?.nodeId === target?.nodeId ? prev : target)
+    }
+  }
+
+  function pointerStop(event: PointerEvent<SVGSVGElement>, cancelled = false) {
+    const held = drag.current
+    if (!held || held.id !== event.pointerId) return
+    drag.current = null
+    setDragging(false)
+    if (cancelled || held.moved || active === null ||
+      Math.hypot(event.clientX - held.x, event.clientY - held.y) >= (event.pointerType === 'touch' ? 8 : 5)) return
+    const target = hit(event)
+    if (!target || picks.some((id, i) => i !== active && id === target.nodeId)) return
+    setHover(undefined)
+    onPick(target.nodeId)
+  }
+
   const [zx, zy] = project([0, 0, 1])
   const zLength = Math.hypot(zx, zy)
 
@@ -77,9 +160,9 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
     <section className="min-w-0 overflow-hidden rounded-xl border border-neutral-700 bg-neutral-900/80" aria-label="Схема рамы">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-800 p-3">
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Вид модели">
-          {(Object.keys(views) as View[]).map((value) => (
+          {(Object.keys(viewNames) as View[]).map((value) => (
             <button type="button" className={view === value ? 'btn !border-yellow-300/50 !text-yellow-300' : 'btn'} aria-label={viewNames[value]} title={viewNames[value]}
-              aria-pressed={view === value} onClick={() => { setView(value); setZoom(1) }} key={value}>
+              aria-pressed={view === value} onClick={() => { setView(value); setZoom(1); setHover(undefined); if (value === '3D') setOrbit(DEFAULT_ORBIT) }} key={value}>
               {value === '3D' && <Box size={15} />}{value}
             </button>
           ))}
@@ -94,7 +177,19 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
         </div>
       </div>
       {nodes.length > 0 ? (
-        <svg className="block h-auto w-full bg-neutral-950" viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
+        <svg
+          className={`block touch-none bg-neutral-950 ${dragging ? 'cursor-grabbing' :
+            active !== null ? 'cursor-crosshair' : view === '3D' ? 'cursor-grab' : ''}`}
+          style={{ width: '100%', height: 'clamp(280px, 52vh, 620px)' }}
+          viewBox={`0 0 ${W} ${H}`}
+          aria-hidden="true"
+          onPointerDown={pointerDown}
+          onPointerMove={pointerMove}
+          onPointerUp={pointerStop}
+          onPointerCancel={(event) => pointerStop(event, true)}
+          onLostPointerCapture={(event) => pointerStop(event, true)}
+          onPointerLeave={() => setHover(undefined)}
+        >
           <defs>
             <pattern id={patternId} width="24" height="24" patternUnits="userSpaceOnUse">
               <path d="M24 0H0V24" fill="none" stroke="#262626" />
@@ -122,19 +217,31 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
             return <path key={idx} fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"
               d={`M${x + 9 * ux} ${y + 9 * uy}L${tx} ${ty}l${-9 * ux - 5 * uy} ${-9 * uy + 5 * ux}M${tx} ${ty}l${-9 * ux + 5 * uy} ${-9 * uy - 5 * ux}`} />
           })}
+          {hoveredBeam && <line x1={hoveredBeam.a[0]} y1={hoveredBeam.a[1]} x2={hoveredBeam.b[0]} y2={hoveredBeam.b[1]}
+            stroke={hoverColor} strokeWidth="5" strokeLinecap="round" opacity="0.8" />}
           {nodes.map(({ id }, index) => {
             const role = picks.indexOf(id)
             const [x, y] = positions[index]
-            return <g key={id} onClick={() => onPick(id)} className={active === null ? '' : 'cursor-crosshair'}>
+            return <g key={id}>
               <title>{labels[id] ?? id}{role < 0 ? '' : ` · ${roleNames[role]}`}</title>
-              <circle cx={x} cy={y} r={11} fill="transparent" />
-              <circle cx={x} cy={y} r={role < 0 ? 3.75 : 6} fill={role < 0 ? '#404040' : markerColors[role]}
+              <circle cx={x} cy={y} r={role < 0 ? 3.75 : 6} fill={role < 0 ? '#737373' : markerColors[role]}
                 stroke={role === active ? '#fafafa' : '#171717'} strokeWidth={role === active ? 2.5 : 1.5} />
             </g>
           })}
+          {active !== null && hoveredNode >= 0 && <circle fill="none" cx={positions[hoveredNode][0]} cy={positions[hoveredNode][1]}
+            r="9" stroke={hoverColor} strokeWidth="2.5" />}
         </svg>
       ) : <div className="grid min-h-64 place-items-center px-6 text-sm text-neutral-300">Нет расчётной схемы</div>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-xs text-neutral-300">
+        {nodes.length > 0 && <p className="w-full font-medium text-neutral-100">
+          {active !== null ? `Выбери: ${roleNames[active].toLowerCase()}. Нажми на балку ближе к нужному концу.`
+            : 'Чтобы изменить точку, выбери её на панели.'}
+          {view === '3D' && <span className="ml-1 font-normal text-neutral-400">Перетаскивание вращает раму.</span>}
+        </p>}
+        {hoveredProfile && hoveredNode >= 0 && <p className="w-full text-neutral-300">
+          {sectionLabel(hoveredProfile.section)} · {labels[nodes[hoveredNode].id] ?? 'узел'}
+          {hoverReserved && <span className="text-red-300"> · уже назначен</span>}
+        </p>}
         <span><span className="text-neutral-400">━</span> Исходная рама</span>
         {deformedPositions && <span><span className="text-yellow-300">━</span> Деформация ×{deformationScale}</span>}
         <span><span className="text-blue-300">△</span> Опора</span>
