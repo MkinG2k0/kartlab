@@ -1555,6 +1555,7 @@ export default function Editor({
     <div className="editor">
       <EditorHeader
         projectName={p.name}
+        iconsOnly={toolbarIconsOnly && !template}
         template={template ? { show: template.showInspector, toggle: template.toggleInspector } : undefined}
         failed={failed}
         back={back}
