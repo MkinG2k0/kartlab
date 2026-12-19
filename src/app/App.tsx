@@ -9,7 +9,7 @@ import { McpDialog } from '@/widgets/mcp-console'
 import { syncLinkedEndpoints } from '@/entities/project'
 import { createEmptyCustomObjectDef, getCustomObjectRegistry } from '@/entities/project/catalog'
 import { CustomObjectAlreadyExistsError, planProjectImport, ProjectImportError } from '@/entities/project/repository'
-import { parseHash } from './router'
+import { useAppNavigation } from './router'
 import { useProjectRepository } from './providers/useProjectRepository'
 
 const Editor = lazy(() => import('@/pages/editor'))
@@ -26,7 +26,7 @@ const loading = (
 export function App() {
   const [error, setError] = useState('')
   const [importNotice, setImportNotice] = useState<{ projectId: string; messages: string[] }>()
-  const [route, setRoute] = useState(() => parseHash(location.hash))
+  const [route, navigate] = useAppNavigation()
   const { projects, customObjects, failed, upgradeBlocked, update, patch, notice, dismissNotice, lastProjectWrite, saveCustomObject } = useProjectRepository(!route.id)
   const [tab, setTab] = useState(0),
     [list, setList] = useState(false),
@@ -47,25 +47,19 @@ export function App() {
     setSearch('')
     setTab(0)
     setMenu('')
-    location.hash = p.id
-    setRoute({ id: p.id, view: 'editor' })
+    navigate({ id: p.id, view: 'editor' })
   }
   function openReport(p: Project) {
     setMenu('')
-    location.hash = p.id + '/report'
-    setRoute({ id: p.id, view: 'report' })
+    navigate({ id: p.id, view: 'report' })
   }
   function openPhoto(p: Project) {
     setMenu('')
-    location.hash = p.id + '/photo'
-    setRoute({ id: p.id, view: 'photo' })
+    navigate({ id: p.id, view: 'photo' })
   }
   function openInspection(p: Project, mode: InspectionMode = 'section') {
     setMenu('')
-    const hash = '#' + p.id + '/inspection' + (mode === 'section' ? '' : '/' + mode)
-    if (route.view === 'inspection' && route.id === p.id) history.replaceState(null, '', hash)
-    else location.hash = hash
-    setRoute({ id: p.id, view: 'inspection', mode })
+    navigate({ id: p.id, view: 'inspection', mode }, { replace: route.view === 'inspection' && route.id === p.id })
   }
   function openCustomBuilder(customId?: string, newDef?: CustomObjectDef) {
     const activeProjId = route.view !== 'customBuilder' && route.id ? route.id : ''
@@ -73,25 +67,21 @@ export function App() {
     setMenu('')
     if (newDef) {
       void saveCustomObject(newDef).catch(() => {})
-      location.hash = 'custom/' + newDef.id
-      setRoute({ id: newDef.id, view: 'customBuilder' })
+      navigate({ id: newDef.id, view: 'customBuilder' })
       return
     }
     if (customId && (customObjects ?? []).some((c) => c.id === customId)) {
-      location.hash = 'custom/' + customId
-      setRoute({ id: customId, view: 'customBuilder' })
+      navigate({ id: customId, view: 'customBuilder' })
       return
     }
     const fresh = createEmptyCustomObjectDef('Новый объект ' + ((customObjects?.length ?? 0) + 1))
     void saveCustomObject(fresh).catch(() => {})
-    location.hash = 'custom/' + fresh.id
-    setRoute({ id: fresh.id, view: 'customBuilder' })
+    navigate({ id: fresh.id, view: 'customBuilder' })
   }
   function goHome(targetTab?: number) {
     returnProjectIdRef.current = ''
     if (targetTab !== undefined) setTab(targetTab)
-    location.hash = ''
-    setRoute({ id: '', view: 'editor' })
+    navigate({ id: '', view: 'editor' })
   }
   async function create(p: Project) {
     const { project, definitionsToCreate, restoredVersions, missingTemplates } = planProjectImport(p, getCustomObjectRegistry())
@@ -118,16 +108,13 @@ export function App() {
     saveCustomObject,
   }, projects !== null && customObjects !== null)
   useEffect(() => {
-    const sync = () => setRoute(parseHash(location.hash)),
-      clear = () => setMenu('')
-    window.addEventListener('hashchange', sync)
+    const clear = () => setMenu('')
     window.addEventListener('click', clear)
     const esc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') clear()
     }
     window.addEventListener('keydown', esc)
     return () => {
-      window.removeEventListener('hashchange', sync)
       window.removeEventListener('click', clear)
       window.removeEventListener('keydown', esc)
     }
