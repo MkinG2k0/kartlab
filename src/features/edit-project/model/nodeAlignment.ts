@@ -116,11 +116,14 @@ export function straightenBetweenSegments(
   const fixed = part.pts.flatMap((point, index) =>
     index <= start || index >= end ? [{ node: { part: partId, index }, point }] : [],
   )
-  const edits = span.slice(1, -1).map((point, i) => ({
-    target: { part: partId, index: start + 1 + i },
-    point,
-    expected: xyz(a.clone().addScaledVector(dir, fractions[i + 1])),
-  }))
+  const edits = span.slice(1, -1).map((point, i) => {
+    const projected = xyz(a.clone().addScaledVector(dir, fractions[i + 1]))
+    return {
+      target: { part: partId, index: start + 1 + i },
+      point,
+      expected: nearPoint(point, projected) ? point : projected,
+    }
+  })
   const knots = part.knots.map((knot, i) =>
     (i > start && i <= end && knot.in) || (i >= start && i < end && knot.out)
       ? { ...knot, ...(i > start ? { in: undefined } : {}), ...(i < end ? { out: undefined } : {}) }
