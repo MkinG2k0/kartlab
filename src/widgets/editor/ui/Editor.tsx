@@ -198,6 +198,7 @@ type Props = {
   back: () => void
   openReport?: () => void
   openPhoto?: () => void
+  openFrameStiffness?: () => void
   customObjects: CustomObjectDef[]
   onOpenCustomBuilder: (customId?: string, newDef?: CustomObjectDef) => void
   mcpStatus?: McpStatusInfo
@@ -255,6 +256,7 @@ export default function Editor({
   back,
   openReport,
   openPhoto,
+  openFrameStiffness,
   customObjects,
   onOpenCustomBuilder,
   mcpStatus,
@@ -595,6 +597,13 @@ export default function Editor({
   const nodeAlignmentControl = canAlignNode && (
     <NodeAlignmentControl plane={activeAlignment?.plane} start={startAlignment} cancel={cancelAlignment} />
   )
+  function openInspectionPage(openPage: () => void) {
+    if (tx.kind || rotation || pickMode || penCount || tool !== 'select') {
+      message('Сначала завершите текущее действие в редакторе')
+      return
+    }
+    openPage()
+  }
   function saveSelectionAsObject(name?: string) {
     if (tx.kind) return message('Сначала примените или отмените предварительное изменение')
     if (selectedObjs.some((object) => object.type === 'custom' ||
@@ -1586,13 +1595,7 @@ export default function Editor({
         showKeys={() => open('keys')}
         showHelp={() => open('help')}
         openReport={openReport}
-        openPhoto={openPhoto && (() => {
-          if (tx.kind || rotation || pickMode || penCount || tool !== 'select') {
-            message('Сначала завершите текущее действие в редакторе')
-            return
-          }
-          openPhoto()
-        })}
+        openPhoto={openPhoto && (() => openInspectionPage(openPhoto))}
         openExport={() => open('export')}
       />
       <EditorToolbar
@@ -1842,6 +1845,7 @@ export default function Editor({
                 if (tab === 'kinematics') setKinematics((prev) => ({ ...prev, enabled: true }))
               }}
               close={closeInspect}
+              openStiffness={openFrameStiffness && (() => openInspectionPage(openFrameStiffness))}
             >
               {inspectTab === 'section' ? (
                 <EditorSectionPanel
