@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react'
 import type { Part, Project, SceneObject } from '@/entities/project'
-import { changeVisibility, duplicateSelection, groupSelection, revealAll, withoutSelection } from '@/features/edit-project'
+import { changeVisibility, duplicateSelection, groupSelection, revealAll, visibilityTargets, withoutSelection } from '@/features/edit-project'
 import type { Plane } from '@/shared/lib/viewport'
 import type { MoveTarget, Tool } from '../lib/view'
 
@@ -48,8 +48,9 @@ export function createEditorSelectionCommands({
     commit(groupSelection(projectSelection, name))
   }
   function setElementsHidden(ids: Set<string>, hidden: boolean) {
+    const affected = visibilityTargets(projectSelection, ids)
     commit(changeVisibility(projectSelection, ids, hidden))
-    select(new Set([...sel].filter((id) => !ids.has(id))))
+    select(new Set([...sel].filter((id) => !affected.has(id))))
   }
   function visibility(list: Part[], objList: SceneObject[] = []) {
     const ids = new Set([...list.map((x) => x.id), ...objList.map((o) => o.id)])

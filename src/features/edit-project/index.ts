@@ -4,7 +4,7 @@ export { buildCornerProject, buildRestoredCornerProject, type CornerEdit } from 
 export { insertPathNode, openPathNode, splitPathNode, closePathNodes } from './model/pathTopology'
 export { findCornerTarget, type FilletTarget } from './model/cornerTarget'
 export { duplicateSelection } from './model/duplicateSelection'
-export { withoutSelection, groupSelection, changeVisibility, revealAll } from './model/organizeSelection'
+export { withoutSelection, groupSelection, changeVisibility, revealAll, visibilityTargets } from './model/organizeSelection'
 export { reflectedSelection, detachedMirrors } from './model/selectionMirrors'
 export { createDrawnPart, createRoutePart, type RouteCreationDraft } from './model/partCreation'
 export { placeByEndpoints, placeSceneObject, type ObjectPlacement, type PlacementSnapLink, type SceneObjectDraft } from './model/objectPlacement'

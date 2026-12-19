@@ -31,11 +31,27 @@ export function groupSelection({ project, ids, objects }: ProjectSelection, name
   }
 }
 
-export function changeVisibility({ project, objects }: ProjectSelection, ids: Set<string>, hidden: boolean) {
-  return {
-    parts: project.parts.map((x) => (ids.has(x.id) ? { ...x, hidden } : x)),
-    objects: objects.map((o) => (ids.has(o.id) ? { ...o, hidden } : o)),
+type VisibilityContext = Pick<ProjectSelection, 'project' | 'objects'>
+
+export function visibilityTargets({ project, objects }: VisibilityContext, ids: ReadonlySet<string>) {
+  const resolved = new Set(ids)
+  function includePeers<T extends { id: string; mirror?: { peer: string } }>(items: readonly T[]) {
+    const byId = new Map(items.map((item) => [item.id, item]))
+    for (const id of ids) {
+      const peer = byId.get(id)?.mirror?.peer
+      if (peer && byId.get(peer)?.mirror?.peer === id) resolved.add(peer)
+    }
   }
+  includePeers(project.parts)
+  includePeers(objects)
+  return resolved
+}
+
+export function changeVisibility(context: VisibilityContext, ids: ReadonlySet<string>, hidden: boolean) {
+  const resolved = visibilityTargets(context, ids)
+  const set = <T extends { id: string; hidden?: boolean }>(item: T): T =>
+    resolved.has(item.id) && Boolean(item.hidden) !== hidden ? { ...item, hidden: hidden || undefined } : item
+  return { parts: context.project.parts.map(set), objects: context.objects.map(set) }
 }
 
 export function revealAll({ project, objects }: ProjectSelection) {
