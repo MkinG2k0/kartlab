@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { attachModalFocusScope } from './modalFocusScope'
 import { X } from 'lucide-react'
 export function Logo({ back }: { back?: () => void }) {
   return (
@@ -21,16 +22,19 @@ export function Modal({
   full?: boolean
   children: ReactNode
 }) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        close()
-      }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [close])
+  const dialog = useRef<HTMLElement>(null)
+  const closeRef = useRef(close)
+  closeRef.current = close
+  // Capture before the dialog's child autoFocus runs during the commit.
+  const returnFocus = useRef<HTMLElement | null>(
+    typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  )
+  useLayoutEffect(() => {
+    if (!dialog.current) return
+    return attachModalFocusScope(dialog.current, returnFocus.current, () => closeRef.current())
+  }, [])
   return (
     <div
       className="cover"
@@ -39,6 +43,8 @@ export function Modal({
       }}
     >
       <section
+        ref={dialog}
+        tabIndex={-1}
         className={'modal' + (wide ? ' wide' : '') + (full ? ' full' : '')}
         role="dialog"
         aria-modal

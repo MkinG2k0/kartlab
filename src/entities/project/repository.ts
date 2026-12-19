@@ -1,7 +1,12 @@
 export { backup } from './repository/backup'
+export { planProjectImport, ProjectImportError } from './repository/projectImport'
 export {
+  CustomObjectAlreadyExistsError,
   MAX_HISTORY,
   initialize,
+  beginProjectWrite,
+  listProjects,
+  patchProjectMetadata,
   initializeCustomObjects,
   loadHistory,
   saveHistory,
@@ -10,3 +15,4 @@ export {
 } from './repository/storage'
 export type { History } from './repository/storage'
 export { templates } from './repository/templates'
+export { projectRevision, type ProjectPatch, type WriteOutcome } from './repository/projectWrites'

@@ -3,6 +3,7 @@ import {
   bezier,
   fmt,
   lengthOf,
+  mirrorGeometry,
   partLength,
   segments,
   sideAxes,
@@ -14,13 +15,18 @@ import {
   type Project,
   type RouteKind,
 } from '@/entities/project'
-import { endDirection, type CutMesh } from '@/entities/project/geometry'
+import { cornerCutPlane, endDirection, partGeometry, type CornerCutPlane, type CutMesh, type Ends, type Plan, type Trim } from '@/entities/project/geometry'
 import { cadCutContour, planarCutContour, type CutContour } from './cutContour'
 import { cutPlanInputs, prepareCutPlan, DEFAULT_REPORT_CUT_MODE, type CutPlanningMode } from './cutPlanning'
-import { cornerCutPlane, type CornerCutPlane } from '@/entities/project/geometry'
 import { getRoutePreset, routeBendLimit, routeMinBendRadius } from '@/entities/project/catalog'
+import { cutPieceFingerprint } from './cutProgress'
+import { estimateStock6m, fitsStock6m, SAW_KERF_MM, STOCK_LENGTH_MM, type Stock6mEstimate } from './stockPacking'
 
 export type CutEndKind = 'square' | 'miter' | 'notch'
+type CutterContext = [
+  geometry: ReturnType<typeof partGeometry>,
+  endPlanes?: [plane?: Coord, gap?: number][],
+]
 export type CutEnd = {
   kind: CutEndKind
   /** Angle between cut plane and tube axis (90 = straight square cut, 45 = 90-deg miter). */
@@ -38,6 +44,8 @@ export type CutEnd = {
   plane?: Coord
   /** Joint gap in mm applied at this end. */
   gap?: number
+  /** Source geometry needed to invalidate notches even without a CAD trace. */
+  cutterContext?: { gap: number; cutters: CutterContext[] }
 }
 export type CutInstance = {
   pts: Coord[]
@@ -61,6 +69,9 @@ export type CutPiece = {
   up?: Coord
   extraPts?: Coord[][]
   extraInstances?: CutInstance[]
+  groupedProgressKeys?: string[]
+  /** Overlength quantity, including members whose lengths were rounded for grouping. */
+  overlengthQty?: number
   start: CutEnd
   end: CutEnd
 }
@@ -70,6 +81,7 @@ export type PartReport = {
   symmetric?: boolean
   name: string
   profile: string
+  profileKey: string
   groupId?: string
   group?: string
   pieces: CutPiece[]
@@ -85,7 +97,9 @@ export type ProfileSummary = {
   pieces: number
   netMm: number
   withWasteMm: number
+  /** Bars with reserve for fitting blanks only; see stock6m.overlength. */
   bars6m: number
+  stock6m: Stock6mEstimate
 }
 export type RouteReport = {
   id: string
@@ -121,6 +135,13 @@ export type ProjectReport = {
   totalNetMm: number
   totalWithWasteMm: number
   totalBars6m: number
+  stock6m: {
+    lengthMm: number
+    kerfMm: number
+    packedBars: number
+    lengthOnlyLowerBoundBars: number
+    overlengthQty: number
+  }
   totalAngledCuts: number
   totalTrimmedMm: number
   wastePct: number
@@ -261,6 +282,39 @@ function sameProfile(a: Part, b: Part) {
   return a.round === b.round && a.w === b.w && a.t === b.t && (a.round || a.h === b.h)
 }
 
+const mirrorTolerance = 1e-8
+function sameCoord(a?: Coord, b?: Coord) {
+  return a && b ? a.every((value, i) => Math.abs(value - b[i]) <= mirrorTolerance) : a === b
+}
+
+function canPairMirrorBlanks(part: Part, peer: Part, ends?: Ends, peerEnds?: Ends) {
+  const link = part.mirror
+  if (!link || peer.mirror?.peer !== part.id || peer.mirror.axis !== link.axis ||
+      !sameProfile(part, peer) || Math.abs(peer.mirror.origin[link.axis] - link.origin[link.axis]) > mirrorTolerance) return false
+  const { axis, origin } = link
+  const mirrored = mirrorGeometry(part, axis, origin)
+  // The link is editing metadata, not proof that imported geometry still matches.
+  if (!sameCoord(mirrored.up, peer.up) || mirrored.pts.length !== peer.pts.length ||
+      !mirrored.pts.every((pt, i) => sameCoord(pt, peer.pts[i])) ||
+      mirrored.knots?.length !== peer.knots?.length ||
+      mirrored.knots?.some((k, i) => !sameCoord(k.in, peer.knots![i].in) || !sameCoord(k.out, peer.knots![i].out)) ||
+      part.knots?.some((k) => k.cut) || peer.knots?.some((k) => k.cut)) return false
+  return ([0, 1] as const).every((side) => {
+    const a = ends?.[side], b = peerEnds?.[side]
+    return !a?.cutters?.length && !b?.cutters?.length &&
+      Boolean(a?.cap) === Boolean(b?.cap) &&
+      Math.abs((a?.gap ?? 0) - (b?.gap ?? 0)) <= mirrorTolerance &&
+      sameCoord(a?.plane && mirrorDir(a.plane, axis), b?.plane)
+  })
+}
+
+function canMergeMirrorSeam(a: Coord, b: Coord, into: Vector3, peerInto: Vector3, trim?: Trim) {
+  // A continuous blank cannot replace two intentionally gapped or capped ends.
+  return sameCoord(a, b) && into.dot(peerInto) <= -1 + mirrorTolerance &&
+    !trim?.cap && Math.abs(trim?.gap ?? 0) <= mirrorTolerance &&
+    (!trim?.plane || Math.abs(vec(trim.plane).dot(into)) >= 1 - mirrorTolerance)
+}
+
 function pieceMatchKey(pc: CutPiece): string {
   const endKey = (end: CutEnd) => [
     end.kind,
@@ -282,6 +336,9 @@ function groupIdenticalPieces(pieces: CutPiece[]): CutPiece[] {
     const key = pieceMatchKey(pc)
     const existing = byKey.get(key)
     if (existing) {
+      existing.groupedProgressKeys ??= [cutPieceFingerprint(existing)]
+      existing.groupedProgressKeys.push(cutPieceFingerprint(pc))
+      existing.overlengthQty = (existing.overlengthQty ?? 0) + (pc.overlengthQty ?? 0)
       existing.qty += pc.qty
       existing.extraPts = [...(existing.extraPts ?? []), pc.pts, ...(pc.extraPts ?? [])]
       existing.extraInstances = [...(existing.extraInstances ?? []), ...toInstances(pc)]
@@ -453,6 +510,7 @@ function makeNotchCut(
   gap: number,
   byId: Map<string, Part>,
   allFrames: Map<string, SpanFrame[]>,
+  planEnds: Plan['ends'],
   cutEdges: number[] | undefined,
   straightLength: number,
 ): CutEnd {
@@ -503,6 +561,13 @@ function makeNotchCut(
     deltaLen: -(contour?.inset ?? minTrim),
     contour,
     saddleRadius,
+    cutterContext: {
+      gap,
+      cutters: cutterIds.slice().sort().flatMap((id): CutterContext[] => {
+        const cutter = byId.get(id)
+        return cutter ? [[partGeometry(cutter), planEnds.get(id)?.map(({ plane, gap }) => [plane, gap])]] : []
+      }),
+    },
     note: host ? 'в ' + cleanPartName(host.name) : undefined,
   }
 }
@@ -553,14 +618,14 @@ export function buildProjectReport(
   const allFrames = new Map([...byId.values()].map((part) => [part.id, buildFrames(part)]))
 
   const partReports: PartReport[] = []
-  const profileMap = new Map<string, ProfileSummary>()
+  type ProfileInput = Pick<ProfileSummary, 'profile' | 'round' | 'parts' | 'pieces' | 'netMm'>
+  const profileMap = new Map<string, ProfileInput & { blanks: { cutLength: number; qty: number }[] }>()
 
   let totalPieces = 0
   let totalNetMm = 0
   let totalAngledCuts = 0
   let totalTrimmedMm = 0
   const handled = new Set<string>()
-  const cosTol = Math.cos((0.5 * Math.PI) / 180)
 
   for (const part of visible) {
     if (handled.has(part.id)) continue
@@ -570,22 +635,21 @@ export function buildProjectReport(
       part.mirror && !part.closed
         ? byId.get(part.mirror.peer)
         : undefined
-    const hasNotch = (id: string) => plan.ends.get(id)?.some((e) => e.cutters?.length)
-    // A suggested blank can combine mirrored parts. Authored mode needs each
-    // exported member's own endpoints, even when its twin has different rules.
+    const endsPlan = plan.ends.get(part.id)
+    // A suggested blank may combine true mirror equivalents. Distinct trims
+    // must use each member's own geometry for both the cut list and stock count.
     const pairedPeer =
       mode === 'suggested' &&
       peer && !peer.hidden && !handled.has(peer.id) && !peer.closed &&
-      sameProfile(part, peer) && !hasNotch(part.id) && !hasNotch(peer.id)
+      canPairMirrorBlanks(part, peer, endsPlan, plan.ends.get(peer.id))
         ? peer : undefined
     if (pairedPeer) handled.add(pairedPeer.id)
 
     const rawFrames = allFrames.get(part.id)!
     const piecesFrames = mergeCollinear(rawFrames, Boolean(part.closed))
-    const endsPlan = plan.ends.get(part.id)
     const partSpans = segments(part)
-    const profKey = spec(part, 3)
-    const profLabel = (part.round ? 'Круг ' : 'Профиль ') + spec(part)
+    const profKey = JSON.stringify([part.round, part.w, part.round ? null : part.h, part.t])
+    const profLabel = (part.round ? 'Круг ' : 'Профиль ') + spec(part, 3)
     const displayName = cleanPartName(part.name)
     let pieces: CutPiece[] = []
 
@@ -596,8 +660,7 @@ export function buildProjectReport(
         peerFrames?.length &&
         !piecesFrames[0].curved &&
         !peerFrames[0].curved &&
-        vec(part.pts[0]).distanceTo(vec(pairedPeer!.pts[0])) < 0.5 &&
-        Math.abs(piecesFrames[0].tStart.dot(peerFrames[0].tStart)) >= cosTol,
+        canMergeMirrorSeam(part.pts[0], pairedPeer!.pts[0], piecesFrames[0].tStart, peerFrames[0].tStart, endsPlan?.[0]),
     )
     const mergeEndAcrossSym = Boolean(
       mirrorLink &&
@@ -605,8 +668,9 @@ export function buildProjectReport(
         !(piecesFrames.length === 1 && mergeStartAcrossSym) &&
         !piecesFrames.at(-1)!.curved &&
         !peerFrames.at(-1)!.curved &&
-        vec(part.pts.at(-1)!).distanceTo(vec(pairedPeer!.pts.at(-1)!)) < 0.5 &&
-        Math.abs(piecesFrames.at(-1)!.tEnd.dot(peerFrames.at(-1)!.tEnd)) >= cosTol,
+        canMergeMirrorSeam(
+          part.pts.at(-1)!, pairedPeer!.pts.at(-1)!, piecesFrames.at(-1)!.tEnd, peerFrames.at(-1)!.tEnd, endsPlan?.[1],
+        ),
     )
 
     for (let i = 0; i < piecesFrames.length; i++) {
@@ -659,6 +723,7 @@ export function buildProjectReport(
             trim.gap ?? 0,
             byId,
             allFrames,
+            plan.ends,
             cuts?.get(part.id)?.cutEdges,
             f.curved ? 0 : f.len,
           )
@@ -710,6 +775,7 @@ export function buildProjectReport(
             trim.gap ?? 0,
             byId,
             allFrames,
+            plan.ends,
             cuts?.get(part.id)?.cutEdges,
             f.curved ? 0 : f.len,
           )
@@ -807,10 +873,9 @@ export function buildProjectReport(
       })
     }
 
-    if (part.closed && pieces.length > 2) {
-      pieces = groupIdenticalPieces(pieces)
-    }
-
+    // Display groups near-identical cuts, but the stock estimate needs the
+    // unrounded lengths of every actual blank (including mirrored quantities).
+    const blanks = pieces.map(({ cutLength, qty }) => ({ cutLength, qty }))
     const partPiecesCount = pieces.reduce((s, x) => s + x.qty, 0)
     const partTotal = pieces.reduce((s, x) => s + x.cutLength * x.qty, 0)
     const partTrimmed = pieces.reduce((s, x) => s + x.trimmedMm * x.qty, 0)
@@ -822,6 +887,10 @@ export function buildProjectReport(
           x.qty,
       0,
     )
+    for (const piece of pieces) {
+      if (!fitsStock6m(piece.cutLength)) piece.overlengthQty = piece.qty
+    }
+    if (part.closed && pieces.length > 2) pieces = groupIdenticalPieces(pieces)
 
     partReports.push({
       id: part.id,
@@ -829,6 +898,7 @@ export function buildProjectReport(
       symmetric: Boolean(pairedPeer),
       name: displayName,
       profile: profLabel,
+      profileKey: profKey,
       groupId: part.group,
       group: part.group ? project.groups[part.group] : undefined,
       pieces,
@@ -849,6 +919,7 @@ export function buildProjectReport(
       existing.parts += partCountInc
       existing.pieces += partPiecesCount
       existing.netMm += partTotal
+      for (const blank of blanks) existing.blanks.push(blank)
     } else {
       profileMap.set(profKey, {
         profile: profLabel,
@@ -856,20 +927,20 @@ export function buildProjectReport(
         parts: partCountInc,
         pieces: partPiecesCount,
         netMm: partTotal,
-        withWasteMm: 0,
-        bars6m: 0,
+        blanks,
       })
     }
   }
 
   const wasteMul = 1 + wastePct / 100
-  const profiles = [...profileMap.values()]
-    .map((x) => {
-      const withWasteMm = x.netMm * wasteMul
+  const profiles: ProfileSummary[] = [...profileMap.values()]
+    .map(({ blanks, ...profile }) => {
+      const stock6m = estimateStock6m(blanks, wastePct)
       return {
-        ...x,
-        withWasteMm,
-        bars6m: Math.ceil(withWasteMm / 6000),
+        ...profile,
+        withWasteMm: profile.netMm * wasteMul,
+        bars6m: stock6m.barsWithReserve,
+        stock6m,
       }
     })
     .sort((a, b) => b.netMm - a.netMm)
@@ -935,6 +1006,13 @@ export function buildProjectReport(
     totalNetMm,
     totalWithWasteMm,
     totalBars6m,
+    stock6m: {
+      lengthMm: STOCK_LENGTH_MM,
+      kerfMm: SAW_KERF_MM,
+      packedBars: profiles.reduce((sum, p) => sum + p.stock6m.packedBars, 0),
+      lengthOnlyLowerBoundBars: profiles.reduce((sum, p) => sum + p.stock6m.lengthOnlyLowerBoundBars, 0),
+      overlengthQty: profiles.reduce((sum, p) => sum + p.stock6m.overlength.reduce((n, item) => n + item.qty, 0), 0),
+    },
     totalAngledCuts,
     totalTrimmedMm,
     wastePct,
@@ -953,13 +1031,19 @@ export function reportToText(project: Project, r: ProjectReport): string {
     ? 'Стыки: по сохранённой модели (как в STEP).'
     : 'Стыки: автопредложение по видимым деталям; может отличаться от STEP.')
   lines.push(`Всего материала (чисто): ${fmt(r.totalNetMm / 1000, 1)} м (${fmt(r.totalNetMm, 1)} мм)`)
-  lines.push(`С запасом ${r.wastePct}%: ${fmt(r.totalWithWasteMm / 1000, 1)} м (~${r.totalBars6m} хлыст. по 6 м)`)
+  lines.push(`С запасом ${r.wastePct}% по метражу: ${fmt(r.totalWithWasteMm / 1000, 1)} м`)
+  lines.push(`Хлысты 6 м: приближённая раскладка с пропилом ${r.stock6m.kerfMm} мм между заготовками, без торцевой подрезки.`)
+  lines.push('Минимум не гарантирован. Запас считается по суммарному метражу, включая остатки.')
+  if (r.stock6m.overlengthQty) {
+    lines.push(`Длиннее 6 м: ${r.stock6m.overlengthQty} шт. Нужны хлысты другой длины; в расчёт хлыстов 6 м они не включены.`)
+  }
+  lines.push(`Хлыстов 6 м для помещающихся заготовок: ${r.stock6m.packedBars} по раскладке, ${r.totalBars6m} с запасом.`)
   lines.push(`Деталей: ${r.totalParts} · Отрезков (частей): ${r.totalPieces} · Угловых и фигурных резов: ${r.totalAngledCuts}`)
   lines.push('')
   lines.push('--- ПО ПРОФИЛЯМ ---')
   for (const p of r.profiles) {
     lines.push(
-      `${p.profile}: ${fmt(p.netMm / 1000, 1)} м (с запасом ${fmt(p.withWasteMm / 1000, 1)} м, ${p.bars6m}×6м) — ${p.parts} дет. / ${p.pieces} ч.`,
+      `${p.profile}: ${fmt(p.netMm / 1000, 1)} м (с запасом ${fmt(p.withWasteMm / 1000, 1)} м) — ${p.parts} дет. / ${p.pieces} ч. Хлыстов 6 м: ${p.stock6m.packedBars} по раскладке, ${p.bars6m} с запасом.`,
     )
   }
   lines.push('')
@@ -973,8 +1057,9 @@ export function reportToText(project: Project, r: ProjectReport): string {
     for (const pc of part.pieces) {
       const tag = pc.curved ? ' [гиб]' : ''
       const qtyTag = pc.qty > 1 ? ` ×${pc.qty} шт.` : ''
+      const stockTag = pc.overlengthQty ? ` | длиннее 6 м: ${pc.overlengthQty} шт.` : ''
       lines.push(
-        `  #${pc.index}: ${fmt(pc.cutLength, 1)} мм${qtyTag} | рез 1: ${formatCutMarking(pc, 'start')} | рез 2: ${formatCutMarking(pc, 'end')}${tag}`,
+        `  #${pc.index}: ${fmt(pc.cutLength, 1)} мм${qtyTag} | рез 1: ${formatCutMarking(pc, 'start')} | рез 2: ${formatCutMarking(pc, 'end')}${tag}${stockTag}`,
       )
     }
   }
@@ -1000,7 +1085,7 @@ export function reportToText(project: Project, r: ProjectReport): string {
 export function reportToCsv(r: ProjectReport): string {
   const esc = (v: string) => `"${v.replace(/"/g, '""')}"`
   const rows = [
-    ['Деталь', 'Группа', 'Профиль', 'Часть', 'Кол-во (шт)', 'Длина заготовки (мм)', 'Рез 1 (начало)', 'Рез 2 (конец)', 'Тип'],
+    ['Деталь', 'Группа', 'Профиль', 'Часть', 'Кол-во (шт)', 'Длина заготовки (мм)', 'Рез 1 (начало)', 'Рез 2 (конец)', 'Тип', 'Ограничение хлыста 6 м'],
   ]
   for (const part of r.parts) {
     for (const pc of part.pieces) {
@@ -1014,6 +1099,7 @@ export function reportToCsv(r: ProjectReport): string {
         formatCutMarking(pc, 'start'),
         formatCutMarking(pc, 'end'),
         pc.curved ? 'Гиб' : 'Прямой отрезок',
+        pc.overlengthQty ? `Длиннее 6 м: ${pc.overlengthQty} шт.` : '',
       ])
     }
   }
@@ -1028,6 +1114,7 @@ export function reportToCsv(r: ProjectReport): string {
       `${rt.fittingsCount}× ${rt.fittingLabel}`,
       rt.minBendRadiusMm !== null ? `R${fmt(rt.minBendRadiusMm, 1)} мм` : 'прямая',
       'Магистраль',
+      '',
     ])
   }
   return '\uFEFF' + rows.map((row) => row.map(esc).join(';')).join('\r\n')

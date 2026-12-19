@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { hasActiveModal } from '@/shared/ui'
 import { dispatchEditorShortcut, type EditorKey } from './editorShortcuts'
 
 function targetKind(target: EventTarget | null): EditorKey['target'] {
@@ -6,7 +7,8 @@ function targetKind(target: EventTarget | null): EditorKey['target'] {
     return target.type === 'range' ? 'range' : 'input'
   if (target instanceof HTMLSelectElement) return 'select'
   if (target instanceof HTMLButtonElement) return 'button'
-  if (target instanceof HTMLTextAreaElement) return 'textarea'
+  if (target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable)) return 'textarea'
   return 'other'
 }
 
@@ -22,6 +24,8 @@ export function useEditorShortcuts(state: State, actions: Actions) {
   // Like the original listener, capture this render's selection, mode and callbacks.
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      // Local controls own handled keys; dialogs outside Editor own their entire scope.
+      if (event.defaultPrevented || event.isComposing || hasActiveModal()) return
       const handled = dispatchEditorShortcut(
         {
           code: event.code,

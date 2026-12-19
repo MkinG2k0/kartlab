@@ -103,6 +103,7 @@ import { getCustomObjectDef, getCustomObjectRegistry } from '@/entities/project/
 import type { McpEditorApi, McpSectionParams, McpTimelineParams, McpWorkspaceParams } from '@/widgets/editor/mcp'
 
 export type McpAppApi = {
+  lastProjectWrite?: () => Promise<void> | undefined
   getProjects: () => Project[]
   getActiveId: () => string
   createProject: (p: Project) => Promise<void>
@@ -625,9 +626,13 @@ export async function executeMcpMethod(
   }
 
   const p = editor.getProject()
+  const commit = (change: Partial<Project>) => {
+    editor.commit(change)
+    return app.lastProjectWrite?.()
+  }
 
   if (method === 'clear_project') {
-    editor.commit({ parts: [], objects: undefined, groups: {}, joints: undefined, pins: undefined, measurements: undefined })
+    await commit({ parts: [], objects: undefined, groups: {}, joints: undefined, pins: undefined, measurements: undefined })
     editor.select(new Set())
     editor.notify('MCP: проект очищен')
     return { ok: true, projectId: p.id, projectName: p.name }
@@ -678,7 +683,7 @@ export async function executeMcpMethod(
       links = sanitizeObjectLinks(objects, parts, inheritObjectLinkSnapIds(params.links, p.links))
       if (links.length !== params.links.length) throw Error('Недопустимые связи')
     }
-    editor.commit({ objects, parts, links })
+    await commit({ objects, parts, links })
     return { updated: updates.length, links: links.length }
   }
 
@@ -690,6 +695,7 @@ export async function executeMcpMethod(
       totalNetMeters: Math.round((r.totalNetMm / 1000) * 100) / 100,
       totalWithWasteMeters: Math.round((r.totalWithWasteMm / 1000) * 100) / 100,
       totalBars6m: r.totalBars6m,
+      stock6m: r.stock6m,
       totalParts: r.totalParts,
       totalPieces: r.totalPieces,
       totalAngledCuts: r.totalAngledCuts,
@@ -704,6 +710,7 @@ export async function executeMcpMethod(
         pieces: pr.pieces.map((pc) => ({
           index: pc.index,
           qty: pc.qty,
+          overlengthQty: pc.overlengthQty ?? 0,
           cutLengthMm: Math.round(pc.cutLength * 10) / 10,
           trimmedMm: Math.round(pc.trimmedMm * 10) / 10,
           startCutDeg: pc.start.kind === 'notch' ? null : Math.round(pc.start.cutDeg * 10) / 10,
@@ -770,7 +777,7 @@ export async function executeMcpMethod(
       change.pins = pinRes.pins.length ? pinRes.pins : undefined
       pinInfo = { pinGroupsCount: pinRes.pins.length, newlyPinnedGroups: pinRes.newlyPinnedGroups }
     }
-    editor.commit(change)
+    await commit(change)
     editor.frame(false)
     editor.notify(`MCP: добавлено элементов — ${created.length}`)
     return { addedCount: parts.length - p.parts.length, created, ...(pinInfo ?? {}) }
@@ -780,7 +787,7 @@ export async function executeMcpMethod(
     const defaultKind =
       method === 'add_line' ? 'line' : method === 'add_bezier' ? 'bezier' : 'contour'
     const res = buildPartItem(p.parts, { ...p.groups }, params, defaultKind)
-    editor.commit({ parts: [...p.parts, ...res.added], groups: res.groups })
+    await commit({ parts: [...p.parts, ...res.added], groups: res.groups })
     editor.select(new Set([res.id]))
     editor.notify('MCP: добавлена деталь «' + res.name + '»')
     return { id: res.id, name: res.name, twinId: res.twinId }
@@ -842,7 +849,7 @@ export async function executeMcpMethod(
     const nextObjs = p.links?.length
       ? syncObjectLinks(objs, objs, synced, p.parts, p.links, new Set(), new Set([target.id]))
       : objs
-    editor.commit({ parts: synced, ...(nextObjs !== objs ? { objects: nextObjs } : {}), groups })
+    await commit({ parts: synced, ...(nextObjs !== objs ? { objects: nextObjs } : {}), groups })
     editor.notify('MCP: обновлена деталь «' + updated.name + '»')
     return { id: updated.id, name: updated.name }
   }
@@ -990,7 +997,7 @@ export async function executeMcpMethod(
     }
     allObjs = [...existing, ...added]
     const cleanLinks = nextLinks ? sanitizeObjectLinks(allObjs, p.parts, nextLinks) : p.links
-    editor.commit({ objects: allObjs, groups, ...(cleanLinks !== p.links ? { links: cleanLinks } : {}) })
+    await commit({ objects: allObjs, groups, ...(cleanLinks !== p.links ? { links: cleanLinks } : {}) })
     editor.select(new Set([obj.id]))
     editor.notify('MCP: добавлен объект «' + obj.name + '»')
     return {
@@ -1100,7 +1107,7 @@ export async function executeMcpMethod(
       new Set([target.id]),
       new Set(),
     )
-    editor.commit({ objects: synced, groups })
+    await commit({ objects: synced, groups })
     editor.notify('MCP: обновлён объект «' + updated.name + '»')
     return { id: updated.id, name: updated.name }
   }
@@ -1120,7 +1127,7 @@ export async function executeMcpMethod(
     }
     if (!ids.size && !objIds.size) throw Error('Не найдено деталей для удаления')
     const remainingParts = p.parts.filter((x) => !ids.has(x.id))
-    editor.commit({
+    await commit({
       parts: remainingParts,
       objects: sanitizeObjectSourceParts(
         objs.filter((o) => !objIds.has(o.id)),
@@ -1138,7 +1145,7 @@ export async function executeMcpMethod(
     const id = uid()
     const assign = new Set<string>(Array.isArray(params.partIds) ? (params.partIds as string[]) : [])
     const objs = p.objects ?? []
-    editor.commit({
+    await commit({
       groups: { ...p.groups, [id]: name },
       ...(assign.size
         ? {
@@ -1155,14 +1162,14 @@ export async function executeMcpMethod(
     const gap = typeof params.gap === 'number' ? params.gap : 0
     const caps = Boolean(params.caps)
     const rest = (p.joints ?? []).filter((r) => r.ids)
-    editor.commit({ joints: enabled ? [{ mode: 'auto', gap, caps }, ...rest] : rest })
+    await commit({ joints: enabled ? [{ mode: 'auto', gap, caps }, ...rest] : rest })
     editor.notify(enabled ? 'MCP: включён Авто-врез' : 'MCP: выключен Авто-врез')
     return { enabled, gap, caps }
   }
 
   if (method === 'set_joint_rule') {
     if (params.clearAll === true) {
-      editor.commit({ joints: undefined })
+      await commit({ joints: undefined })
       editor.notify('MCP: правила стыков сброшены')
       return { rulesCount: 0 }
     }
@@ -1175,7 +1182,7 @@ export async function executeMcpMethod(
     if (!hasFilter) {
       const rest = existing.filter((r) => r.ids)
       const next: JointRule[] = [{ mode, gap, caps }, ...rest]
-      editor.commit({ joints: next })
+      await commit({ joints: next })
       editor.notify('MCP: обновлено общее правило стыков')
       return { rulesCount: next.length }
     }
@@ -1187,7 +1194,7 @@ export async function executeMcpMethod(
     const rule: JointRule = { ids, mode, gap, caps }
     const filtered = existing.filter((r) => !r.ids || [...r.ids].sort().join(',') !== sig)
     const next = [...filtered, rule]
-    editor.commit({ joints: next })
+    await commit({ joints: next })
     editor.notify('MCP: задано правило стыка для выбранных деталей')
     return { rulesCount: next.length }
   }
@@ -1225,7 +1232,7 @@ export async function executeMcpMethod(
         nextParts = nextParts.map((x) => (x.id === ref.part ? moveNodeAnchor(x, ref.index, targetCoord) : x))
       }
       const nextPins = sanitizePins(nextParts, [...untouched, { id: uid(), nodes: merged }])
-      editor.commit({ parts: nextParts, pins: nextPins.length ? nextPins : undefined })
+      await commit({ parts: nextParts, pins: nextPins.length ? nextPins : undefined })
       editor.notify(`MCP: привязано точек в узле: ${merged.length}`)
       return { count: merged.length, pinGroupsCount: nextPins.length }
     }
@@ -1259,7 +1266,7 @@ export async function executeMcpMethod(
       if (peerRes.count >= 2) res = peerRes
     }
     const cleanPins = sanitizePins(res.parts, res.pins)
-    editor.commit({ parts: res.parts, pins: cleanPins.length ? cleanPins : undefined })
+    await commit({ parts: res.parts, pins: cleanPins.length ? cleanPins : undefined })
     editor.notify(`MCP: привязано точек в узле: ${res.count}`)
     return { count: res.count, pinGroupsCount: cleanPins.length }
   }
@@ -1279,7 +1286,7 @@ export async function executeMcpMethod(
       objTol,
       hasScope ? objScope : undefined,
     )
-    editor.commit({
+    await commit({
       parts: res.parts,
       pins: res.pins.length ? res.pins : undefined,
       links: objLinkRes.links.length ? objLinkRes.links : undefined,
@@ -1296,7 +1303,7 @@ export async function executeMcpMethod(
 
   if (method === 'unpin_nodes') {
     if (params.all === true) {
-      editor.commit({ pins: undefined, links: undefined })
+      await commit({ pins: undefined, links: undefined })
       editor.notify('MCP: все привязки узлов и связей сняты')
       return { pinGroupsCount: 0, objectLinksCount: 0 }
     }
@@ -1310,7 +1317,7 @@ export async function executeMcpMethod(
     const nextPins = ids.size ? unbindPins(p.pins, ids, singleNode) : (p.pins ?? [])
     const combinedUnlink = new Set([...ids, ...objIds])
     const nextLinks = singleNode ? (p.links ?? []) : unbindObjectLinks(p.links, combinedUnlink)
-    editor.commit({
+    await commit({
       pins: nextPins.length ? nextPins : undefined,
       links: nextLinks.length ? nextLinks : undefined,
     })
@@ -1426,7 +1433,7 @@ export async function executeMcpMethod(
       nextLinks = addMirroredObjectLink(nextLinks, { from, to }, objs, p.parts)
 
     const cleanLinks = sanitizeObjectLinks(nextObjects, p.parts, nextLinks)
-    editor.commit({ objects: nextObjects, links: cleanLinks.length ? cleanLinks : undefined })
+    await commit({ objects: nextObjects, links: cleanLinks.length ? cleanLinks : undefined })
     editor.notify(`MCP: связано «${srcObj.name}» (${fromLabel}) ↔ «${targetName}» (${toLabel})`)
     return {
       source: { id: srcObj.id, name: srcObj.name, node: fromLabel },
@@ -1437,7 +1444,7 @@ export async function executeMcpMethod(
 
   if (method === 'unlink_objects') {
     if (params.all === true) {
-      editor.commit({ links: undefined })
+      await commit({ links: undefined })
       editor.notify('MCP: все связи объектов сняты')
       return { objectLinksCount: 0 }
     }
@@ -1451,7 +1458,7 @@ export async function executeMcpMethod(
       if (!combined.size) throw Error('Укажите linkId, ids/names или all=true')
       nextLinks = unbindObjectLinks(nextLinks, combined)
     }
-    editor.commit({ links: nextLinks.length ? nextLinks : undefined })
+    await commit({ links: nextLinks.length ? nextLinks : undefined })
     editor.notify('MCP: связи объектов обновлены')
     return { objectLinksCount: nextLinks.length }
   }
@@ -1468,7 +1475,7 @@ export async function executeMcpMethod(
         ? params.name.trim()
         : 'Контур · ' + first.name.replace(/^(Контур · )+/, '')
     const combined: Part = { ...first, ...path, name: cleanName, mirror: undefined }
-    editor.commit({
+    await commit({
       parts: p.parts.filter((x) => !idSet.has(x.id) || x === first).map((x) => (x === first ? combined : x)),
     })
     editor.select(new Set([first.id]))
@@ -1492,7 +1499,7 @@ export async function executeMcpMethod(
     if (target.closed) {
       const opened = openPathAt(target, nodeIndex)
       const updated: Part = { ...target, ...opened, closed: undefined, mirror: undefined }
-      editor.commit({ parts: p.parts.map((x) => (x.id === target.id ? updated : x)) })
+      await commit({ parts: p.parts.map((x) => (x.id === target.id ? updated : x)) })
       editor.select(new Set([updated.id]))
       editor.notify(`MCP: контур «${updated.name}» разомкнут`)
       return { ids: [updated.id], closed: false }
@@ -1507,7 +1514,7 @@ export async function executeMcpMethod(
       closed: undefined,
       mirror: undefined,
     }
-    editor.commit({
+    await commit({
       parts: p.parts.flatMap((x) => (x.id === target.id ? [partL, partR] : [x])),
     })
     editor.select(new Set([partL.id, partR.id]))
@@ -1542,7 +1549,7 @@ export async function executeMcpMethod(
       objTwins.push(twin)
     }
     if (!partRes.twins.length && !objTwins.length) throw Error('Детали уже лежат в плоскости симметрии')
-    editor.commit({
+    await commit({
       parts: partRes.parts,
       objects: [...baseObjs.map((o) => objUpdates.get(o.id) ?? o), ...objTwins],
       ...(partRes.splitCount
@@ -1584,7 +1591,7 @@ export async function executeMcpMethod(
       }
     }
     if (!toUnlink.size && !toUnlinkObjs.size) throw Error('У выбранных деталей нет связанной симметрии')
-    editor.commit({
+    await commit({
       parts: p.parts.map((x) => (toUnlink.has(x.id) ? { ...x, mirror: undefined } : x)),
       objects: objs.map((o) => (toUnlinkObjs.has(o.id) ? { ...o, mirror: undefined } : o)),
     })
@@ -1607,7 +1614,7 @@ export async function executeMcpMethod(
         ? params.newName.trim()
         : target.name.replace(/^(Контур · )+/, '')
     const combined: Part = { ...target, ...merged, name: cleanName, mirror: undefined }
-    editor.commit({
+    await commit({
       parts: p.parts.filter((x) => x.id !== peer.id).map((x) => (x.id === target.id ? combined : x)),
     })
     editor.select(new Set([combined.id]))
@@ -1649,7 +1656,7 @@ export async function executeMcpMethod(
         )
       : objs
     const nextObjs = syncObjectLinks(mirroredObjs, objs, synced, p.parts, p.links, objIds, ids)
-    editor.commit({ parts: synced, objects: nextObjs })
+    await commit({ parts: synced, objects: nextObjs })
     editor.notify(`MCP: трансформировано элементов: ${ids.size + objIds.size}`)
     return { updatedCount: ids.size + objIds.size }
   }
@@ -1688,7 +1695,7 @@ export async function executeMcpMethod(
       }
       return { ...o, id: idMap.get(o.id)!, name: o.name + ' · копия', mirror }
     })
-    editor.commit({ parts: [...p.parts, ...items], objects: [...(p.objects ?? []), ...objItems] })
+    await commit({ parts: [...p.parts, ...items], objects: [...(p.objects ?? []), ...objItems] })
     editor.select(new Set([...items.map((x) => x.id), ...objItems.map((o) => o.id)]))
     editor.notify(`MCP: продублировано элементов: ${items.length + objItems.length}`)
     return { duplicatedIds: [...items.map((x) => x.id), ...objItems.map((o) => o.id)] }
@@ -1698,6 +1705,7 @@ export async function executeMcpMethod(
     const before = editor.getHistoryState()
     if (!before.undoCount) throw Error('Нет действий для отмены')
     editor.undo()
+    await app.lastProjectWrite?.()
     return { ok: true, action: 'undo', undoCount: before.undoCount - 1, redoCount: before.redoCount + 1 }
   }
 
@@ -1705,6 +1713,7 @@ export async function executeMcpMethod(
     const before = editor.getHistoryState()
     if (!before.redoCount) throw Error('Нет действий для повтора')
     editor.redo()
+    await app.lastProjectWrite?.()
     return { ok: true, action: 'redo', undoCount: before.undoCount + 1, redoCount: before.redoCount - 1 }
   }
 
@@ -2041,7 +2050,7 @@ export async function executeMcpMethod(
   if (method === 'bind_drive') {
     const res = bindDrive(p, params)
     if (params.preview !== true) {
-      editor.commit({ objects: res.objects, links: res.links.length ? res.links : undefined })
+      await commit({ objects: res.objects, links: res.links.length ? res.links : undefined })
       editor.notify('MCP: обновлена привязка привода')
     }
     return { preview: Boolean(params.preview), ...driveInfo(res.objects, res.links, String(params.id)) }
@@ -2049,7 +2058,7 @@ export async function executeMcpMethod(
 
   if (method === 'bind_endpoint') {
     const nextLinks = bindEndpoint(p, params)
-    editor.commit({ links: nextLinks.length ? nextLinks : undefined })
+    await commit({ links: nextLinks.length ? nextLinks : undefined })
     editor.notify(
       params.objectId === null ? 'MCP: конец тяги/шланга отвязан' : 'MCP: конец тяги/шланга привязан',
     )
@@ -2085,6 +2094,7 @@ export async function executeMcpMethod(
       },
     )
     if (res.applied) {
+      await app.lastProjectWrite?.()
       const verb =
         mode === 'chamfer' ? 'срезан фаской угол' : mode === 'cut' ? 'обрезан выступ угла' : 'скруглён угол'
       editor.notify(`MCP: ${verb} «${target.name}»`)
@@ -2100,7 +2110,7 @@ export async function executeMcpMethod(
     )
     if (!target) throw Error('Контур не найден')
     const res = editPath(p, target, Number(params.nodeIndex), params.action)
-    editor.commit({
+    await commit({
       parts: res.parts,
       links: res.links?.length ? res.links : undefined,
       pins: res.pins?.length ? res.pins : undefined,
@@ -2127,7 +2137,7 @@ export async function executeMcpMethod(
     }
     const parts = p.parts.map((x) => (partIds.has(x.id) ? { ...x, hidden: hidden || undefined } : x))
     const objects = (p.objects ?? []).map((o) => (objIds.has(o.id) ? { ...o, hidden: hidden || undefined } : o))
-    editor.commit({ parts, ...(p.objects ? { objects } : {}) })
+    await commit({ parts, ...(p.objects ? { objects } : {}) })
     if (hidden) {
       const hiddenSet = new Set([...partIds, ...objIds])
       const curSel = editor.workspace({}).selection
@@ -2144,7 +2154,7 @@ export async function executeMcpMethod(
     if (params.action === 'rename') {
       const newName = typeof params.name === 'string' ? params.name.trim() : ''
       if (!newName) throw Error('Укажите новое название группы')
-      editor.commit({ groups: { ...p.groups, [gid]: newName } })
+      await commit({ groups: { ...p.groups, [gid]: newName } })
       editor.notify(`MCP: группа переименована в «${newName}»`)
       return { id: gid, name: newName, action: 'rename' }
     }
@@ -2164,7 +2174,7 @@ export async function executeMcpMethod(
         releasedObjects++
         return { ...o, group: undefined }
       })
-      editor.commit({ groups, parts, ...(p.objects ? { objects } : {}) })
+      await commit({ groups, parts, ...(p.objects ? { objects } : {}) })
       editor.notify(`MCP: группа «${previousName}» расформирована`)
       return { id: gid, previousName, action: 'dissolve', releasedParts, releasedObjects }
     }

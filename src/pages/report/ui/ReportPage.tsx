@@ -18,6 +18,7 @@ import {
 import { fmt, type Project } from '@/entities/project'
 import {
   buildProjectReport,
+  cutProgressKeys,
   DEFAULT_REPORT_CUT_MODE,
   reportToCsv,
   reportToText,
@@ -28,6 +29,8 @@ import {
 } from '@/features/manufacturing'
 import { CutMarking, CutTemplatePreview, type CutTemplate } from './CutMarking'
 import { PartPreviewModal } from './PartPreviewModal'
+import { ProfileStockSection } from './ProfileStockSection'
+import { useCutChecklist } from '../model/useCutChecklist'
 import type { McpStatusInfo } from '@/shared/api/mcp/mcpStatus'
 import './report.css'
 
@@ -40,40 +43,6 @@ type Props = {
   mcpStatus?: McpStatusInfo
   mcpLogCount?: number
   onOpenMcp?: () => void
-}
-
-type TodoStorage = { enabled: boolean; done: string[] }
-
-function todoKey(projectId: string) {
-  return 'kartlab.reportTodo.' + projectId
-}
-
-function loadTodo(projectId: string): TodoStorage {
-  try {
-    const raw = localStorage.getItem(todoKey(projectId))
-    if (!raw) return { enabled: false, done: [] }
-    const parsed = JSON.parse(raw) as Partial<TodoStorage>
-    return {
-      enabled: Boolean(parsed.enabled),
-      done: Array.isArray(parsed.done) ? parsed.done.filter((x): x is string => typeof x === 'string') : [],
-    }
-  } catch {
-    return { enabled: false, done: [] }
-  }
-}
-
-function saveTodo(projectId: string, state: TodoStorage) {
-  try {
-    localStorage.setItem(todoKey(projectId), JSON.stringify(state))
-  } catch {
-    /* Ignore storage quota/privacy errors. */
-  }
-}
-
-const authoredMarkPrefix = 'authored:'
-function pieceId(partId: string, index: number, mode: CutPlanningMode) {
-  // Existing persisted progress belongs to the historical suggested plan.
-  return (mode === 'authored' ? authoredMarkPrefix : '') + partId + ':' + index
 }
 
 function pluralPieces(n: number) {
@@ -101,8 +70,8 @@ export default function ReportPage({
   const [search, setSearch] = useState('')
   const [copied, setCopied] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-  const [todoMode, setTodoMode] = useState(() => loadTodo(project.id).enabled)
-  const [doneSet, setDoneSet] = useState<Set<string>>(() => new Set(loadTodo(project.id).done))
+  const checklist = useCutChecklist(project.id)
+  const { enabled: todoMode, done: doneSet } = checklist
   const [preview, setPreview] = useState<{ part: PartReport; piece?: CutPiece } | null>(null)
   const [cutTemplate, setCutTemplate] = useState<CutTemplate | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -111,16 +80,6 @@ export default function ReportPage({
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [project.id])
-
-  useEffect(() => {
-    const loaded = loadTodo(project.id)
-    setTodoMode(loaded.enabled)
-    setDoneSet(new Set(loaded.done))
-  }, [project.id])
-
-  useEffect(() => {
-    saveTodo(project.id, { enabled: todoMode, done: [...doneSet] })
-  }, [project.id, todoMode, doneSet])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -148,15 +107,6 @@ export default function ReportPage({
     setEditingId(null)
   }
 
-  function togglePieceDone(key: string) {
-    setDoneSet((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
-
   function changeCutMode(mode: CutPlanningMode) {
     setCutMode(mode)
     setPreview(null)
@@ -164,14 +114,9 @@ export default function ReportPage({
     setCopied(false)
   }
 
-  function clearModeMarks() {
-    setDoneSet((prev) => new Set([...prev].filter((key) =>
-      key.startsWith(authoredMarkPrefix) !== (cutMode === 'authored'),
-    )))
-  }
-
   const report = useMemo(() => buildProjectReport(project, wastePct, cad.cuts, cutMode), [project, wastePct, cad.cuts, cutMode])
   const waitingForMarking = cad.pending && cad.plan.notches > 0
+  const progressKeys = useMemo(() => cutProgressKeys(report.parts, cutMode), [report.parts, cutMode])
   const reportFilename = project.name + (cutMode === 'authored' ? '_otchet_model' : '_otchet_predlozhenie')
   const previewPart = preview && report.parts.find((part) => part.id === preview.part.id)
   const previewPiece = preview?.piece && previewPart?.pieces.find((piece) => piece.index === preview.piece?.index)
@@ -179,9 +124,9 @@ export default function ReportPage({
   const totalDone = useMemo(() => {
     let n = 0
     for (const part of report.parts)
-      for (const pc of part.pieces) if (doneSet.has(pieceId(part.id, pc.index, cutMode))) n += pc.qty
+      for (const pc of part.pieces) if (doneSet.has(progressKeys.get(pc)!)) n += pc.qty
     return n
-  }, [report.parts, doneSet, cutMode])
+  }, [report.parts, doneSet, progressKeys])
 
   const query = search.trim().toLowerCase()
   const visibleParts = useMemo(() => {
@@ -245,7 +190,7 @@ export default function ReportPage({
 
   function renderPart(part: PartReport) {
     const partDone = todoMode
-      ? part.pieces.reduce((s, pc) => s + (doneSet.has(pieceId(part.id, pc.index, cutMode)) ? pc.qty : 0), 0)
+      ? part.pieces.reduce((s, pc) => s + (doneSet.has(progressKeys.get(pc)!) ? pc.qty : 0), 0)
       : 0
     const allPartDone = todoMode && partDone === part.totalPieces
     return (
@@ -323,7 +268,7 @@ export default function ReportPage({
             </thead>
             <tbody>
               {part.pieces.map((pc) => {
-                const key = pieceId(part.id, pc.index, cutMode)
+                const key = progressKeys.get(pc)!
                 const checked = doneSet.has(key)
                 return (
                   <tr key={pc.index} className={todoMode && checked ? 'row-done' : ''}>
@@ -335,8 +280,9 @@ export default function ReportPage({
                             type="checkbox"
                             className="todo-check"
                             checked={checked}
+                            disabled={waitingForMarking}
                             aria-label={`Отметить часть ${pc.index} детали ${part.name}`}
-                            onChange={() => togglePieceDone(key)}
+                            onChange={() => checklist.toggle(key)}
                           />
                         )}
                       </span>
@@ -357,6 +303,9 @@ export default function ReportPage({
                     </td>
                     <td>
                       <strong className="piece-len">{fmt(pc.cutLength, 1)} мм</strong>
+                      {!!pc.overlengthQty && (
+                        <span className="warning block text-xs print:text-black">Длиннее 6 м: {pc.overlengthQty} шт.</span>
+                      )}
                       {pc.curved && <span className="report-tag">гиб</span>}
                       {pc.trimmedMm > 0.5 && (
                         <span className="report-trim" title="Убрано врезание в соседнюю трубу">
@@ -421,7 +370,7 @@ export default function ReportPage({
               type="button"
               className={'btn' + (todoMode ? ' todo-active' : '')}
               aria-pressed={todoMode}
-              onClick={() => setTodoMode((v) => !v)}
+              onClick={checklist.toggleEnabled}
             >
               <ListChecks />
               Режим туду{todoMode ? ` · ${totalDone}/${report.totalPieces}` : ''}
@@ -430,8 +379,8 @@ export default function ReportPage({
               <button
                 type="button"
                 className="btn"
-                title="Сбросить все отметки"
-                onClick={clearModeMarks}
+                title="Сбросить отметки выбранной схемы"
+                onClick={() => checklist.clear(cutMode)}
               >
                 <RotateCcw />
                 Сбросить
@@ -477,6 +426,12 @@ export default function ReportPage({
           )}
         </div>
 
+        {checklist.resetLegacy && (
+          <p role="status" className="warning text-sm print:hidden">
+            Старые отметки резки сброшены: они хранились по номеру строки и не привязаны к заготовкам.
+          </p>
+        )}
+
         <div className="report-cut-plan">
           <label className="report-cut-mode">
             Схема стыков
@@ -502,8 +457,11 @@ export default function ReportPage({
             <span>Всего материала</span>
             <strong>{fmt(report.totalNetMm / 1000, 1)} м</strong>
             <small>
-              С запасом {wastePct}%: {fmt(report.totalWithWasteMm / 1000, 1)} м ({report.totalBars6m}×6 м)
+              С запасом {wastePct}% по метражу: {fmt(report.totalWithWasteMm / 1000, 1)} м
             </small>
+            {report.stock6m.overlengthQty === 0 && (
+              <small>Оценка закупки с запасом: {report.totalBars6m} × 6 м</small>
+            )}
           </div>
           <div className="report-card">
             <span>Деталей / частей</span>
@@ -582,53 +540,7 @@ export default function ReportPage({
           </section>
         )}
 
-        <section className="report-section">
-          <div className="report-section-head">
-            <h2 id="report-profiles-heading">Расход по профилям</h2>
-            <label className="report-waste">
-              Запас на рез
-              <select className="field" value={wastePct} onChange={(e) => setWastePct(Number(e.target.value))}>
-                <option value={0}>0%</option>
-                <option value={5}>+5%</option>
-                <option value={10}>+10%</option>
-                <option value={15}>+15%</option>
-                <option value={20}>+20%</option>
-              </select>
-            </label>
-          </div>
-          {report.profiles.length ? (
-            <div className="report-table-wrap" tabIndex={0} role="region" aria-labelledby="report-profiles-heading">
-              <table className="report-table">
-                <thead>
-                  <tr>
-                    <th>Профиль</th>
-                    <th>Деталей</th>
-                    <th>Частей</th>
-                    <th>Чисто, м</th>
-                    <th>С запасом, м</th>
-                    <th>Хлыстов 6 м</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {report.profiles.map((prof, i) => (
-                    <tr key={i}>
-                      <td>
-                        <strong>{prof.profile}</strong>
-                      </td>
-                      <td>{prof.parts}</td>
-                      <td>{prof.pieces}</td>
-                      <td>{fmt(prof.netMm / 1000, 1)}</td>
-                      <td>{fmt(prof.withWasteMm / 1000, 1)}</td>
-                      <td>{prof.bars6m}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="report-empty">В проекте нет видимых деталей.</p>
-          )}
-        </section>
+        <ProfileStockSection report={report} onWasteChange={setWastePct} />
 
         <section className="report-section">
           <div className="report-section-head">

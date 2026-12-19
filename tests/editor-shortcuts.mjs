@@ -228,6 +228,13 @@ try {
     true,
     [['handleViewportKey'], ['selectVisible']],
   )
+  for (const [code, input] of [
+    ['Delete', { target: 'textarea' }],
+    ['KeyZ', { target: 'textarea', command: true }],
+    ['ArrowRight', { target: 'textarea' }],
+  ]) {
+    test('text editing owns ' + code, code, input, { inspectOpen: true }, false, [])
+  }
   console.log(
     'Горячие клавиши редактора: приоритет черновика, фокус, замеры, сборка и View проверены',
   )

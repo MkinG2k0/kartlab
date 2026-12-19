@@ -6,8 +6,8 @@ import { useAppMcpBridge } from './mcp/mcpBridge'
 import type { McpEditorApi } from '@/widgets/editor/mcp'
 import { McpDialog } from '@/widgets/mcp-console'
 import { syncLinkedEndpoints } from '@/entities/project'
-import { createEmptyCustomObjectDef, validCustomObjectDef, validateCustomObjectDefDetailed } from '@/entities/project/catalog'
-import { getCustomObjectRegistry } from '@/entities/project/catalog'
+import { createEmptyCustomObjectDef, getCustomObjectRegistry } from '@/entities/project/catalog'
+import { CustomObjectAlreadyExistsError, planProjectImport, ProjectImportError } from '@/entities/project/repository'
 import { parseHash } from './router'
 import { useProjectRepository } from './providers/useProjectRepository'
 
@@ -21,9 +21,10 @@ const loading = (
   </div>
 )
 export function App() {
-  const { projects, customObjects, failed, update, saveCustomObject } = useProjectRepository()
   const [error, setError] = useState('')
+  const [importNotice, setImportNotice] = useState<{ projectId: string; messages: string[] }>()
   const [route, setRoute] = useState(() => parseHash(location.hash))
+  const { projects, customObjects, failed, upgradeBlocked, update, patch, notice, dismissNotice, lastProjectWrite, saveCustomObject } = useProjectRepository(!route.id)
   const [tab, setTab] = useState(0),
     [list, setList] = useState(false),
     [sort, setSort] = useState(0),
@@ -39,6 +40,7 @@ export function App() {
   const returnProjectIdRef = useRef<string>('')
   function open(p: Project) {
     returnProjectIdRef.current = ''
+    setImportNotice(undefined)
     setSearch('')
     setTab(0)
     setMenu('')
@@ -77,22 +79,25 @@ export function App() {
     setRoute({ id: '', view: 'editor' })
   }
   async function create(p: Project) {
-    if (p.customDefs?.length) {
-      for (const cd of p.customDefs) {
-        if (validCustomObjectDef(cd) && !validateCustomObjectDefDetailed(cd) &&
-          !getCustomObjectRegistry().some((x) => x.id === cd.id)) {
-          await saveCustomObject(cd)
-        }
-      }
+    const { project, definitionsToCreate, restoredVersions, missingTemplates } = planProjectImport(p, getCustomObjectRegistry())
+    try {
+      for (const definition of definitionsToCreate) await saveCustomObject(definition, null)
+    } catch (error) {
+      if (error instanceof CustomObjectAlreadyExistsError) throw new ProjectImportError(error.message, { cause: error })
+      throw new ProjectImportError('Не удалось сохранить шаблоны из файла проекта.', { cause: error })
     }
-    const { customDefs: _cd, ...cleanProj } = p
-    update(cleanProj)
-    open(cleanProj)
+    await update(project, null)
+    open(project)
+    const messages = []
+    if (restoredVersions.length) messages.push(`Версии шаблонов из копии сохранены отдельно: ${restoredVersions.join(', ')}.`)
+    if (missingTemplates.length) messages.push(`Нет шаблонов для объектов: ${missingTemplates.join(', ')}. Импортируйте их в библиотеку, чтобы восстановить геометрию.`)
+    if (messages.length) setImportNotice({ projectId: project.id, messages })
   }
   const mcp = useAppMcpBridge({
     getProjects: () => projects ?? [],
     getActiveId: () => (route.view === 'customBuilder' ? '' : route.id),
     createProject: create,
+    lastProjectWrite,
     openProject: open,
     getEditor: () => editorApiRef.current,
     saveCustomObject,
@@ -123,7 +128,19 @@ export function App() {
     const parts = syncLinkedEndpoints(project.parts, project.objects, links)
     return parts.some((part, index) => part !== project.parts[index]) ? { ...project, parts } : project
   }, [projects, route, customObjects])
-  if (!projects || !customObjects) return loading
+  if (!projects || !customObjects) return upgradeBlocked
+    ? <main className="grid min-h-dvh place-content-center p-6" role="status">Закройте старые вкладки KartLab. Обновление хранилища продолжится автоматически.</main>
+    : loading
+  if (notice) return (
+    <main className="grid min-h-dvh place-content-center gap-4 p-6" role="alert">
+      <h1 className="text-xl">Конфликт сохранения</h1>
+      <p>{notice.message}</p>
+      {notice.copy && <button className="btn primary" onClick={() => { open(notice.copy!); dismissNotice() }}>
+        Открыть «{notice.copy.name}»
+      </button>}
+      <button className="btn" onClick={() => { goHome(); dismissNotice() }}>К списку проектов</button>
+    </main>
+  )
   const currentCustom =
     route.view === 'customBuilder' ? customObjects.find((c) => c.id === route.id) : undefined
   if (currentCustom) {
@@ -157,6 +174,12 @@ export function App() {
   if (current)
     return (
       <>
+        {importNotice?.projectId === current.id && (
+          <aside className="fixed inset-x-4 bottom-4 z-40 flex max-h-[50dvh] max-w-md items-start gap-3 overflow-auto rounded-lg border border-yellow-400/40 bg-neutral-900 p-3 text-sm text-neutral-50 shadow-lg sm:left-auto">
+            <div className="min-w-0 wrap-anywhere" role="status">{importNotice.messages.map((message) => <p key={message}>{message}</p>)}</div>
+            <button type="button" className="btn" onClick={() => setImportNotice(undefined)}>Закрыть</button>
+          </aside>
+        )}
         <Suspense fallback={loading}>
           {route.view === 'report' ? (
             <ReportPage
@@ -173,14 +196,14 @@ export function App() {
                   ...current,
                   parts: current.parts.map((x) => (x.id === id ? { ...x, name } : x)),
                   date: Date.now(),
-                })
+                }, current)
               }
             />
           ) : (
             <Editor
               key={current.id}
               project={current}
-              save={update}
+              save={(next) => update(next, current)}
               failed={failed}
               customObjects={customObjects}
               onOpenCustomBuilder={openCustomBuilder}
@@ -209,7 +232,7 @@ export function App() {
       {...{
         projects, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
         menu, setMenu, dialog, show, help, setHelp, error, setError,
-        create, update, open, openReport, openCustomBuilder, saveCustomObject,
+        create, patch, remove: (p: Project) => update(p, p, true), open, openReport, openCustomBuilder, saveCustomObject,
       }}
       mcpStatus={mcp.status}
       mcpLogCount={mcp.logs.length}

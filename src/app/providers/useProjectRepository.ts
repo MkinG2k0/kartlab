@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import { projectWithStableSnapLinks, type Project, type CustomObjectDef } from '@/entities/project'
-import { initialize, initializeCustomObjects, write, writeCustomObject } from '@/entities/project/repository'
+import { type Project, type CustomObjectDef } from '@/entities/project'
+import { initialize, initializeCustomObjects, writeCustomObject } from '@/entities/project/repository'
 import { getCustomObjectRegistry, setCustomObjectRegistry } from '@/entities/project/catalog'
 
-export function useProjectRepository() {
+import { useProjectWrites } from './useProjectWrites'
+
+export function useProjectRepository(home: boolean) {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [customObjects, setCustomObjects] = useState<CustomObjectDef[] | null>(null)
+  const [upgradeBlocked, setUpgradeBlocked] = useState(false)
   const [failed, setFailed] = useState(false)
   const libraryChannel = useRef<BroadcastChannel | null>(null)
-  function update(source: Project, remove = false) {
-    const p = projectWithStableSnapLinks(source)
-    setProjects((prev) => {
-      const rest = (prev ?? []).filter((x) => x.id !== p.id)
-      return remove ? rest : [p, ...rest]
-    })
-    write(p, remove).catch(() => setFailed(true))
-  }
+  const writes = useProjectWrites(setProjects, setFailed, home, projects !== null)
   function applyLibraryChange(def: CustomObjectDef, remove: boolean) {
     const library = getCustomObjectRegistry()
     if (library.some((current) => current.id === def.id && current.date > def.date)) return
@@ -24,7 +20,7 @@ export function useProjectRepository() {
     setCustomObjectRegistry(next)
     setCustomObjects(next)
   }
-  async function saveCustomObject(def: CustomObjectDef, expectedDate?: number, remove = false) {
+  async function saveCustomObject(def: CustomObjectDef, expectedDate?: number | null, remove = false) {
     try {
       await writeCustomObject(def, remove, expectedDate)
       applyLibraryChange(def, remove)
@@ -40,13 +36,16 @@ export function useProjectRepository() {
     channel.onmessage = ({ data }: MessageEvent<{def: CustomObjectDef; remove: boolean}>) => {
       applyLibraryChange(data.def, data.remove)
     }
-    initialize().then(async (projs) => [projs, await initializeCustomObjects()] as const)
+    initialize(() => setUpgradeBlocked(true), () => setFailed(true))
+      .then(async (projs) => [projs, await initializeCustomObjects()] as const)
       .then(([projs, customs]) => {
+        setUpgradeBlocked(false)
         setCustomObjectRegistry(customs)
         setCustomObjects(customs)
         setProjects(projs)
       })
       .catch(() => {
+        setUpgradeBlocked(false)
         setFailed(true)
         setCustomObjectRegistry([])
         setCustomObjects([])
@@ -57,5 +56,5 @@ export function useProjectRepository() {
       channel.close()
     }
   }, [])
-  return { projects, customObjects, failed, update, saveCustomObject }
+  return { projects, customObjects, failed, upgradeBlocked, ...writes, saveCustomObject }
 }

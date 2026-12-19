@@ -78,7 +78,8 @@ export function dispatchEditorShortcut(
     state.modalOpen ||
     target === 'input' ||
     target === 'range' ||
-    target === 'select'
+    target === 'select' ||
+    target === 'textarea'
   )
     return false
 
@@ -111,7 +112,7 @@ export function dispatchEditorShortcut(
     return true
   }
   const actionSpace =
-    code === 'Space' && target !== 'button' && target !== 'textarea'
+    code === 'Space' && target !== 'button'
   const direction = code === 'ArrowRight' ? 1 : code === 'ArrowLeft' ? -1 : 0
   if (state.inspectOpen && !state.rotating && !command) {
     if (actionSpace) {
