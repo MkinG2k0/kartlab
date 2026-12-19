@@ -44,6 +44,7 @@ import { SelectedKnotsInspector } from './inspector/SelectedKnotsInspector'
 import { CurvePointsInspector } from './inspector/CurvePointsInspector'
 import { ActiveKnotInspector } from './inspector/ActiveKnotInspector'
 import { NodeAlignmentControl } from './inspector/NodeAlignmentControl'
+import { FrameNodeDiagnostics } from './inspector/FrameNodeDiagnostics'
 import { PartLengthField } from './inspector/PartLengthField'
 import { PenGuide } from './inspector/PenGuide'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -352,6 +353,7 @@ export default function Editor({
   const [symmetry, setSymmetry] = useState<Symmetry>({ enabled: false, axis: 1, origin: [0, 0, 0] })
   const [pickMode, setPickMode] = useState<EditorPickMode>('')
   const [nodeAlignment, setNodeAlignment] = useState<{ plane: Plane; source: PinRef; revision: number }>()
+  const [diagnosticPoints, setDiagnosticPoints] = useState<[Coord, Coord] | null>(null)
   const [gizmoSpace, setGizmoSpace] = useState<GizmoSpace>('world')
   const [moveTarget, setMoveTarget] = useState<MoveTarget>('part')
   const [refEdgeName, setRefEdgeName] = useState('')
@@ -1185,6 +1187,7 @@ export default function Editor({
     active,
     selectedNodes: activeNodeSet,
     activeCornerId: filletDraft?.cornerId,
+    diagnosticPoints,
     onCornerEdit: (partId: string, cornerId: string) => editExistingCorner(partId, cornerId),
     select: setSelection,
     add,
@@ -2328,6 +2331,18 @@ export default function Editor({
                       />
                     )}
                     <AppearanceInspector color={current.color} onColor={(color) => applyProfile({ color })} />
+                    {single && !single.route && tool === 'select' && moveTarget === 'node' &&
+                      activeNodeList.length === 1 && !tx.kind && !inspectOpen && !template && (
+                      <FrameNodeDiagnostics
+                        key={single.id + ':' + active}
+                        part={single}
+                        index={active}
+                        parts={p.parts}
+                        pins={p.pins ?? EMPTY_PINS}
+                        plane={settings.plane}
+                        onHighlight={setDiagnosticPoints}
+                      />
+                    )}
                     {single && knot && (
                       <section className="pen-edit">
                         {filletDraft ? (

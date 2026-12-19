@@ -591,6 +591,32 @@ export function formatCutAngle(end: CutEnd): string {
   return `${fmt(cut, 1)}° (скос ${fmt(bevel, 1)}°)`
 }
 
+/** Reports the internal miter on each side of an anchor using the cut map's own frames. */
+export function describeInternalMiter(part: Part, nodeIndex: number) {
+  if (part.route || !part.knots || part.pts.length < 3) return null
+  const frames = mergeCollinear(buildFrames(part), part.closed)
+  const nextIndex = frames.findIndex((frame) => frame.startNode === nodeIndex)
+  if (frames.length < 2 || nextIndex < 0 || (nextIndex === 0 && !part.closed)) return null
+  const next = frames[nextIndex]
+  const previous = frames[nextIndex > 0 ? nextIndex - 1 : frames.length - 1]
+  if (previous.endNode !== nodeIndex) return null
+  const bisector = previous.tEnd.clone().add(next.tStart)
+  if (bisector.lengthSq() <= 1e-8) return null
+  const n = bisector.normalize()
+  const tip = cornerCutPlane(part, nodeIndex)
+  const toSummary = (end: CutEnd) => ({
+    label: formatCutAngle(end),
+    cutDeg: end.cutDeg,
+    bevelDeg: end.bevelDeg,
+    compound: Boolean(compoundEdgeOffsets(end)),
+    planar: end.kind !== 'notch',
+  })
+  return {
+    incoming: toSummary(makeMiterCut(part, n, previous.tEnd.clone().negate(), previous.uEnd, previous.vEnd, 0, undefined, tip)),
+    outgoing: toSummary(makeMiterCut(part, n, next.tStart, next.uStart, next.vStart, 0, undefined, tip)),
+  }
+}
+
 export function cutEdgeSizes(piece: CutPiece, side: 'start' | 'end'): number[] | undefined {
   if (piece.curved) return
   return compoundEdgeOffsets(piece[side])?.map((d) => side === 'start' ? d : piece.cutLength - d)

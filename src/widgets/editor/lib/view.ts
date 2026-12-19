@@ -149,6 +149,7 @@ type State = Settings & {
   active: number
   selectedNodes?: Set<number>
   activeCornerId?: string
+  diagnosticPoints?: [Coord, Coord] | null
   onCornerEdit?: (partId: string, cornerId: string) => void
   edit: (parts: Part[], objects?: SceneObject[], newLinks?: ObjectLink[]) => void
   message: (text: string) => void
@@ -260,6 +261,7 @@ export class View {
   private drawGuide = new T.Group()
   private snapGuide = new T.Group()
   private alignmentGuide = new T.Group()
+  private diagnosticGuide = new T.Group()
   private cameraView: CameraView = '3D'
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
@@ -348,6 +350,7 @@ export class View {
       this.drawGuide,
       this.snapGuide,
       this.alignmentGuide,
+      this.diagnosticGuide,
       this.selectionLayer.constructionMarks,
       this.moveGuide,
       this.paramGuide,
@@ -403,6 +406,24 @@ export class View {
       this.notifyZoomSteps()
       this.updateGizmo3d()
       this.axesWidget()
+      this.render()
+    }
+    if (prev.diagnosticPoints !== s.diagnosticPoints) {
+      release(this.diagnosticGuide)
+      s.diagnosticPoints?.forEach((point, index) => {
+        const marker = new T.Points(
+          new T.BufferGeometry().setFromPoints([vec(point)]),
+          new T.PointsMaterial({
+            color: index === 0 ? '#ffca28' : '#63ecff',
+            size: index === 0 ? 13 : 7,
+            sizeAttenuation: false,
+            depthTest: false,
+            depthWrite: false,
+          }),
+        )
+        marker.renderOrder = 31 + index
+        this.diagnosticGuide.add(marker)
+      })
       this.render()
     }
     const objectVisibilityChanged = Boolean(prev.hideSceneObjects) !== Boolean(s.hideSceneObjects)
