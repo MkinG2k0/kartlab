@@ -129,7 +129,7 @@ function PartsTreeSection({
           {hidden ? <EyeOff /> : <Eye />}
         </button>
       </div>
-      {!folded && <div className="tree-section-items">{children}</div>}
+      {!folded && <div className="pl-[6px]">{children}</div>}
     </div>
   )
 }

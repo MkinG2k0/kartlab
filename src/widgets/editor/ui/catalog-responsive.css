@@ -1,0 +1,27 @@
+@media (max-width: 1140px) {
+  .catalog-body {
+    grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .catalog-preview {
+    grid-column: 1 / -1;
+    min-height: 260px;
+  }
+}
+
+@media (max-width: 780px) {
+  .catalog-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .catalog-grid,
+  .catalog-config {
+    overflow: visible;
+  }
+  .catalog-preview {
+    min-height: 240px;
+  }
+  .catalog-actions {
+    flex-direction: column;
+  }
+}

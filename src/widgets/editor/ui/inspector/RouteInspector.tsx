@@ -36,7 +36,7 @@ export function RouteInspector({
   return (
     <section>
       <h3>Магистраль</h3>
-      <div className="section-fields">
+      <div className="mt-3 grid gap-[7px]">
         <label className="catalog-name-label">
           <span>Тип</span>
           <select

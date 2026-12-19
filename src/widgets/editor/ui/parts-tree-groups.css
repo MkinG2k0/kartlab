@@ -1,0 +1,32 @@
+.tree-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.tree-section-head {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  gap: 2px;
+  color: var(--muted);
+}
+.tree-section-title {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 5px;
+  text-align: left;
+  font-size: 11.5px;
+  font-weight: 620;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9ba1ad;
+}
+.tree-section-title:hover {
+  color: white;
+}
+.tree-section-title small {
+  font-size: 11px;
+  margin-left: 2px;
+}

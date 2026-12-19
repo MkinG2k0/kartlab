@@ -1,0 +1,90 @@
+.number {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #a6acb7;
+  white-space: nowrap;
+  font-size: 12px;
+  position: relative;
+}
+.number input {
+  background: #131519;
+  color: #f2f4f8;
+  border: 1px solid #353842;
+  border-radius: 6px;
+  padding: 6px 31px 6px 8px;
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  width: 107px;
+  margin-left: auto;
+}
+.number input:focus {
+  border-color: var(--yellow);
+}
+.ins-name .number input {
+  width: 150px;
+}
+.number em {
+  font-size: 11px;
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+  font-style: normal;
+}
+.triple .number span {
+  position: absolute;
+  left: 7px;
+  pointer-events: none;
+}
+.triple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 5px;
+}
+.triple .number input {
+  width: 100%;
+  padding: 6px 5px 6px 20px;
+  font-size: 12px;
+}
+.triple label:first-child span,
+.ed-foot div span:first-child b {
+  color: #f68077;
+}
+.triple label:nth-child(2) span,
+.ed-foot div span:nth-child(2) b {
+  color: #64d697;
+}
+.triple label:nth-child(3) span,
+.ed-foot div span:nth-child(3) b {
+  color: #79b9ff;
+}
+.colors {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.colors button,
+.colors label {
+  width: 23px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: block;
+}
+.colors label {
+  position: relative;
+  overflow: hidden;
+  background: conic-gradient(#ff3399, #ffba22, #37df94, #398eff, #ff3399);
+}
+.colors input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+.colors .colored {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}

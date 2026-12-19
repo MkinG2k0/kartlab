@@ -480,8 +480,8 @@ export function ObjectBuilder({
   const catalogEntry = useMemo(() => customDefToCatalogEntry(def), [def]);
 
   return (
-    <div className="builder-shell">
-      <header className="builder-top">
+    <div className="builder-shell flex h-dvh flex-col overflow-hidden bg-[#101114] text-[#f6f7fa]">
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-[#292c34] bg-[#15171c] px-[14px] py-[10px]">
         <button
           type="button"
           className="btn"
@@ -497,7 +497,7 @@ export function ObjectBuilder({
           <ArrowLeft />
           Назад
         </button>
-        <div className="builder-title-wrap">
+        <div className="flex min-w-0 flex-[1_1_320px] items-center gap-2">
           <Blocks size={20} className="text-yellow-400" />
           <input
             className="builder-name-input"
@@ -515,7 +515,7 @@ export function ObjectBuilder({
             onChange={(e) => commitDef({ shortDesc: e.target.value })}
           />
         </div>
-        <div className="builder-top-actions">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             className="btn primary"
@@ -747,7 +747,7 @@ export function ObjectBuilder({
                     </div>
 
                     {!def.paramDefs.length && (
-                      <div className="builder-empty-list">
+                      <div className="rounded-lg border border-dashed border-[#313643] bg-[#1b1e25] p-[14px] text-center text-[12px] leading-[1.5] text-[var(--muted)]">
                         Параметры позволяют менять размеры, положение деталей,
                         толщину труб или включать/выключать узлы при вставке
                         этого объекта в проект.
@@ -1342,7 +1342,7 @@ export function ObjectBuilder({
                     </section>
                   </div>
                 ) : (
-                  <div className="builder-empty-list">
+                  <div className="rounded-lg border border-dashed border-[#313643] bg-[#1b1e25] p-[14px] text-center text-[12px] leading-[1.5] text-[var(--muted)]">
                     <Box size={28} strokeWidth={1.3} />
                     <p>Выберите деталь на сцене или точку привязки в дереве.</p>
                   </div>

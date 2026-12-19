@@ -1,0 +1,65 @@
+.toolbar {
+  height: 48px;
+}
+.toolbar > .icon {
+  flex-shrink: 0;
+}
+.toolbar-icons-only .tools > div > button > span {
+  display: none;
+}
+.scrollbar {
+  min-width: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.tools + .tools,
+.toolbar > .tools {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 10px;
+}
+.tools button,
+.view-buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  height: 34px;
+  padding: 0 10px;
+  color: #c5cad4;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+.tools button:hover:not(:disabled),
+.view-buttons button:hover {
+  background: #ffffff0d;
+  color: white;
+}
+.tools button.chosen,
+.tools button.chosen:hover {
+  color: var(--yellow);
+  background: #ffca281a;
+}
+.tools button:focus-visible {
+  outline: 1px solid var(--yellow);
+  outline-offset: -2px;
+}
+.toolbar-settings {
+  inset-inline-end: 48px;
+  background: var(--panel);
+  border-color: var(--line);
+}
+.stage-top .toolbar-settings-stage {
+  inset-inline: 0 auto;
+}
+.toolbar-settings button {
+  justify-content: flex-start;
+}
+.toolbar-settings-indicator {
+  background: var(--yellow);
+}
+.toolbar-settings-indicator.warning {
+  background: #ffad98;
+}
+.editor .enabled {
+  color: var(--yellow);
+}

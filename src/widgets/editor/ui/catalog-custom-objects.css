@@ -1,0 +1,32 @@
+.custom-empty-catalog {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 48px 24px;
+  gap: 12px;
+  color: var(--muted);
+}
+.custom-empty-catalog h3 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 620;
+}
+.custom-empty-catalog p {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.catalog-card-new {
+  border-style: dashed;
+  border-color: #3a404e;
+  color: var(--muted);
+}
+.catalog-card-new:hover {
+  border-color: var(--yellow);
+  color: #ffffff;
+}

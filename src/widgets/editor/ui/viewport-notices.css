@@ -1,0 +1,8 @@
+.toast.warning {
+  bottom: 72px;
+  color: #ffba9b;
+  z-index: 7;
+}
+.no-gl {
+  bottom: 50%;
+}

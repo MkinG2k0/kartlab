@@ -1,0 +1,142 @@
+.inspect-panel {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  width: 288px;
+  max-height: calc(100% - 110px);
+  overflow-y: auto;
+  z-index: 25;
+  background: rgba(24, 26, 32, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid #353a46;
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: #e6e9ef;
+  font-size: 12px;
+}
+.inspect-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.inspect-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  font-size: 13px;
+  color: #ffffff;
+}
+.inspect-tabs {
+  margin-top: 0;
+  margin-bottom: 10px;
+}
+.inspect-tabs button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.inspect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.inspect-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #cfd5e0;
+  cursor: pointer;
+}
+.inspect-check input {
+  accent-color: #59efb4;
+}
+.inspect-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #9ba4b5;
+}
+.inspect-two-btn {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.inspect-two-btn button,
+.inspect-presets button {
+  height: 28px;
+  border-radius: 6px;
+  background: #232730;
+  border: 1px solid #323744;
+  color: #cfd5e0;
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.inspect-two-btn button.on,
+.inspect-presets button.on {
+  background: #59efb422;
+  border-color: #59efb480;
+  color: #59efb4;
+  font-weight: 600;
+}
+.inspect-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.inspect-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #14161b;
+  border: 1px solid #2b303a;
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+.inspect-tel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+}
+.inspect-tel-row span {
+  color: #9ba4b5;
+}
+.inspect-tel-row b {
+  color: #59efb4;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+.inspect-warn {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 650;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #f2543e2b;
+  color: #ff806d;
+}
+.inspect-actions {
+  display: flex;
+  gap: 6px;
+}
+.inspect-actions .btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.stage.inspect-active .inspect-panel {
+  max-height: calc(100% - 178px);
+}
+.stage.inspect-active .gizmo-bar {
+  bottom: 112px;
+}
+.stage.inspect-active .toast.warning {
+  bottom: 116px;
+}

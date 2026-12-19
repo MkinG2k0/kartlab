@@ -62,16 +62,16 @@ export function EditorExportDialog({
       {!meshReadiness.ready && (meshReadiness.reason === 'missing-cuts' || meshReadiness.reason === 'missing-template') && (
         <p className="warning">{meshReadiness.message}</p>
       )}
-      <div className="export-list">
+      <div className="mt-[18px] grid gap-[9px]">
         {exportFormats.map(([key, title, description]) => (
           <button
             key={key}
-            className="btn"
+            className="btn h-[52px]! px-3!"
             disabled={!readiness(key).ready}
             onClick={() => onExport(key)}
           >
-            <strong>{title}</strong>
-            <span>
+            <strong className="w-[52px] text-left">{title}</strong>
+            <span className="flex-1 text-left text-[12px] whitespace-normal text-[#b9bfcb]">
               {busy === key
                 ? 'Построение модели… ' + (key === 'step' ? stepProgress + '%' : '')
                 : description}
