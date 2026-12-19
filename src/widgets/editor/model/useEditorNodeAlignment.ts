@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Part, PinRef, Project, SceneObject } from '@/entities/project'
-import { alignPartNode, alignPartNodes, nodeAlignmentAnchors, straightenBetweenSegments } from '@/features/edit-project'
+import { alignPartNode, alignPartNodes, nodeAlignmentAnchors, straightenBetweenNodes, straightenBetweenSegments } from '@/features/edit-project'
 import { axes, normal, type Plane } from '@/shared/lib/viewport'
 import type { MoveTarget, Tool } from '../lib/view'
 import type { EditorPickMode } from '../ui/EditorStageHint'
@@ -41,6 +41,10 @@ export function useEditorNodeAlignment({
   const selectionReference = selectedNodes[0]
   const canAlignSelection = canAlign && selectedNodes.length > 1 &&
     selectionReference !== undefined && selectedNodes.every((index) => anchors.includes(index))
+  const nodeSpan = canAlignSelection && single?.knots && selectedNodes.length === 2 &&
+    Math.abs(selectedNodes[0] - selectedNodes[1]) >= 2
+    ? [Math.min(...selectedNodes), Math.max(...selectedNodes)] as const
+    : undefined
   const activeAlignment =
     pickMode === 'alignNode' && canAlignNode && nodeAlignment &&
       nodeAlignment.source.part === single?.id && nodeAlignment.source.index === active &&
@@ -95,7 +99,18 @@ export function useEditorNodeAlignment({
       message(error instanceof Error ? error.message : 'Не удалось выпрямить контур')
     }
   }
+  function applyNodeStraightening() {
+    if (!single || !nodeSpan) return
+    try {
+      const change = straightenBetweenNodes(p, objects, single.id, nodeSpan[0], nodeSpan[1])
+      if (change) commit(change)
+      message(change ? 'Контур выпрямлен между выбранными узлами' : 'Промежуток уже прямой')
+    } catch (error) {
+      message(error instanceof Error ? error.message : 'Не удалось выпрямить контур')
+    }
+  }
   return {
+    nodeSpan, applyNodeStraightening,
     canAlignNode, canAlignSelection, selectionReference, activeAlignment, scenePickMode,
     startAlignment, cancelAlignment, applyAlignment, segmentCount, applyStraightening,
   }
