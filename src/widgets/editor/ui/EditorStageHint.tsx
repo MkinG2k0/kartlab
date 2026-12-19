@@ -1,10 +1,13 @@
 import { Undo2, X } from 'lucide-react'
+import { axes, normal, type Plane } from '@/shared/lib/viewport'
 import type { Tool } from '../lib/view'
 
-export type EditorPickMode = '' | 'symmetry' | 'refEdge' | 'plateLines' | 'linkObject' | 'linkObjectKeepPos'
+export type EditorPickMode = '' | 'symmetry' | 'refEdge' | 'plateLines' | 'linkObject' | 'linkObjectKeepPos' | 'alignNode'
 
 type Props = {
   pickMode: EditorPickMode
+  alignmentPlane?: Plane
+  cancelAlignment: () => void
   status: string
   tool: Tool
   pendingRouteName?: string
@@ -22,6 +25,8 @@ type Props = {
 
 export function EditorStageHint({
   pickMode,
+  alignmentPlane,
+  cancelAlignment,
   status,
   tool,
   pendingRouteName,
@@ -36,6 +41,16 @@ export function EditorStageHint({
   finishPen,
   reset,
 }: Props) {
+  if (pickMode === 'alignNode' && alignmentPlane) {
+    return (
+      <div className="hint">
+        <span role="status">
+          {alignmentPlane} · Щёлкните по целевому узлу: скопируется {axes[normal(alignmentPlane)]} · Esc — отмена
+        </span>
+        <button type="button" title="Отменить выравнивание · Esc" onClick={cancelAlignment}><X /></button>
+      </div>
+    )
+  }
   return (
     <div className="hint">
       {pickMode === 'symmetry'

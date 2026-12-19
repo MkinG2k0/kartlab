@@ -8,7 +8,7 @@ import { CameraRig } from './CameraRig'
 import { AxesOverlay } from './AxesOverlay'
 import { findGuide, findMeasurementSnap, paintGuides } from './guides'
 import { planDrawingSnap } from './drawingSnap'
-import { chainLoopAt, meshItemAtRay, nearestHandleAt, partControlAt, sceneItemAtRay } from './scenePicking'
+import { alignmentAnchorAt, chainLoopAt, meshItemAtRay, nearestHandleAt, partControlAt, sceneItemAtRay } from './scenePicking'
 import { buildParamHoverGuide, buildPartParamHoverGuide, type PartHoverParam } from '@/entities/project/ui'
 import {
   controls,
@@ -38,6 +38,7 @@ import {
   type ObjectLinkNode,
   type Part,
   type PinGroup,
+  type PinRef,
   type Profile,
   type SceneObject,
   type CustomSnapPoint,
@@ -74,6 +75,7 @@ import {
 } from '@/features/inspect-project'
 
 import { layoutPointDimension, type MeasurementBounds, type MeasurementOverlay, type MeasurementPlane } from '@/features/inspect-project'
+import { nodeAlignmentAnchors } from '@/features/edit-project'
 
 import { axes, normal, type Plane } from '@/shared/lib/viewport'
 import { ViewModelLayer, type AssemblyVisualState } from './viewModelLayer'
@@ -107,7 +109,7 @@ type State = Settings & {
   placing?: Omit<SceneObject, 'id' | 'pos'>
   placingTwoPoint?: boolean
   symmetry: Symmetry
-  pickMode: '' | 'symmetry' | 'refEdge' | 'plateLines' | 'linkObject' | 'linkObjectKeepPos'
+  pickMode: '' | 'symmetry' | 'refEdge' | 'plateLines' | 'linkObject' | 'linkObjectKeepPos' | 'alignNode'
   gizmoSpace: GizmoSpace
   moveTarget: MoveTarget
   pins: PinGroup[]
@@ -155,6 +157,7 @@ type State = Settings & {
   onRefEdge: (name: string) => void
   onTogglePlatePart?: (partId: string) => void
   onLinkPick?: (kind: 'object' | 'part', id: string) => void
+  onAlignmentPick?: (target: PinRef) => void
   onPickCancel: () => void
   onZoomSteps?: (moveStep: number, angleStep: number) => void
   hoveredParam?: { objectId: string; key: string } | null
@@ -252,6 +255,7 @@ export class View {
   private rotationGuide = new T.Group()
   private drawGuide = new T.Group()
   private snapGuide = new T.Group()
+  private alignmentGuide = new T.Group()
   private symmetryGroup = new T.Group()
   private gizmo3d = new T.Group()
   private moveGuide = new T.Group()
@@ -338,6 +342,7 @@ export class View {
       this.penHover,
       this.drawGuide,
       this.snapGuide,
+      this.alignmentGuide,
       this.selectionLayer.constructionMarks,
       this.moveGuide,
       this.paramGuide,
@@ -403,12 +408,18 @@ export class View {
     }
     if (prev.tool !== s.tool || prev.pickMode !== s.pickMode || Boolean(prev.onMeasureItem) !== Boolean(s.onMeasureItem) || Boolean(prev.measureNavigate) !== Boolean(s.measureNavigate)) {
       this.canvas.style.cursor = s.measureNavigate ? 'grab' : s.pickMode || s.onMeasureItem || s.tool !== 'select' ? 'crosshair' : 'default'
-      if (s.measureNavigate) {
+      if (s.measureNavigate || s.pickMode === 'alignNode' || prev.pickMode === 'alignNode') {
         this.marker.hidden = true
         release(this.snapGuide)
         release(this.drawGuide)
       }
       this.updateGizmo3d()
+    }
+    if (
+      prev.pickMode !== s.pickMode ||
+      (s.pickMode === 'alignNode' && (prev.parts !== s.parts || prev.active !== s.active || prev.selected !== s.selected))
+    ) {
+      this.updateAlignmentGuide()
     }
     if (
       prev.measurementOverlays !== s.measurementOverlays ||
@@ -1041,6 +1052,30 @@ export class View {
   private projectOnRay(origin: T.Vector3, dir: T.Vector3) {
     return this.rig.projectOnRay(this.ray, this.pos, origin, dir)
   }
+  private updateAlignmentGuide() {
+    release(this.alignmentGuide)
+    if (this.state.pickMode === 'alignNode') {
+      const points = this.state.parts.flatMap((part) =>
+        nodeAlignmentAnchors(part)
+          .filter((index) => !this.state.selected.has(part.id) || index !== this.state.active)
+          .map((index) => vec(part.pts[index])),
+      )
+      if (points.length) {
+        const markers = new T.Points(
+          new T.BufferGeometry().setFromPoints(points),
+          new T.PointsMaterial({ size: 7, sizeAttenuation: false, depthTest: false, depthWrite: false, color: '#63ecff' }),
+        )
+        markers.renderOrder = 20
+        this.alignmentGuide.add(markers)
+      }
+    }
+    this.render()
+  }
+  private alignmentAnchor() {
+    return alignmentAnchorAt(this.state.parts, this.pos, (point) => this.screen(point), (point) =>
+      point.clone().project(this.camera).z,
+    )
+  }
   private showMarker(point: T.Vector3, label: string) {
     const pos = this.project(point)
     this.marker.style.left = pos.x + 'px'
@@ -1544,6 +1579,17 @@ export class View {
       } else this.finish()
       return
     }
+    if (this.state.pickMode === 'alignNode') {
+      this.down = {
+        from: this.pos.clone(),
+        last: this.pos.clone(),
+        mode: e.button === 2 && e.shiftKey ? 1 : e.button,
+        point: -1,
+        gizmoAxis: -1,
+        shift: false,
+      }
+      return
+    }
     if (e.button === 0 && this.sectionHandleHit) {
       const sa = this.screen(this.sectionHandleHit.origin)
       const sb = this.screen(this.sectionHandleHit.tip)
@@ -1806,7 +1852,7 @@ export class View {
         s.coords(d.pen)
         return
       }
-      if (!this.motion && s.tool === 'select' && this.pos.distanceTo(d.from) > 4) {
+      if (!this.motion && s.tool === 'select' && s.pickMode !== 'alignNode' && this.pos.distanceTo(d.from) > 4) {
         if (s.onMeasureItem) {
           d.mode = 2
           this.orbit(delta)
@@ -1840,6 +1886,12 @@ export class View {
       if (this.motion.dragOnly && !this.motion.drag) return
       if (e.altKey) this.motion.split = true
       this.apply(e.shiftKey, true)
+      return
+    }
+    if (s.pickMode === 'alignNode') {
+      const hit = this.alignmentAnchor()
+      if (hit) this.showMarker(hit.point, 'Узел ' + (hit.ref.index + 1))
+      else this.marker.hidden = true
       return
     }
     if (!d && s.tool === 'select' && !s.pickMode && !s.onMeasureItem && !s.measureNavigate) {
@@ -1889,6 +1941,14 @@ export class View {
     this.down = undefined
     if (!d || d.mode !== 0) return
     this.locate(e)
+    if (s.pickMode === 'alignNode') {
+      if (this.pos.distanceTo(d.from) <= 4) {
+        const hit = this.alignmentAnchor()
+        if (hit) s.onAlignmentPick?.(hit.ref)
+        else s.message('Щёлкните по узлу трубы или контура')
+      }
+      return
+    }
     if (s.measureNavigate) return
     if (s.onMeasureItem) {
       if (d.id && this.pos.distanceTo(d.from) <= 4) s.onMeasureItem(d.id)
@@ -2011,7 +2071,7 @@ export class View {
     customAxis?: T.Vector3,
     axisLabel?: string,
   ) {
-    if (!this.state.selected.size) return
+    if (!this.state.selected.size || this.state.pickMode === 'alignNode') return
     if (this.motion) this.clear()
     let points: Set<number> | undefined
     if (this.state.selected.size === 1) {

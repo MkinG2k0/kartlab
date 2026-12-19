@@ -9,3 +9,5 @@ export { reflectedSelection, detachedMirrors } from './model/selectionMirrors'
 export { createDrawnPart, createRoutePart, type RouteCreationDraft } from './model/partCreation'
 export { placeByEndpoints, placeSceneObject, type ObjectPlacement, type PlacementSnapLink, type SceneObjectDraft } from './model/objectPlacement'
 export { linkScenePick, toggleSkidPlateBoundary } from './model/scenePickCommands'
+
+export { alignPartNode, nodeAlignmentAnchors } from './model/nodeAlignment'
