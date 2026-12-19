@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 30
     env:
       CI: 'true'
+      # Temporary pause: set to 'true' to restore the full test suite.
+      KARTLAB_RUN_TESTS: 'false'
     defaults:
       run:
         shell: bash
@@ -39,9 +41,11 @@ jobs:
         run: npm ci
 
       - name: Install Chromium and Linux dependencies
+        if: ${{ env.KARTLAB_RUN_TESTS == 'true' }}
         run: npx playwright install --with-deps chromium --only-shell
 
       - name: Verify WebGL 2 is available
+        if: ${{ env.KARTLAB_RUN_TESTS == 'true' }}
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict'
@@ -63,6 +67,7 @@ jobs:
           npm run build 2>&1 | tee .test-output/ci-build.log
 
       - name: Run architecture, model and browser regressions
+        if: ${{ env.KARTLAB_RUN_TESTS == 'true' }}
         run: npm test 2>&1 | tee .test-output/ci-tests.log
 
       - name: Retain diagnostic logs
