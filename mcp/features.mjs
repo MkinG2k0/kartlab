@@ -82,6 +82,7 @@ export const features = [
   }),
   tool('export', 'Start a local browser download. json backs up the whole project, step/glb/stl export visible geometry, csv/txt export the material report. Returns the requested filename, not a local filesystem path.', {
     format:choice('json','step','glb','stl','csv','txt'), wastePct:{type:'number',minimum:0,maximum:100},
+    cutPlanningMode:{...choice('authored','suggested'),description:'CSV/TXT only: saved joints as in STEP, or auto proposal from visible parts (default)'},
   }, ['format']),
 ]
 

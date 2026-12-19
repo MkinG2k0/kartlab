@@ -1,19 +1,21 @@
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 
 const server = await createServer({
   configFile: false,
+  resolve: { alias: { '@': fileURLToPath(new URL('../src', import.meta.url)) } },
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 })
 
 try {
   const { splitPartBySymmetry, mirrorOrSplitParts, joinParts, simplifyCollinearPath } =
-    await server.ssrLoadModule('/src/pen.ts')
-  const { syncAll, mirrorPart, validPart, transform } = await server.ssrLoadModule('/src/model.ts')
-  const { adaptiveMoveStep, adaptiveAngleStep } = await server.ssrLoadModule('/src/view.ts')
-  const { createSceneObject } = await server.ssrLoadModule('/src/sceneObjects.ts')
-  const { buildParamHoverGuide, buildPartParamHoverGuide } = await server.ssrLoadModule('/src/paramGuide.ts')
+    await server.ssrLoadModule('/src/entities/project/geometry/pen.ts')
+  const { syncAll, mirrorPart, validPart, transform } = await server.ssrLoadModule('/src/entities/project/model/model.ts')
+  const { adaptiveMoveStep, adaptiveAngleStep } = await server.ssrLoadModule('/src/widgets/editor/lib/view.ts')
+  const { createSceneObject } = await server.ssrLoadModule('/src/entities/project/catalog/sceneObjects.ts')
+  const { buildParamHoverGuide, buildPartParamHoverGuide } = await server.ssrLoadModule('/src/entities/project/ui/paramGuide.ts')
   const { Vector3 } = await import('three')
 
   const baseProfile = { round: false, w: 31.75, h: 31.75, t: 2, color: '#3b4252' }

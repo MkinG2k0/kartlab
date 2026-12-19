@@ -2,11 +2,14 @@
   "name": "kartlab",
   "version": "1.0.0",
   "scripts": {
-    "test": "node tests/suspension.mjs && node tests/drive.mjs && node tests/mcp.mjs && node tests/cuts.mjs && node tests/measurements.mjs && node tests/browser.mjs",
+    "test": "npm run test:architecture && npm run test:model && npm run test:browser",
+    "test:model": "node tests/symmetry.mjs && node tests/suspension.mjs && node tests/drive.mjs && node tests/snap-ids.mjs",
+    "test:browser": "node tests/mcp.mjs && node tests/chain-diagnostics.mjs && node tests/cuts.mjs && node tests/measurements.mjs && node tests/editor-transactions.mjs && node tests/browser.mjs",
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "mcp": "node mcp/server.mjs"
+    "mcp": "node mcp/server.mjs",
+    "test:architecture": "node tests/architecture.mjs"
   },
   "description": "Конструктор рам картов",
   "dependencies": {

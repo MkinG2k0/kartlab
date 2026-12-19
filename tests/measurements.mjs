@@ -8,9 +8,9 @@ await server.listen()
 let browser
 try {
   // Unit verification of plane-attached dimension layout & 3D corner/edge snapping
-  const { member } = await server.ssrLoadModule('/src/mesh.ts')
-  const { findMeasurementSnap } = await server.ssrLoadModule('/src/guides.ts')
-  const { layoutPointDimension } = await server.ssrLoadModule('/src/measurements.ts')
+  const { member } = await server.ssrLoadModule('/src/entities/project/geometry/mesh.ts')
+  const { findMeasurementSnap } = await server.ssrLoadModule('/src/widgets/editor/lib/guides.ts')
+  const { layoutPointDimension } = await server.ssrLoadModule('/src/features/inspect-project/model/measurements.ts')
 
   const part = {
     id: 'raised',
@@ -71,7 +71,7 @@ try {
   await page.goto(origin)
 
   await page.evaluate(async (id) => {
-    const { initialize, write } = await import('/src/storage.ts')
+    const { initialize, write } = await import('/src/entities/project/repository/storage.ts')
     await initialize()
     await write({
       id, name: 'Проверка замеров', date: Date.now(), groups: {},
@@ -117,8 +117,8 @@ try {
   assert.equal(await page.locator('.measurement-labels span').count(), 2)
 
   const { points, itemId, plane } = await page.evaluate(async (id) => {
-    const { initialize } = await import('/src/storage.ts')
-    const { parseProject } = await import('/src/model.ts')
+    const { initialize } = await import('/src/entities/project/repository/storage.ts')
+    const { parseProject } = await import('/src/entities/project/model/model.ts')
     const project = (await initialize()).find((p) => p.id === id)
     const pins = parseProject(JSON.stringify(project)).measurements
     const ptPin = pins.find((pin) => pin.kind === 'points')
