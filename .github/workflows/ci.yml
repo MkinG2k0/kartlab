@@ -1,0 +1,77 @@
+name: KartLab CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kartlab-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build and regression tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CI: 'true'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install Chromium and Linux dependencies
+        run: npx playwright install --with-deps chromium --only-shell
+
+      - name: Verify WebGL 2 is available
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict'
+          import { chromium } from 'playwright'
+          const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
+          try {
+            const page = await browser.newPage()
+            assert.equal(await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2'))), true,
+              'KartLab requires WebGL 2; check the Chromium/software-rendering environment')
+            console.log('Chromium WebGL 2 ready')
+          } finally {
+            await browser.close()
+          }
+          JS
+
+      - name: Build production assets
+        run: |
+          mkdir -p .test-output
+          npm run build 2>&1 | tee .test-output/ci-build.log
+
+      - name: Run architecture, model and browser regressions
+        run: npm test 2>&1 | tee .test-output/ci-tests.log
+
+      - name: Retain diagnostic logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: kartlab-ci-logs
+          path: |
+            .test-output/ci-build.log
+            .test-output/ci-tests.log
+          if-no-files-found: ignore
+          retention-days: 7
