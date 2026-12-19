@@ -12,7 +12,7 @@ type Props = {
     options: Partial<Pick<SectionConfig, 'angleA' | 'angleB' | 'flip' | 'showContours' | 'showPlane'>>,
   ) => void
   reset: () => void
-  close: () => void
+  close?: () => void
 }
 
 type AngleInputProps = { label: string; value: number; change: (angle: number) => void }
@@ -126,9 +126,9 @@ export function EditorSectionPanel({
           <RotateCcw size={13} />
           Сбросить
         </button>
-        <button type="button" className="btn primary" onClick={close}>
+        {close && <button type="button" className="btn primary" onClick={close}>
           Готово
-        </button>
+        </button>}
       </div>
     </div>
   )

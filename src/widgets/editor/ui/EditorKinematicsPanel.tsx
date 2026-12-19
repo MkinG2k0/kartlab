@@ -18,7 +18,7 @@ type Props = {
   applyPreset: (preset: KinematicsPreset) => void
   togglePlay: () => void
   reset: () => void
-  close: () => void
+  close?: () => void
 }
 
 export type KinematicsPreset = 'bump' | 'diagonal' | 'roll'
@@ -193,9 +193,9 @@ export function EditorKinematicsPanel({
           <RotateCcw size={13} />
           Сброс 0
         </button>
-        <button type="button" className="btn primary" onClick={close}>
+        {close && <button type="button" className="btn primary" onClick={close}>
           Готово
-        </button>
+        </button>}
       </div>
     </div>
   )
