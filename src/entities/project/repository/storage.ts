@@ -1,32 +1,12 @@
+import { patchMetadata, recoverProjectWrites, saveProject, type ProjectPatch } from './projectWrites'
 import { templates } from './templates'
 import { validPart, validSceneObject, type CustomObjectDef, type Project } from '../model/model'
 import { projectWithStableSnapLinks } from '../model/objectSnapIdentity'
 export const MAX_HISTORY = 30
-export type History = { undo: Project[]; redo: Project[] }
+export type History = { undo: Project[]; redo: Project[]; head?: string }
 let db: IDBDatabase
-const prefix = 'kartlab.pending.'
 const customPrefix = 'kartlab.custom_pending.'
 const histPrefix = 'kartlab.history.'
-// A synchronous journal covers the gap between a UI change and IDB commit,
-// including a tab closed immediately after a keyboard shortcut.
-function recover() {
-  let keys: string[]
-  try {
-    keys = Object.keys(localStorage).filter((k) => k.startsWith(prefix))
-  } catch {
-    return
-  }
-  for (const key of keys) {
-    try {
-      const entry = localStorage.getItem(key)
-      if (!entry) continue
-      const { item, remove } = JSON.parse(entry)
-      if (key === prefix + item.id) write(item, remove).catch(() => {})
-    } catch {
-      continue
-    }
-  }
-}
 function recoverCustomObjects() {
   let keys: string[]
   try {
@@ -45,9 +25,10 @@ function recoverCustomObjects() {
     }
   }
 }
-export async function initialize(): Promise<Project[]> {
+export async function initialize(onBlocked?: () => void, onRecoveryDeferred?: () => void): Promise<Project[]> {
   db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('kartlab', 4)
+    const req = indexedDB.open('kartlab', 5)
+    req.onblocked = () => onBlocked?.()
     req.onupgradeneeded = (ev) => {
       const idb = req.result
       if (!idb.objectStoreNames.contains('projects')) {
@@ -67,14 +48,19 @@ export async function initialize(): Promise<Project[]> {
           })
         }
       }
+      if (!idb.objectStoreNames.contains('deleted_projects')) idb.createObjectStore('deleted_projects')
       if (!idb.objectStoreNames.contains('custom_objects')) {
         idb.createObjectStore('custom_objects', { keyPath: 'id' })
       }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      const database = req.result
+      database.onversionchange = () => database.close()
+      resolve(database)
+    }
     req.onerror = () => reject(req.error)
   })
-  recover()
+  if (await recoverProjectWrites(db)) onRecoveryDeferred?.()
   recoverCustomObjects()
   // Migrate old label-only references while the original template labels
   // still exist, including unopened projects. Read and write in the same
@@ -114,21 +100,27 @@ export async function initializeCustomObjects(): Promise<CustomObjectDef[]> {
     req.onerror = () => reject(req.error)
   })
 }
-export function writeCustomObject(item: CustomObjectDef, remove = false, expectedDate?: number) {
+export class CustomObjectAlreadyExistsError extends Error {}
+
+// null requires a new key; a numeric version requires an unchanged existing key.
+export function writeCustomObject(item: CustomObjectDef, remove = false, expectedDate?: number | null) {
   if (expectedDate !== undefined) {
     return new Promise<void>((resolve, reject) => {
       const tx = db.transaction('custom_objects', 'readwrite')
       const store = tx.objectStore('custom_objects')
       const request = store.get(item.id)
       request.onsuccess = () => {
-        if (request.result?.date !== expectedDate) {
+        const matches = expectedDate === null ? request.result === undefined : request.result?.date === expectedDate
+        if (!matches) {
           tx.abort()
           return
         }
         store.put(item)
       }
       tx.oncomplete = () => resolve()
-      tx.onabort = () => reject(tx.error ?? Error('Шаблон изменился. Откройте свежую версию.'))
+      tx.onabort = () => reject(tx.error ?? (expectedDate === null
+        ? new CustomObjectAlreadyExistsError('Библиотека шаблонов изменилась в другой вкладке. Повторите импорт.')
+        : Error('Шаблон изменился. Откройте свежую версию.')))
     })
   }
   const key = customPrefix + item.id
@@ -163,7 +155,7 @@ function migrateSnapHistory(definitions: Map<string, CustomObjectDef>) {
       try {
         const raw = localStorage.getItem(key)
         if (!raw) continue
-        const { undo, redo } = JSON.parse(raw) as Partial<History>
+        const { undo, redo, head } = JSON.parse(raw) as Partial<History>
         if (!Array.isArray(undo) || !Array.isArray(redo)) continue
         let changed = false
         const migrate = (project: Project) => {
@@ -173,7 +165,7 @@ function migrateSnapHistory(definitions: Map<string, CustomObjectDef>) {
           return updated
         }
         const updated = { undo: undo.map(migrate), redo: redo.map(migrate) }
-        if (changed) localStorage.setItem(key, JSON.stringify(updated))
+        if (changed) localStorage.setItem(key, JSON.stringify({ ...updated, head }))
       } catch {
         // History is best-effort; do not make a project unavailable if the
         // browser refuses a storage write or an old snapshot is malformed.
@@ -184,11 +176,12 @@ function migrateSnapHistory(definitions: Map<string, CustomObjectDef>) {
   }
 }
 
-export function loadHistory(id: string): History {
+export function loadHistory(id: string, head?: string): History {
   try {
     const raw = localStorage.getItem(histPrefix + id)
     if (!raw) return { undo: [], redo: [] }
     const parsed = JSON.parse(raw) as Partial<History>
+    if (parsed.head !== head && (parsed.head || head)) return { undo: [], redo: [] }
     const ok = (list: unknown): list is Project[] =>
       Array.isArray(list) &&
       list.every(
@@ -214,7 +207,7 @@ export function saveHistory(id: string, hist: History) {
   let redo = hist.redo.slice(-MAX_HISTORY)
   for (;;) {
     try {
-      localStorage.setItem(histPrefix + id, JSON.stringify({ undo, redo }))
+      localStorage.setItem(histPrefix + id, JSON.stringify({ undo, redo, head: hist.head }))
       return
     } catch {
       if (undo.length > 1) undo = undo.slice(1)
@@ -226,32 +219,21 @@ export function saveHistory(id: string, hist: History) {
     }
   }
 }
-export function write(item: Project, remove = false) {
-  const key = prefix + item.id
-  const data = JSON.stringify({ item, remove })
-  try {
-    localStorage.setItem(key, data)
-    if (remove) {
-      localStorage.removeItem(histPrefix + item.id)
-      localStorage.removeItem('kartlab.assembly.' + item.id)
-    }
-  } catch {
-    /* IDB can still have space. */
-  }
-  return new Promise<void>((resolve, reject) => {
-    const tx = db.transaction('projects', 'readwrite')
-    const store = tx.objectStore('projects')
-    if (remove) store.delete(item.id)
-    else store.put(item)
-    tx.oncomplete = () => {
-      try {
-        if (localStorage.getItem(key) === data) localStorage.removeItem(key)
-      } catch {
-        /* Storage disabled */
-      }
-      resolve()
-    }
-    tx.onabort = () => reject(tx.error)
-    tx.commit?.()
+// Passing no base is create-only. Callers editing an existing project must
+// supply the revision they actually rendered, not the latest list entry.
+export function beginProjectWrite(item: Project, base: Project | null, remove = false) {
+  return saveProject(db, item, base, remove)
+}
+export function write(item: Project) {
+  return beginProjectWrite({ ...item, storageRevision: undefined }, null).committed
+}
+export function patchProjectMetadata(id: string, patch: ProjectPatch) {
+  return patchMetadata(db, id, patch)
+}
+export function listProjects(): Promise<Project[]> {
+  return new Promise((resolve, reject) => {
+    const req = db.transaction('projects').objectStore('projects').getAll()
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
   })
 }

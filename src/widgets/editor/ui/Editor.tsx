@@ -141,6 +141,7 @@ import { axes, normal, type Plane } from '@/shared/lib/viewport'
 import { backup } from '@/entities/project/repository'
 import {
   export3d,
+  assertExportReady,
   useJoints,
 } from '@/features/manufacturing'
 import { Help } from '@/features/project-help'
@@ -181,7 +182,7 @@ import { EditorNameDialog, isEditorNameTarget, type EditorNameTarget } from './E
 
 type Props = {
   project: Project
-  save: (p: Project) => void
+  save: (p: Project) => void | Promise<void>
   failed: boolean
   back: () => void
   openReport?: () => void
@@ -1161,11 +1162,16 @@ export default function Editor({
     remove,
   })
   async function exportFile(format: string) {
-    if (tx.kind) return message('Сначала примените или отмените предварительное изменение')
+    try {
+      assertExportReady(committedProject, format, { ...cad, hasPreview: Boolean(tx.kind), busy: Boolean(busy) })
+    } catch (error) {
+      message(error instanceof Error ? error.message : 'Экспорт недоступен')
+      return
+    }
     setBusy(format)
     setStepProgress(0)
     try {
-      await export3d(committedProject, format, cad.cuts, setStepProgress)
+      await export3d(committedProject, format, cad.cuts, setStepProgress, cad)
       open('')
     } catch (e) {
       message(e instanceof Error ? e.message : 'Ошибка экспорта')
@@ -1265,11 +1271,10 @@ export default function Editor({
       return {...next,symmetry:sym,selection:selection??[...sel]}
     },
     exportModel: async format => {
-      tx.assertIdle()
-      if(busy||cad.pending)throw Error('Дождитесь завершения расчёта или экспорта')
+      assertExportReady(committedProject, format, { ...cad, hasPreview: Boolean(tx.kind), busy: Boolean(busy) })
       setBusy(format)
       setStepProgress(0)
-      try { await export3d(committedProject,format,cad.cuts,setStepProgress) }
+      try { await export3d(committedProject,format,cad.cuts,setStepProgress,cad) }
       finally { setBusy('') }
     },
     fillet: createMcpCornerCommand(committedProject, tx.assertIdle, (change) => flushSync(() => commit(change, true))),
@@ -2383,6 +2388,7 @@ export default function Editor({
       )}
       {modal === 'export' && (
         <EditorExportDialog
+          project={committedProject}
           visibleCount={visible.length + visibleObjects.length}
           hasJoints={Boolean(p.joints?.length)}
           hasPreview={Boolean(tx.kind)}

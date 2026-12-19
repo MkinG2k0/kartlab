@@ -6,17 +6,22 @@ import { buildSceneObjectMesh } from '@/entities/project/catalog'
 import { computeCad } from '../worker/cadClient'
 import { cutPlanInputs } from '../model/cutPlanning'
 import type { CutMesh } from '@/entities/project/geometry'
+import { assertExportReady, normalizeExportFormat, type ExportCadState } from '../model/exportReadiness'
 export async function export3d(
   p: Project,
   format: string,
   cuts: Map<string, CutMesh>,
   progress?: (n: number) => void,
+  state: Omit<ExportCadState, 'cuts'> = {},
 ) {
+  assertExportReady(p, format, { ...state, cuts })
+  const normalized = normalizeExportFormat(format)
+  if (!normalized || normalized === 'json') throw Error('Для JSON используйте экспорт проекта')
   const { contextParts, outputParts: parts, rules } = cutPlanInputs(p)
   const objects = (p.objects ?? []).filter((obj) => !obj.hidden)
   if (!parts.length && !objects.length) throw Error('Нет видимых деталей')
-  const file = p.name + '.' + format
-  if (format === 'step') {
+  const file = p.name + '.' + normalized
+  if (normalized === 'step') {
     const result = await computeCad(contextParts, rules, true, progress, undefined, undefined, p.objects ?? [])
     if (!result.blob) throw Error(result.warnings[0] ?? 'Ошибка STEP')
     download(result.blob, file)
@@ -49,7 +54,7 @@ export async function export3d(
     groupNode(obj.group).add(objGroup)
   }
   try {
-    if (format === 'stl') {
+    if (normalized === 'stl') {
       const { STLExporter } = await import('three/examples/jsm/exporters/STLExporter.js')
       const data = new STLExporter().parse(root, { binary: true })
       download(new Blob([data.buffer as ArrayBuffer]), file)

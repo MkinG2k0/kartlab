@@ -119,10 +119,12 @@ sequenceDiagram
 | `kartlab_clear_project` | Удалить детали, объекты, группы, стыки и пины открытого проекта |
 | `kartlab_get_project` | Состояние открытого проекта, включая `date` и `links` |
 | `kartlab_apply_geometry` | Пакет правок с одной отменой. Передайте `projectId` и `date` из текущего снимка, массив `updates` с координатами существующих объектов и деталей, включая зеркальные пары. Необязательный `links` заменяет весь список связей. При смене проекта или даты команда отклоняется |
-| `kartlab_get_report` | Метраж, куски, углы реза и сводка трасс. `wastePct` — запас в процентах, по умолчанию 10; `cutPlanningMode`: `authored` (как STEP) или `suggested` (автопредложение, по умолчанию) |
+| `kartlab_get_report` | Метраж, заготовки, оценка закупки хлыстов, углы реза и сводка трасс. `wastePct` — запас по метражу, по умолчанию 10%; `cutPlanningMode`: `authored` (как STEP) или `suggested` (автопредложение, по умолчанию) |
 | `kartlab_export` | Запуск скачивания в браузере: `json`, `step`, `glb`, `stl`, `csv`, `txt` (`wastePct` и `cutPlanningMode` для CSV/TXT). Возвращает запрошенное имя файла |
 
 Команды, которые меняют сцену, требуют открытый редактор. `kartlab_capabilities`, `kartlab_status`, `kartlab_list_projects`, `kartlab_list_templates`, `kartlab_create_project`, `kartlab_open_project` и `kartlab_get_catalog` доступны и с главной страницы.
+
+В отчёте `totalBars6m` и `profiles[].bars6m` остаются числами: это оценка с запасом только для заготовок, которые помещаются в 6 м. `stock6m.packedBars` показывает результат приближённой раскладки без запаса; `lengthOnlyLowerBoundBars` — нижняя граница только по метражу, не план закупки. Принят пропил 3 мм между заготовками без торцевой подрезки. При `stock6m.overlengthQty > 0` чисел закупки недостаточно для всего проекта; размеры и количества исключённых заготовок перечислены в `profiles[].stock6m.overlength`.
 
 ### Свои объекты
 

@@ -8,5 +8,6 @@ export const backup = (p: Project, customDefs?: CustomObjectDef[]) => {
   )
   const embedded = customDefs?.filter((d) => usedIds.has(d.id))
   const payload: Project = embedded?.length ? { ...p, customDefs: embedded } : p
-  return download(new Blob([JSON.stringify(projectWithStableSnapLinks(payload))], { type: 'application/json' }), p.name + '.kart.json')
+  const { storageRevision: _local, ...portable } = projectWithStableSnapLinks(payload)
+  return download(new Blob([JSON.stringify(portable)], { type: 'application/json' }), p.name + '.kart.json')
 }

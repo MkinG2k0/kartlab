@@ -1,5 +1,7 @@
 import { Download } from 'lucide-react'
 import { Modal } from '@/shared/ui'
+import type { Project } from '@/entities/project'
+import { exportReadiness, type ExportCadState, type ExportFormat } from '@/features/manufacturing'
 
 const exportFormats = [
   ['step', 'STEP', 'Твёрдые тела для CAD · мм'],
@@ -8,13 +10,12 @@ const exportFormats = [
   ['json', 'JSON', 'Весь проект для KartLab'],
 ] as const
 
-type ExportFormat = (typeof exportFormats)[number][0]
-
 type Props = {
+  project: Project
   visibleCount: number
   hasJoints: boolean
   hasPreview: boolean
-  cuts: { pending: boolean; progress: number; warnings: readonly string[] }
+  cuts: ExportCadState & { pending: boolean; progress: number; warnings: readonly string[] }
   busy: string
   stepProgress: number
   close: () => void
@@ -22,6 +23,7 @@ type Props = {
 }
 
 export function EditorExportDialog({
+  project,
   visibleCount,
   hasJoints,
   hasPreview,
@@ -31,7 +33,10 @@ export function EditorExportDialog({
   close,
   onExport,
 }: Props) {
-  const block3D = hasPreview || !visibleCount || cuts.pending || cuts.warnings.length > 0
+  const readiness = (format: ExportFormat) => exportReadiness(project, format, {
+    ...cuts, hasPreview, busy: Boolean(busy),
+  })
+  const meshReadiness = readiness('glb')
   return (
     <Modal
       title="Экспорт проекта"
@@ -54,12 +59,15 @@ export function EditorExportDialog({
       {!!cuts.warnings.length && (
         <p className="warning">Перед экспортом исправьте ошибки в разделе «Стыки». {cuts.warnings[0]}</p>
       )}
+      {!meshReadiness.ready && (meshReadiness.reason === 'missing-cuts' || meshReadiness.reason === 'missing-template') && (
+        <p className="warning">{meshReadiness.message}</p>
+      )}
       <div className="export-list">
         {exportFormats.map(([key, title, description]) => (
           <button
             key={key}
             className="btn"
-            disabled={!!busy || (key !== 'json' && block3D)}
+            disabled={!readiness(key).ready}
             onClick={() => onExport(key)}
           >
             <strong>{title}</strong>

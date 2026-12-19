@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react'
 import { empty, parseProject, uid, type CustomObjectDef, type Project } from '@/entities/project'
-import { backup } from '@/entities/project/repository'
+import { backup, ProjectImportError, type ProjectPatch } from '@/entities/project/repository'
 import { Help } from '@/features/project-help'
 import { Logo, Modal, NameForm } from '@/shared/ui'
 import { templates } from '@/entities/project/repository'
@@ -66,7 +66,8 @@ type Props = {
   openMcp: () => void
   mcpDialog: ReactNode
   create: (project: Project) => Promise<void>
-  update: (project: Project, remove?: boolean) => void
+  patch: (id: string, fields: ProjectPatch) => void
+  remove: (project: Project) => void
   open: (project: Project) => void
   openReport: (project: Project) => void
   openCustomBuilder: (id?: string, definition?: CustomObjectDef) => void
@@ -76,7 +77,7 @@ type Props = {
 export function ProjectsPage({
   projects, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
   menu, setMenu, dialog, show, help, setHelp, error, setError, mcpStatus, mcpLogCount, openMcp, mcpDialog,
-  create, update, open, openReport, openCustomBuilder, saveCustomObject,
+  create, patch, remove, open, openReport, openCustomBuilder, saveCustomObject,
 }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const customInput = useRef<HTMLInputElement>(null)
@@ -88,7 +89,7 @@ export function ProjectsPage({
     if (!dialog || dialog.kind === 'delete' || dialog.kind === 'deleteCustom') return
     const { kind, item } = dialog
     const p = { ...item, name, date: Date.now() }
-    if (kind === 'rename') update(p)
+    if (kind === 'rename') patch(item.id, { name })
     else create({ ...p, id: uid(), star: false })
     show(undefined)
   }
@@ -192,8 +193,8 @@ export function ProjectsPage({
                   if (file)
                     try {
                       await create(parseProject(await file.text()))
-                    } catch {
-                      setError('Выберите файл .kart.json, сохранённый из KartLab.')
+                    } catch (error) {
+                      setError(error instanceof ProjectImportError ? error.message : 'Выберите файл .kart.json, сохранённый из KartLab.')
                     }
                 }}
               />
@@ -229,7 +230,7 @@ export function ProjectsPage({
           </div>
         </div>
         {failed && (
-          <p className="warning">Хранилище недоступно. Скачайте проект JSON перед закрытием страницы.</p>
+          <p className="warning">Не все данные удалось сохранить или восстановить. Перед закрытием скачайте важные проекты в JSON.</p>
         )}
         <div className="project-bar flex items-center">
           <h2>
@@ -422,7 +423,7 @@ export function ProjectsPage({
                         <button
                           className={'favorite icon ' + (p.star ? 'star' : '')}
                           title={p.star ? 'Убрать из избранного' : 'В избранное'}
-                          onClick={() => update({ ...p, star: !p.star })}
+                          onClick={() => patch(p.id, { star: !p.star })}
                         >
                           <Star fill={p.star ? 'currentColor' : 'none'} />
                         </button>
@@ -484,7 +485,7 @@ export function ProjectsPage({
               <button
                 className="btn danger"
                 onClick={() => {
-                  update(dialog.item, true)
+                  remove(dialog.item)
                   show(undefined)
                 }}
               >

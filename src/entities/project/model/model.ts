@@ -231,6 +231,8 @@ export type MeasurementPin =
   | { id: string; kind: 'points'; points: [Coord, Coord]; plane?: MeasurementPlane; offset?: number; name?: string }
 
 export type Project = {
+  /** Local optimistic-lock token; not part of the interchange format. */
+  storageRevision?: string
   id: string
   name: string
   date: number

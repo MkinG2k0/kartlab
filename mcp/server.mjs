@@ -522,7 +522,7 @@ const TOOLS = [
   {
     name: 'kartlab_get_report',
     description:
-      'Get the material & cutting list report (meters by profile, cut pieces, trimmed lengths, exact cut angles) plus flexible routes summary (wire/hose lengths, fittings, min bend radii).',
+      'Get the material & cutting list report, the approximate 6 m stock estimate by profile (bars6m and totalBars6m include reserve, for fitting blanks only; see stock6m for overlength and kerf), plus flexible routes summary.',
     inputSchema: {
       type: 'object',
       properties: {
