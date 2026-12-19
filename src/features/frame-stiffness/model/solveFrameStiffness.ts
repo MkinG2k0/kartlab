@@ -36,7 +36,7 @@ const MAX_COORD = 1e7
 const MAX_DIMENSION = 1e4
 const MIN_LENGTH = 0.01
 const PIVOT_TOLERANCE = 1e-10
-const MAX_LINEAR_ROTATION_RAD = 0.1
+export const MAX_LINEAR_ROTATION_RAD = 0.1
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const mid = (a: Vec3, b: Vec3): Vec3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]

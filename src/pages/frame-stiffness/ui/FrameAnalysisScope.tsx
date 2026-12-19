@@ -1,11 +1,21 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Project } from '@/entities/project'
 import { extractSwingarmFrame } from '@/features/frame-stiffness'
+import { loadFixtureScope, saveFixtureScope } from '../model/scopeStorage'
 
 export function useFrameAnalysisScope(project: Project) {
   const arms = useMemo(() => (project.objects ?? []).filter((object) => object.type === 'rear_swingarm'), [project.objects])
-  const [scopeId, setScopeId] = useState('')
-  const [wall, setWall] = useState('2')
+  const [saved, setSaved] = useState(() => loadFixtureScope(project.id))
+  const [wallDraft, setWallDraft] = useState<{ id: string; value: string }>()
+  const scopeId = saved.id
+  const wall = wallDraft?.id === scopeId ? wallDraft.value : saved.walls[scopeId] ?? '2'
+  function setScopeId(id: string) {
+    setWallDraft(undefined)
+    setSaved((prev) => ({ ...prev, id }))
+  }
+  function setWall(value: string) {
+    setWallDraft({ id: scopeId, value })
+  }
   const arm = arms.find((object) => object.id === scopeId)
   const frame = useMemo(() => {
     if (!arm) return null
@@ -15,6 +25,13 @@ export function useFrameAnalysisScope(project: Project) {
       return { geometry: null, error: error instanceof Error ? error.message : 'Не удалось построить схему маятника.' }
     }
   }, [arm, wall])
+  useEffect(() => {
+    if (arm && frame?.geometry && wallDraft?.id === scopeId && saved.walls[scopeId] !== wallDraft.value) {
+      const value = wallDraft.value
+      setSaved((prev) => ({ ...prev, walls: { ...prev.walls, [scopeId]: value } }))
+    }
+  }, [arm, frame, wallDraft, scopeId, saved.walls])
+  useEffect(() => saveFixtureScope(project.id, saved), [project.id, saved])
   const isolated = useMemo((): Project | undefined => arm && frame?.geometry ? {
     id: project.id + ':rear-swingarm:' + arm.id, name: arm.name, date: project.date,
     parts: frame.geometry.parts, pins: frame.geometry.pins, groups: {},
@@ -41,6 +58,9 @@ export function FrameAnalysisScope({ scope, onChange }: { scope: ReturnType<type
               inputMode="decimal" value={wall} onChange={(e) => setWall(e.target.value)} />
           </label>}
         </div>
+        {!arm && <p className="text-xs text-neutral-300">
+          Голубой контур показывает маятник в сборе с шасси. Для расчёта его труб выбери «Рама маятника».
+        </p>}
         {arm && <p className="text-xs text-neutral-300">
           Отдельный условный стенд: фиксация у втулок, нагрузка у опор вала. Реальные шарниры, вал и амортизаторы не моделируются.
           Стенка не задана у объекта: замени начальные 2 мм своим размером.

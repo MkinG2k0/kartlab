@@ -12,6 +12,7 @@ try {
   const { buildFrameModel } = await server.ssrLoadModule('/src/features/frame-stiffness/model/buildFrameModel.ts')
   const { assembleBeam } = await server.ssrLoadModule('/src/features/frame-stiffness/model/assembleBeam.ts')
   const { solveFrameStiffness } = await server.ssrLoadModule('/src/features/frame-stiffness/model/solveFrameStiffness.ts')
+  const { scaleFrameLoad } = await server.ssrLoadModule('/src/features/frame-stiffness/model/scaleFrameLoad.ts')
   const tube = (id, from, to, round = false) => ({ id, name: id, pts: [from, to], w: 30, h: 30, t: 2, round, color: '#ffffff' })
   const build = (parts, auto = true) => buildFrameModel({ id: 'test', name: 'test', date: 1, parts, groups: {} }, auto)
   const rail = tube('rail', [0, 0, 0], [300, 0, 0])
@@ -56,9 +57,21 @@ try {
   ])
   const find = (x, y) => box.nodes.find(({ position: p }) => p[0] === x && p[1] === y).id
   assert.ok(box.beams.some(({ ends }) => ends))
-  const result = solveFrameStiffness({ nodes: box.nodes, beams: box.beams, rear: [find(0, -100), find(0, 100)],
-    front: [find(600, -100), find(600, 100)], forceN: 100, elasticModulusMPa: 210000, shearModulusMPa: 81000 })
+  const inputs = { nodes: box.nodes, beams: box.beams, rear: [find(0, -100), find(0, 100)],
+    front: [find(600, -100), find(600, 100)], forceN: 100, elasticModulusMPa: 210000, shearModulusMPa: 81000 }
+  const result = solveFrameStiffness(inputs)
   assert.equal(result.ok, true, result.error)
   assert.ok(result.stiffnessNmPerDeg > 0)
+  const next = scaleFrameLoad(result, 100, 250)
+  const exact = solveFrameStiffness({ ...inputs, forceN: 250 })
+  assert.equal(next.stiffnessNmPerDeg, result.stiffnessNmPerDeg)
+  assert.equal(next.torqueNm, exact.torqueNm)
+  assert.ok(Math.abs(next.twistDeg - exact.twistDeg) < 1e-10)
+  for (const id of Object.keys(exact.displacements)) {
+    assert.ok(next.displacements[id].every((v, i) => Math.abs(v - exact.displacements[id][i]) < 1e-10))
+    assert.ok(next.rotations[id].every((v, i) => Math.abs(v - exact.rotations[id][i]) < 1e-10))
+  }
+  assert.equal(scaleFrameLoad(result, 100, -1).ok, false)
+  assert.equal(scaleFrameLoad(result, 100, 1000000).ok, false)
   console.log('Auto joints: endpoint, T, physical overlap, 3D separations, eccentric rigidity and calculation passed')
 } finally { await server.close() }
