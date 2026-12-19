@@ -74,18 +74,18 @@ export function useEditorPartSelection({ p, objects, sel, moveTarget, setMoveTar
     if (mode === true) {
       const next = new Set(moveTarget === 'node' ? activeNodeSet : [])
       next.add(i)
-      setSelectedNodes([...next].sort((a, b) => a - b))
+      setSelectedNodes([...next])
       setNodeIndex(i)
     } else if (mode === 'toggle') {
       const next = new Set(moveTarget === 'node' ? activeNodeSet : [])
       if (next.has(i) && next.size > 1) {
         next.delete(i)
-        const sorted = [...next].sort((a, b) => a - b)
-        setSelectedNodes(sorted)
-        if (active === i) setNodeIndex(sorted[0])
+        const remaining = [...next]
+        setSelectedNodes(remaining)
+        if (active === i) setNodeIndex(remaining[0])
       } else {
         next.add(i)
-        setSelectedNodes([...next].sort((a, b) => a - b))
+        setSelectedNodes([...next])
         setNodeIndex(i)
       }
     } else {
