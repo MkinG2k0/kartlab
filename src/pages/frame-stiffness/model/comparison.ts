@@ -3,6 +3,7 @@ import type { Vec3 } from '@/features/frame-stiffness'
 export type Conditions = {
   nodes: readonly { id: string; position: Vec3 }[]
   autoJoin?: boolean
+  fixture?: string
   forceN: number
   elasticModulusMPa: number
   shearModulusMPa: number
@@ -45,7 +46,7 @@ export function storeReference(projectId: string, value: Reference | null): bool
 }
 
 export function sameConditions(a: Conditions, b: Conditions): boolean {
-  return Boolean(a.autoJoin) === Boolean(b.autoJoin) && a.forceN === b.forceN && a.elasticModulusMPa === b.elasticModulusMPa &&
+  return a.fixture === b.fixture && Boolean(a.autoJoin) === Boolean(b.autoJoin) && a.forceN === b.forceN && a.elasticModulusMPa === b.elasticModulusMPa &&
     a.shearModulusMPa === b.shearModulusMPa && a.nodes.length === b.nodes.length &&
     a.nodes.every((node, i) => node.position.every((x, axis) => Math.abs(x - b.nodes[i].position[axis]) <= 1e-6))
 }

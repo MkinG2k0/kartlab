@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { scaleFrameLoad, solveFrameStiffness, type buildFrameModel } from '@/features/frame-stiffness'
+import { scaleFrameLoad, solveFrameStiffness, type CombinedModel } from '@/features/frame-stiffness'
 import { sameConditions, type Conditions } from './comparison'
 
-type Model = ReturnType<typeof buildFrameModel>
+type Model = CombinedModel
 type Run = { model: Model; conditions: Conditions; outcome: ReturnType<typeof solveFrameStiffness> }
 type Picks = readonly [string, string, string, string]
 const basisForce = 1
@@ -20,7 +20,7 @@ export function useStiffnessRun(model: Model, picks: Picks, conditions: Conditio
   function calculate() {
     if (!ready || !model.ok) return
     const outcome = solveFrameStiffness({
-      nodes: model.nodes, beams: model.beams,
+      nodes: model.nodes, beams: model.beams, connectors: model.rig?.connectors,
       rear: [picks[0], picks[1]], front: [picks[2], picks[3]], forceN: basisForce,
       elasticModulusMPa: setup.elasticModulusMPa, shearModulusMPa: setup.shearModulusMPa,
     })

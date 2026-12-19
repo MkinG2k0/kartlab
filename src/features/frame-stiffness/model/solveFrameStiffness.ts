@@ -1,4 +1,5 @@
 import { assembleBeam } from './assembleBeam'
+import { assembleConnector, solveWithConstraints, type FrameConnector } from './connectorSystem'
 
 /** Linear, small-displacement Euler–Bernoulli beam model. N, mm, rad internally. */
 export type Vec3 = readonly [number, number, number]
@@ -7,13 +8,14 @@ export type FrameSection =
   | { kind: 'rect'; width: number; height: number; wall: number }
   | { kind: 'round'; diameter: number; wall: number }
 /** The projection of up defines the local height (z) direction. */
-export type FrameBeam = { id: string; from: string; to: string; section: FrameSection; up?: Vec3; ends?: readonly [Vec3, Vec3] }
+export type FrameBeam = { id: string; fixture?: boolean; from: string; to: string; section: FrameSection; up?: Vec3; ends?: readonly [Vec3, Vec3] }
 export type FrameStiffnessInput = {
   nodes: readonly FrameNode[]
   beams: readonly FrameBeam[]
   rear: readonly [string, string]
   /** A vertical +Z load is applied to the first node, -Z to the second. */
   front: readonly [string, string]
+  connectors?: readonly FrameConnector[]
   forceN: number
   elasticModulusMPa: number
   shearModulusMPa: number
@@ -228,6 +230,15 @@ export function solveFrameStiffness(input: FrameStiffnessInput): FrameStiffnessR
     assembleBeam(system, free, [...a.dofs, ...b.dofs], axes, localStiffness(section, spanLength, e, g),
       [sub(from, a.position), sub(to, b.position)])
   }
+  const constraints: Float64Array[] = []
+  for (const link of input.connectors ?? []) {
+    const a = nodesById.get(link.from), b = nodesById.get(link.to)
+    if (!a || !b || a === b || !assembleConnector(system, free, constraints, link, a, b)) {
+      return failure('Проверьте геометрию шарнира или параметры пружин.')
+    }
+    a.adjacent.add(link.to)
+    b.adjacent.add(link.from)
+  }
   const reached = new Set([rear[0]])
   for (const id of reached) {
     for (const next of nodesById.get(id)!.adjacent) reached.add(next)
@@ -238,7 +249,7 @@ export function solveFrameStiffness(input: FrameStiffnessInput): FrameStiffnessR
 
   rhs[f0.dofs[2]] = forceN
   rhs[f1.dofs[2]] = -forceN
-  const solution = solve(system, rhs)
+  const solution = solveWithConstraints(system, rhs, constraints, solve)
   if (!solution) return failure('Модель не закреплена или численно неустойчива. Проверьте соединения и опоры.')
 
   const twistRad = (solution[f0.dofs[2]] - solution[f1.dofs[2]]) / width

@@ -2,7 +2,7 @@ import type { Project } from '@/entities/project'
 import { shockEndpoints } from '@/entities/project/catalog'
 import { extractSwingarmFrame, type Vec3 } from '@/features/frame-stiffness'
 
-export type SuspensionGuideSpan = { id: string; from: Vec3; to: Vec3; kind: 'tube' | 'shock' }
+export type SuspensionGuideSpan = { id: string; from: Vec3; to: Vec3; kind: 'tube' | 'shock' | 'spring' }
 
 export function rearSuspensionContext(project: Project): SuspensionGuideSpan[] {
   const arms = (project.objects ?? []).filter((object) => object.type === 'rear_swingarm')
