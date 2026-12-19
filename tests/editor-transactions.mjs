@@ -86,6 +86,44 @@ try {
   await click('Создать карт')
   await click('Создать')
   await page.waitForSelector('.stage canvas')
+
+  // Panel resize policy and storage survive editor-controller/wiring changes.
+  const leftSeparator = page.getByRole('separator', { name: 'Изменить ширину панели деталей' })
+  const rightSeparator = page.getByRole('separator', { name: 'Изменить ширину панели свойств' })
+  await leftSeparator.press('ArrowRight')
+  assert.equal(await leftSeparator.getAttribute('aria-valuenow'), '261')
+  await rightSeparator.press('Shift+ArrowLeft')
+  assert.equal(await rightSeparator.getAttribute('aria-valuenow'), '326')
+  await page.waitForFunction(() =>
+    localStorage.getItem('kartlab.panel.leftWidth') === '261' &&
+    localStorage.getItem('kartlab.panel.rightWidth') === '326',
+  )
+  await Promise.all([waitForHello(), page.reload()])
+  await page.waitForSelector('.stage canvas')
+  assert.equal(await leftSeparator.getAttribute('aria-valuenow'), '261')
+  assert.equal(await rightSeparator.getAttribute('aria-valuenow'), '326')
+  await leftSeparator.press('Home')
+  await rightSeparator.press('Home')
+  assert.equal(await leftSeparator.getAttribute('aria-valuenow'), '245')
+  assert.equal(await rightSeparator.getAttribute('aria-valuenow'), '286')
+  const exportDialog = page.getByRole('dialog', { name: 'Экспорт проекта' })
+  const exportButton = (format) => exportDialog.getByRole('button', { name: new RegExp('^' + format) })
+  async function checkExportAvailability(canExport3D) {
+    for (const format of ['STEP', 'GLB', 'STL']) {
+      assert.equal(await exportButton(format).isEnabled(), canExport3D, format + ' availability')
+    }
+    assert.ok(await exportButton('JSON').isEnabled(), 'JSON stays available')
+  }
+  await click('Экспорт')
+  await checkExportAvailability(false)
+  await exportDialog.getByRole('button', { name: 'Закрыть' }).click()
+  const renamed = 'Проверка имени проекта'
+  await page.getByTitle('Переименовать проект').click()
+  const nameDialog = page.getByRole('dialog', { name: 'Название проекта' })
+  await nameDialog.getByLabel('Название').fill(renamed)
+  await nameDialog.getByRole('button', { name: 'Сохранить' }).click()
+  assert.equal((await rpc('get_project')).name, renamed)
+
   await key('p')
   await click('Круг')
   await set('Диаметр', 30)
@@ -95,7 +133,31 @@ try {
   await addPoint([300, 300, 0])
   await key('Enter')
   await page.getByTitle('Предыдущий узел').click()
-  const base = await rpc('get_project')
+  let base = await rpc('get_project')
+  // The path inspector commits topology edits once and restores the original path on undo.
+  await click('Вставить узел после')
+  assert.equal((await rpc('get_project')).parts[0].pts.length, 4)
+  await click('Разделить в узле')
+  assert.equal((await rpc('get_project')).parts.length, 2)
+  await key('Control+z')
+  assert.equal((await rpc('get_project')).parts.length, 1)
+  await key('Control+z')
+  assert.deepEqual((await rpc('get_project')).parts, base.parts)
+  await page.locator('.tree-list').getByText(base.parts[0].name, { exact: true }).click()
+  await page.locator('.node-chip').nth(1).click()
+  await click('Замкнуть контур')
+  assert.equal((await rpc('get_project')).parts[0].closed, true)
+  await click('Разомкнуть в узле')
+  assert.ok(!(await rpc('get_project')).parts[0].closed)
+  await key('Control+z')
+  await key('Control+z')
+  assert.deepEqual((await rpc('get_project')).parts, base.parts)
+  await page.locator('.tree-list').getByText(base.parts[0].name, { exact: true }).click()
+  await page.locator('.node-chip').nth(1).click()
+  await click('Экспорт')
+  await checkExportAvailability(true)
+  await exportDialog.getByRole('button', { name: 'Закрыть' }).click()
+  base = await rpc('get_project')
   const baseline = await history(base.id)
   const before = await writes()
   const target = { id: base.parts[0].id, nodeIndex: 1 }
@@ -114,9 +176,9 @@ try {
     await assert.rejects(() => rpc(name, args), /предварительное изменение/)
   }
   await click('Экспорт')
-  assert.ok(await page.getByRole('button', { name: /GLB/ }).isDisabled())
+  await checkExportAvailability(false)
   const download = page.waitForEvent('download')
-  await click('JSON')
+  await exportButton('JSON').click()
   const copy = JSON.parse(await readFile(await (await download).path(), 'utf8'))
   assert.deepEqual(copy.parts, base.parts)
   assert.equal(copy.date, base.date)
@@ -219,7 +281,7 @@ try {
   assert.equal((await published()).items[0].params.length, 450)
   assert.deepEqual(errors, [])
   console.log(
-    'Editor transactions OK: corner reload/cancel/apply, slider cancel/finalize, MCP read/write isolation, export, undo/redo, template publish.',
+    'Editor transactions OK: path insert/split/close/open and undo, corner reload/cancel/apply, slider cancel/finalize, MCP read/write isolation, export, undo/redo, template publish.',
   )
 } finally {
   await browser?.close()

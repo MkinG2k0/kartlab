@@ -1,0 +1,46 @@
+import { useEffect } from 'react'
+import { dispatchEditorShortcut, type EditorKey } from './editorShortcuts'
+
+function targetKind(target: EventTarget | null): EditorKey['target'] {
+  if (target instanceof HTMLInputElement)
+    return target.type === 'range' ? 'range' : 'input'
+  if (target instanceof HTMLSelectElement) return 'select'
+  if (target instanceof HTMLButtonElement) return 'button'
+  if (target instanceof HTMLTextAreaElement) return 'textarea'
+  return 'other'
+}
+
+type State = Parameters<typeof dispatchEditorShortcut>[1]
+type Actions = Omit<
+  Parameters<typeof dispatchEditorShortcut>[2],
+  'handleViewportKey'
+> & {
+  handleViewportKey: (event: KeyboardEvent) => boolean
+}
+
+export function useEditorShortcuts(state: State, actions: Actions) {
+  // Like the original listener, capture this render's selection, mode and callbacks.
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      const handled = dispatchEditorShortcut(
+        {
+          code: event.code,
+          key: event.key,
+          command: event.ctrlKey || event.metaKey,
+          shift: event.shiftKey,
+          alt: event.altKey,
+          repeat: event.repeat,
+          target: targetKind(event.target),
+        },
+        state,
+        {
+          ...actions,
+          handleViewportKey: () => actions.handleViewportKey(event),
+        },
+      )
+      if (handled) event.preventDefault()
+    }
+    window.addEventListener('keydown', keydown)
+    return () => window.removeEventListener('keydown', keydown)
+  })
+}

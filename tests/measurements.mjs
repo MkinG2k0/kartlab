@@ -161,6 +161,17 @@ try {
   }))
   assert.notDeepEqual(afterDragLabelPos, beforeDragLabelPos)
 
+  // Editing a saved dimension updates its offset; choosing another plane clears that offset.
+  await saved.nth(1).locator('.tree-measure-select').click()
+  const offsetReset = page.getByRole('button', { name: 'Сбросить вынос', exact: true })
+  assert.equal(await offsetReset.count(), 0)
+  await page.getByRole('button', { name: '+20', exact: true }).click()
+  await offsetReset.waitFor()
+  await page.getByRole('group', { name: 'Плоскость размера', exact: true })
+    .getByRole('button', { name: 'XZ', exact: true }).click()
+  await offsetReset.waitFor({ state: 'detached' })
+  assert.equal(await saved.nth(1).locator('.measure-plane-badge').innerText(), 'XZ')
+
   await page.getByRole('button', { name: 'Снять замер «Тестовая труба»' }).click()
   await saved.nth(1).waitFor({ state: 'detached' })
   assert.equal(await saved.count(), 1)

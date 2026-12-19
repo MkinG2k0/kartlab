@@ -166,9 +166,23 @@ try {
     await warnings.allTextContents(),
     angle.diagnostics.map((d) => formatChainDiagnostic(d)),
   )
+  // Unbinding a center must reveal its XYZ fields; rebinding it must restore diagnostics.
+  const secondMate = page.getByLabel('Привязка · Центр 2')
+  const secondId = await secondMate.inputValue()
+  assert.equal(secondId, angular.b.id)
+  await secondMate.selectOption('')
+  await page.getByRole('group', { name: 'Центр 2', exact: true }).getByLabel('X', { exact: true }).waitFor()
+  await warnings.first().waitFor({ state: 'hidden' })
+  await secondMate.selectOption(secondId)
+  await warnings.first().waitFor()
+  assert.deepEqual(await warnings.evaluateAll(items => items.map(item => item.dataset.code)), ['axis-angle'])
+  const manual = page.getByRole('button', { name: /^Задать .* зв\./ })
+  await manual.click()
+  await page.getByRole('button', { name: 'Вернуть автоподбор длины' }).click()
+  await manual.waitFor()
   assert.deepEqual(errors, [], 'Editor must not produce runtime errors')
   console.log(
-    'Chain diagnostics: independent axes, plane offset, rigid transforms, legacy warnings and editor/MCP parity passed',
+    'Chain diagnostics: independent axes, plane offset, rigid transforms, legacy warnings, editor/MCP parity, re-binding and manual length passed',
   )
 } finally {
   await browser?.close()
