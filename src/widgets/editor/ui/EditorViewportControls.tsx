@@ -1,5 +1,5 @@
 import { Box, Eye, EyeOff, Focus, Grid2X2 } from 'lucide-react'
-import { planes, type Plane } from '@/shared/lib/viewport'
+import { planes, type CameraView } from '@/shared/lib/viewport'
 import type { Settings } from '../lib/view'
 import { EditorMeasurementViewSettings } from './EditorToolbarSettings'
 
@@ -7,8 +7,9 @@ type ViewSettings = Pick<Settings, 'plane' | 'height' | 'grid'>
 
 type Props = {
   settings: ViewSettings
-  axisSettings: (change: Partial<ViewSettings>) => void
-  orient: (plane: Plane | '3D') => void
+  cameraView: CameraView
+  axisSettings: (change: Partial<Pick<ViewSettings, 'grid' | 'height'>>) => void
+  orient: (view: CameraView) => void
   frameSelection: () => void
   showMeasurementSettings: boolean
   objectVisibility?: { hidden: boolean; disabled: boolean; toggle: () => void }
@@ -16,6 +17,7 @@ type Props = {
 
 export function EditorViewportControls({
   settings,
+  cameraView,
   axisSettings,
   orient,
   frameSelection,
@@ -25,18 +27,21 @@ export function EditorViewportControls({
   return (
     <div className="stage-top">
       <div className="view-buttons">
-        <button title="Изометрия" onClick={() => orient('3D')}>
+        <button
+          className={cameraView === '3D' ? 'enabled' : ''}
+          aria-pressed={cameraView === '3D'}
+          title="Изометрия"
+          onClick={() => orient('3D')}
+        >
           <Box /> 3D
         </button>
         {planes.map((pl, i) => (
           <button
             key={pl}
-            className={settings.plane === pl ? 'enabled' : ''}
+            className={cameraView === pl ? 'enabled' : ''}
+            aria-pressed={cameraView === pl}
             title={['Сверху', 'Спереди', 'Справа'][i]}
-            onClick={() => {
-              axisSettings({ plane: pl, height: 0 })
-              orient(pl)
-            }}
+            onClick={() => orient(pl)}
           >
             {pl}
           </button>
