@@ -66,3 +66,5 @@ export {
 } from './catalog/sceneObjects'
 
 export { plateHoleSlots, readPlateHoles } from './catalog/plateHoles'
+
+export { createAssemblyPresets } from './catalog/assemblyPresets'
