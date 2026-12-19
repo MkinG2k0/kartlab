@@ -1,3 +1,5 @@
+import { assembleBeam } from './assembleBeam'
+
 /** Linear, small-displacement Euler–Bernoulli beam model. N, mm, rad internally. */
 export type Vec3 = readonly [number, number, number]
 export type FrameNode = { id: string; position: Vec3 }
@@ -5,7 +7,7 @@ export type FrameSection =
   | { kind: 'rect'; width: number; height: number; wall: number }
   | { kind: 'round'; diameter: number; wall: number }
 /** The projection of up defines the local height (z) direction. */
-export type FrameBeam = { id: string; from: string; to: string; section: FrameSection; up?: Vec3 }
+export type FrameBeam = { id: string; from: string; to: string; section: FrameSection; up?: Vec3; ends?: readonly [Vec3, Vec3] }
 export type FrameStiffnessInput = {
   nodes: readonly FrameNode[]
   beams: readonly FrameBeam[]
@@ -23,6 +25,7 @@ export type FrameStiffnessResult =
     twistDeg: number
     stiffnessNmPerDeg: number
     displacements: Record<string, Vec3>
+    rotations: Record<string, Vec3>
   }
   | { ok: false; error: string }
 
@@ -121,32 +124,6 @@ function localStiffness(section: SectionProps, length: number, e: number, g: num
   return result
 }
 
-function assemble(
-  system: Float64Array,
-  size: number,
-  indices: readonly number[],
-  axes: readonly [Vec3, Vec3, Vec3],
-  local: Float64Array,
-) {
-  // A local displacement is Q times the global displacement. Assemble Qᵀ K Q.
-  for (let i = 0; i < 12; i++) {
-    if (indices[i] < 0) continue
-    const row = indices[i] * size
-    const shiftI = i - i % 3
-    for (let j = 0; j < 12; j++) {
-      if (indices[j] < 0 || indices[j] > indices[i]) continue
-      const shiftJ = j - j % 3
-      let kij = 0
-      for (let a = 0; a < 3; a++) {
-        for (let b = 0; b < 3; b++) {
-          kij += axes[a][i % 3] * local[(shiftI + a) * 12 + shiftJ + b] * axes[b][j % 3]
-        }
-      }
-      system[row + indices[j]] += kij
-    }
-  }
-}
-
 /** Diagonal scaling equilibrates translation and rotation before detecting a weak pivot. */
 function solve(system: Float64Array, rhs: Float64Array): Float64Array | undefined {
   const n = rhs.length
@@ -237,7 +214,9 @@ export function solveFrameStiffness(input: FrameStiffnessInput): FrameStiffnessR
       return failure('Участок рамы имеет повторяющийся идентификатор или неверные узлы.')
     }
     beamIds.add(beam.id)
-    const delta = sub(b.position, a.position)
+    const [from, to] = beam.ends ?? [a.position, b.position]
+    if (!finiteVec(from) || !finiteVec(to)) return failure('Недопустимые координаты участка рамы.')
+    const delta = sub(to, from)
     const spanLength = norm(delta)
     const section = sectionProps(beam.section)
     const axes = spanLength >= MIN_LENGTH ? beamAxes(delta, beam.up) : undefined
@@ -246,7 +225,8 @@ export function solveFrameStiffness(input: FrameStiffnessInput): FrameStiffnessR
     }
     a.adjacent.add(beam.to)
     b.adjacent.add(beam.from)
-    assemble(system, free, [...a.dofs, ...b.dofs], axes, localStiffness(section, spanLength, e, g))
+    assembleBeam(system, free, [...a.dofs, ...b.dofs], axes, localStiffness(section, spanLength, e, g),
+      [sub(from, a.position), sub(to, b.position)])
   }
   const reached = new Set([rear[0]])
   for (const id of reached) {
@@ -270,10 +250,12 @@ export function solveFrameStiffness(input: FrameStiffnessInput): FrameStiffnessR
   }
 
   const displacements: Record<string, Vec3> = Object.create(null)
+  const rotations: Record<string, Vec3> = Object.create(null)
   for (const [id, { dofs }] of nodesById) {
     const read = (dof: number) => dof < 0 ? 0 : solution[dof]
     const [dx, dy, dz, rx, ry, rz] = dofs.map(read)
     displacements[id] = [dx, dy, dz]
+    rotations[id] = [rx, ry, rz]
     if (Math.hypot(rx, ry, rz) > MAX_LINEAR_ROTATION_RAD) {
       return failure('Для линейной модели деформация слишком велика. Уменьшите нагрузку и повторите расчёт.')
     }
@@ -281,5 +263,5 @@ export function solveFrameStiffness(input: FrameStiffnessInput): FrameStiffnessR
   if (twistRad > MAX_LINEAR_ROTATION_RAD) {
     return failure('Угол слишком велик для линейной модели. Уменьшите нагрузку.')
   }
-  return { ok: true, torqueNm, twistDeg, stiffnessNmPerDeg, displacements }
+  return { ok: true, torqueNm, twistDeg, stiffnessNmPerDeg, displacements, rotations }
 }

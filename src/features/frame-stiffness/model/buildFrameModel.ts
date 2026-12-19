@@ -1,12 +1,13 @@
 import { Quaternion } from 'three'
 import { segments, sideAxes, validPart, vec, xyz, type Part, type Project } from '@/entities/project'
 import { projectContinuousMirrors } from '@/entities/project/geometry'
-import type { FrameBeam, FrameNode, FrameSection } from './solveFrameStiffness'
+import { autoFrameJoints } from './autoFrameJoints'
+import { MAX_STIFFNESS_BEAMS, type FrameBeam, type FrameNode, type FrameSection } from './solveFrameStiffness'
 
 export type DisconnectedPart = { id: string; name: string; beamIds: string[] }
 
 export type FrameModel =
-  | { ok: true; nodes: FrameNode[]; beams: FrameBeam[]; nodeLabels: Record<string, string>; warnings: string[]; disconnectedParts: DisconnectedPart[] }
+  | { ok: true; nodes: FrameNode[]; beams: FrameBeam[]; nodeLabels: Record<string, string>; warnings: string[]; disconnectedParts: DisconnectedPart[]; autoJointCount: number }
   | { ok: false; error: string; warnings: string[] }
 
 const COINCIDENT_MM = 1e-6
@@ -41,7 +42,7 @@ class Components {
   }
 }
 
-export function buildFrameModel(project: Project): FrameModel {
+export function buildFrameModel(project: Project, autoJoin = true): FrameModel {
   // Presentation settings must not change the structural model.
   const parts = project.parts.filter((part) => !part.route)
   const warnings: string[] = []
@@ -111,7 +112,6 @@ export function buildFrameModel(project: Project): FrameModel {
     id, names.length > 2 ? `${names.slice(0, 2).join(' / ')} и ещё ${names.length - 2}` : names.join(' / '),
   ]))
 
-  const connectivity = new Components()
   const beams: FrameBeam[] = []
   const spansByPart: DisconnectedPart[] = []
   for (const part of parts) {
@@ -132,7 +132,6 @@ export function buildFrameModel(project: Project): FrameModel {
       const id = anchorId(part.id, i)
       beams.push({ id, from, to, section, up: xyz(up) })
       beamIds.push(id)
-      connectivity.join(from, to)
     }
     spansByPart.push({ id: part.id, name: part.name || part.id, beamIds })
     // A non-planar closed sweep can distribute its end-frame mismatch along each span.
@@ -144,7 +143,13 @@ export function buildFrameModel(project: Project): FrameModel {
       }
     }
   }
-  const beamComponents = new Map(beams.map((beam) => [beam.id, connectivity.root(beam.from)]))
+  const useAutoJoints = autoJoin && beams.length <= MAX_STIFFNESS_BEAMS
+  if (autoJoin && !useAutoJoints) warnings.push('Автостыки пропущены: слишком много участков для расчёта.')
+  const mesh = useAutoJoints ? autoFrameJoints(nodes, beams, nodeLabels, spansByPart)
+    : { nodes, beams, sources: spansByPart, jointCount: 0 }
+  const connectivity = new Components()
+  for (const { from, to } of mesh.beams) connectivity.join(from, to)
+  const beamComponents = new Map(mesh.beams.map((beam) => [beam.id, connectivity.root(beam.from)]))
   const componentSizes = new Map<string, number>()
   for (const root of beamComponents.values()) componentSizes.set(root, (componentSizes.get(root) ?? 0) + 1)
   const islands = componentSizes.size
@@ -152,11 +157,13 @@ export function buildFrameModel(project: Project): FrameModel {
   if (islands > 1) {
     // When the two biggest groups are tied, there is no unambiguous main frame.
     const [main, second] = [...componentSizes].sort((a, b) => b[1] - a[1])
-    disconnectedParts = main[1] === second[1] ? spansByPart
-      : spansByPart.filter((part) => beamComponents.get(part.beamIds[0]) !== main[0])
+    disconnectedParts = main[1] === second[1] ? mesh.sources
+      : mesh.sources.filter((part) => beamComponents.get(part.beamIds[0]) !== main[0])
     warnings.push(
-      `Несвязанных групп профилей: ${islands}. Для расчёта соедините нужные узлы командой «Привязать точки» в редакторе. Пересечения сами по себе не считаются сваркой.`,
+      `Несвязанных групп профилей: ${islands}. Для расчёта соедините нужные узлы командой «Привязать точки» в редакторе. ${useAutoJoints ? 'Трубы с зазором или пересечением только на экране остаются раздельными.' : 'Использованы только заданные связи.'}`,
     )
   }
-  return { ok: true, nodes, beams, nodeLabels, warnings, disconnectedParts }
+  return {
+    ok: true, nodes: mesh.nodes, beams: mesh.beams, nodeLabels, warnings, disconnectedParts, autoJointCount: mesh.jointCount,
+  }
 }
