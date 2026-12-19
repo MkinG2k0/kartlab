@@ -7,6 +7,7 @@ import type { McpStatusInfo } from '@/shared/api/mcp/mcpStatus'
 
 type Props = {
   projectName: string
+  iconsOnly: boolean
   template?: { show: boolean; toggle: () => void }
   failed: boolean
   back: () => void
@@ -39,7 +40,7 @@ type Props = {
 }
 
 export function EditorHeader({
-  projectName, template, failed, back, rename, mcpStatus, mcpLogCount, onOpenMcp, left,
+  projectName, iconsOnly, template, failed, back, rename, mcpStatus, mcpLogCount, onOpenMcp, left,
   toggleList, history, measureMode, toggleMeasurements, assemblyOpen, assemblySummary,
   openAssembly, inspectOpen, openInspect, showKeys, showHelp, openReport, openExport,
 }: Props) {
@@ -126,8 +127,16 @@ export function EditorHeader({
           <CircleHelp />
         </button>
         {!template && (
-          <button type="button" className={'btn' + (measureMode ? ' primary' : '')} aria-label="Замеры" aria-pressed={Boolean(measureMode)} onClick={toggleMeasurements}>
-            <Ruler /> <span className="measure-mode-label">Замеры</span>
+          <button
+            type="button"
+            className={'btn' + (measureMode ? ' primary' : '')}
+            title="Замеры"
+            aria-label="Замеры"
+            aria-pressed={measureMode}
+            onClick={toggleMeasurements}
+          >
+            <Ruler />
+            {!iconsOnly && <span className="measure-mode-label">Замеры</span>}
           </button>
         )}
         <button
@@ -139,7 +148,7 @@ export function EditorHeader({
           onClick={openAssembly}
         >
           <ListChecks />
-          Сборка
+          {!iconsOnly && <span>Сборка</span>}
           {assemblySummary.done > 0 && assemblySummary.total > 0 && (
             <span className="asm-btn-badge">
               {assemblySummary.done}/{assemblySummary.total}
@@ -155,15 +164,23 @@ export function EditorHeader({
           onClick={openInspect}
         >
           <ScanEye />
-          Инспекция
+          {!iconsOnly && <span>Инспекция</span>}
         </button>
-        {openReport && <button className="btn" onClick={openReport} title="Отчёт по материалу и резке">
-          <FileText />
-          Отчёт
-        </button>}
-        <button className="btn primary" onClick={openExport}>
+        {openReport && (
+          <button
+            type="button"
+            className="btn"
+            aria-label="Отчёт"
+            title="Отчёт по материалу и резке"
+            onClick={openReport}
+          >
+            <FileText />
+            {!iconsOnly && <span>Отчёт</span>}
+          </button>
+        )}
+        <button type="button" className="btn primary" aria-label="Экспорт" title="Экспорт" onClick={openExport}>
           <Download />
-          Экспорт
+          {!iconsOnly && <span>Экспорт</span>}
         </button>
       </div>
     </header>
