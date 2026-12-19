@@ -4,14 +4,29 @@ import { axes, normal, planes, type Plane } from '@/shared/lib/viewport'
 
 type Props = {
   plane?: Plane
+  referenceIndex?: number
   start: (plane: Plane) => void
   cancel: () => void
 }
 
-export function NodeAlignmentControl({ plane, start, cancel }: Props) {
+export function NodeAlignmentControl({ plane, start, cancel, referenceIndex }: Props) {
   const [choosing, setChoosing] = useState(false)
   const choicesId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
+  if (referenceIndex !== undefined) {
+    return (
+      <div className="mb-2 mt-2">
+        <p>Выровнять выбранные узлы · опорный узел {referenceIndex + 1}</p>
+        <div className="switch wide" role="group" aria-label="Выровнять выбранные узлы по оси">
+          {(['X', 'Y', 'Z'] as const).map((axis) => (
+            <button type="button" key={axis} onClick={() => start(planes.find((p) => axes[normal(p)] === axis)!)}>
+              {axis}
+            </button>
+          ))}
+        </div>
+      </div>
+    )
+  }
   if (plane) {
     return (
       <div className="mt-2 flex items-center justify-between gap-2">
