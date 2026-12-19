@@ -46,12 +46,25 @@ function recoverCustomObjects() {
 }
 export async function initialize(): Promise<Project[]> {
   db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open('kartlab', 2)
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open('kartlab', 4)
+    req.onupgradeneeded = (ev) => {
       const idb = req.result
       if (!idb.objectStoreNames.contains('projects')) {
         const table = idb.createObjectStore('projects', { keyPath: 'id' })
         templates.forEach((p, i) => table.add({ ...p, star: i === 0, date: Date.now() - i }))
+      } else if (ev.oldVersion < 4) {
+        const table = req.transaction!.objectStore('projects')
+        const getAllReq = table.getAll()
+        getAllReq.onsuccess = () => {
+          const existing = (getAllReq.result ?? []) as Project[]
+          const existingIds = new Set(existing.map((p) => p.id))
+          const existingNames = new Set(existing.map((p) => p.name))
+          templates.forEach((tpl, i) => {
+            if (!existingIds.has(tpl.id) && !existingNames.has(tpl.name)) {
+              table.add({ ...tpl, star: false, date: Date.now() - i })
+            }
+          })
+        }
       }
       if (!idb.objectStoreNames.contains('custom_objects')) {
         idb.createObjectStore('custom_objects', { keyPath: 'id' })

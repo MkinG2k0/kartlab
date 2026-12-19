@@ -25,7 +25,7 @@ import { Matrix4, Quaternion, Vector3 } from 'three'
 import { type Part, type Coord, type SceneObject, sideAxes, vec, xyz, segments, partLength } from './model'
 import { cornerCutPlane } from './pen'
 import { chainPath, sprocketProfile, axleProfile, driveError } from './drive'
-import { lowerEye, steeringTip, wishboneStaticPose, type MovingGroup } from './suspension'
+import { lowerEye, steeringTip, wishboneKnuckleDims, wishboneStaticPose, type MovingGroup } from './suspension'
 import { armMountDepth, pivotBushingMateMetrics, pivotBushingMetrics, rearSwingarmLayout } from './assemblies'
 import { normalizeObjectParams } from './sceneObjects'
 import { customObjectJointRules, evaluateCustomObject, getCustomObjectDef } from './customObjects'
@@ -780,28 +780,29 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
         const mat = staticPose?.[group]
         solids.push(mat ? transformCad(shape, mat) : shape)
       }
-      const addCadPivotMount = (cz: number, sleeveLen: number, sleeveR: number) => {
+      const upperBaseY = mode === 2 ? sign * (p.upperMountOffsetY ?? 0) : 0
+      const addCadPivotMount = (cy: number, cz: number, sleeveLen: number, sleeveR: number, upper: boolean) => {
         if (p.frameMounts < 1) return
         const tabThick = 5
         const halfH = Math.max(14, sleeveR * 1.12)
-        const depth = armMountDepth(p, mode === 1 || cz > 0)
+        const depth = armMountDepth(p, upper)
         const innerSpan = sleeveLen + 6
         const earOffX = innerSpan / 2 + tabThick / 2
         const earLenY = depth + halfH
-        const earMidY = -sign * (depth - halfH) * 0.5
+        const earMidY = cy - sign * (depth - halfH) * 0.5
         for (const sx of [-1, 1]) {
           solids.push(makeBaseBox(tabThick, earLenY, halfH * 2).translate(sx * earOffX, earMidY, cz - halfH))
         }
         if (p.frameMounts >= 2) {
           solids.push(
-            makeBaseBox(innerSpan + tabThick * 2, 6, halfH * 2).translate(0, -sign * (depth + 3), cz - halfH),
+            makeBaseBox(innerSpan + tabThick * 2, 6, halfH * 2).translate(0, cy - sign * (depth + 3), cz - halfH),
           )
         }
         solids.push(
           makeCylinder(
             Math.max(4, rTube * 0.42),
             innerSpan + tabThick * 2 + 16,
-            [-(innerSpan / 2 + tabThick + 8), 0, cz],
+            [-(innerSpan / 2 + tabThick + 8), cy, cz],
             [1, 0, 0],
           ),
         )
@@ -809,7 +810,7 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
 
       if (mode === 0 || mode === 2) {
         pushMoving('lower', makeCylinder(pivotR, p.pivotWidth, [-p.pivotWidth / 2, 0, 0], [1, 0, 0]))
-        addCadPivotMount(0, p.pivotWidth, pivotR)
+        addCadPivotMount(0, 0, p.pivotWidth, pivotR, false)
         for (const sx of [-1, 1]) {
           pushMoving('lower', cylBetween([sx * xAttach, 0, 0], [sx * xOuter, sign * p.reach, 0], rTube))
         }
@@ -834,21 +835,22 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
         const uReach = p.upperReach
         const rUp = rTube * 0.9
         const upOuterW = outerW * 0.92
-        pushMoving('upper', makeCylinder(pivotR * 0.92, p.pivotWidth, [-p.pivotWidth / 2, 0, zUp], [1, 0, 0]))
-        addCadPivotMount(zUp, p.pivotWidth, pivotR * 0.92)
+        pushMoving('upper', makeCylinder(pivotR * 0.92, p.pivotWidth, [-p.pivotWidth / 2, upperBaseY, zUp], [1, 0, 0]))
+        addCadPivotMount(upperBaseY, zUp, p.pivotWidth, pivotR * 0.92, true)
         for (const sx of [-1, 1]) {
-          const elbow: Coord = [sx * xAttach * 0.72, sign * (uReach * 0.56), zUp]
-          const tip: Coord = [sx * upOuterW * 0.44, sign * uReach, zUp]
-          pushMoving('upper', cylBetween([sx * xAttach, 0, zUp], elbow, rUp))
+          const elbow: Coord = [sx * xAttach * 0.72, upperBaseY + sign * (uReach * 0.56), zUp]
+          const tip: Coord = [sx * upOuterW * 0.44, upperBaseY + sign * uReach, zUp]
+          pushMoving('upper', cylBetween([sx * xAttach, upperBaseY, zUp], elbow, rUp))
           pushMoving('upper', cylBetween(elbow, tip, rUp))
         }
-        pushMoving('upper', makeCylinder(outerR * 0.92, upOuterW, [-upOuterW / 2, sign * uReach, zUp], [1, 0, 0]))
+        pushMoving('upper', makeCylinder(outerR * 0.92, upOuterW, [-upOuterW / 2, upperBaseY + sign * uReach, zUp], [1, 0, 0]))
       }
 
       if (mode === 2 && p.withHub >= 1) {
+        const { kH, kDY } = wishboneKnuckleDims(p)
         const lowY = sign * p.reach
-        const upY = sign * p.upperReach
-        const zUp = p.armSpacing
+        const upY = lowY + sign * kDY
+        const zUp = kH
         const spineR = Math.max(10, rTube * 0.58)
         const spineLow: Coord = [0, lowY + sign * (outerR + 4), 0]
         const spineUp: Coord = [0, upY + sign * (outerR + 4), zUp]

@@ -287,7 +287,16 @@ export function validateObjectParams(
   }
   const entry = getCatalogEntry(type)
   for (const field of entry.fields) {
-    const val = params[field.key]
+    const raw = params[field.key]
+    const val =
+      raw === undefined &&
+      type === 'a_arm' &&
+      (field.key === 'upperMountDepth' ||
+        field.key === 'upperMountOffsetY' ||
+        field.key === 'knuckleHeight' ||
+        field.key === 'knuckleDeltaY')
+        ? (entry.defaults[field.key] ?? 0)
+        : raw
     if (typeof val !== 'number' || !Number.isFinite(val)) {
       return `Укажите корректное число для поля «${field.label}»`
     }
@@ -414,16 +423,21 @@ export function sliderBounds(
     if (k === 'holeDiameter') max = Math.min(max, Math.max(field.min, Math.floor(minSide - 6)))
     else if (k === 'width' || k === 'height') min = Math.max(min, Math.ceil(params.holeDiameter + 6))
   } else if (type === 'a_arm') {
+    const upperOff = params.mode === 2 ? params.upperMountOffsetY ?? 0 : 0
+    const rigidKnuckle = (params.knuckleHeight ?? 0) > 0
     if (k === 'shockOffset') max = Math.min(max, Math.max(0, Math.floor(params.reach - params.tubeDiameter * 1.5)))
     else if (k === 'reach') {
       min = Math.max(min, Math.ceil(params.shockOffset > 0 ? params.shockOffset + params.tubeDiameter * 1.5 : 80))
-      if (params.mode === 2) {
-        min = Math.max(min, Math.ceil(params.upperReach - params.armSpacing * 1.2))
-        max = Math.min(max, Math.floor(params.upperReach + params.armSpacing * 1.2))
+      if (params.mode === 2 && !rigidKnuckle) {
+        min = Math.max(min, Math.ceil(params.upperReach + upperOff - params.armSpacing * 1.2))
+        max = Math.min(max, Math.floor(params.upperReach + upperOff + params.armSpacing * 1.2))
       }
-    } else if (k === 'upperReach' && params.mode === 2) {
-      min = Math.max(min, Math.ceil(params.reach - params.armSpacing * 1.2))
-      max = Math.min(max, Math.floor(params.reach + params.armSpacing * 1.2))
+    } else if (k === 'upperReach' && params.mode === 2 && !rigidKnuckle) {
+      min = Math.max(min, Math.ceil(params.reach - upperOff - params.armSpacing * 1.2))
+      max = Math.min(max, Math.floor(params.reach - upperOff + params.armSpacing * 1.2))
+    } else if (k === 'upperMountOffsetY' && params.mode === 2 && !rigidKnuckle) {
+      min = Math.max(min, Math.ceil(params.reach - params.upperReach - params.armSpacing * 1.2))
+      max = Math.min(max, Math.floor(params.reach - params.upperReach + params.armSpacing * 1.2))
     } else if (k === 'armAngle' && params.mode === 2) {
       let maxA = 0
       for (let d = 1; d <= max; d++) {

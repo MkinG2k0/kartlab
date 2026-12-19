@@ -20,10 +20,20 @@ export function snapGroup(label: string): MovingGroup | undefined {
   }
 }
 
+export function wishboneKnuckleDims(p: Record<string, number>): { kH: number; kDY: number } {
+  const upperOffsetY = p.upperMountOffsetY ?? 0
+  if ((p.knuckleHeight ?? 0) > 0) {
+    return { kH: p.knuckleHeight, kDY: p.knuckleDeltaY ?? 0 }
+  }
+  return { kH: p.armSpacing, kDY: p.upperReach + upperOffsetY - p.reach }
+}
+
 export function steeringTip(p: Record<string, number>) {
   const sign = p.side === 1 ? -1 : 1
-  const y = p.reach * 0.64 + p.upperReach * 0.36 + p.tubeDiameter * 0.59 + 4
-  return new Vector3(68, sign * (y - 16), p.armSpacing * 0.36)
+  const { kH, kDY } = wishboneKnuckleDims(p)
+  const upperY = p.reach + kDY
+  const y = p.reach * 0.64 + upperY * 0.36 + p.tubeDiameter * 0.59 + 4
+  return new Vector3(68, sign * (y - 16), kH * 0.36)
 }
 
 export function lowerEye(p: Record<string, number>) {
@@ -74,9 +84,11 @@ export function wishbonePoseAt(
 ): { lower: Matrix4; upper: Matrix4; upright: Matrix4 } | undefined {
   const sign = p.side === 1 ? -1 : 1
   const length = p.mode === 1 ? p.upperReach : p.reach
-  const top = new Vector3(0, 0, p.armSpacing)
+  const upperOffsetY = p.upperMountOffsetY ?? 0
+  const { kH, kDY } = wishboneKnuckleDims(p)
+  const top = new Vector3(0, sign * upperOffsetY, p.armSpacing)
   const bottomPin = new Vector3(0, sign * length, 0)
-  const spine = new Vector3(0, sign * (p.upperReach - length), p.armSpacing)
+  const spine = new Vector3(0, sign * kDY, kH)
   const tip = steeringTip(p)
   const lower = new Matrix4().makeRotationX(sign * angle)
   if (p.mode !== 2) return { lower, upper: lower.clone(), upright: lower.clone() }
@@ -91,7 +103,7 @@ export function wishbonePoseAt(
   dir.divideScalar(dist)
   const normal = new Vector3(0, -dir.z * sign, dir.y * sign)
   const up = top.clone().addScaledVector(dir, along).addScaledVector(normal, Math.sqrt(Math.max(0, h2)))
-  const upper = around(xAxis, Math.atan2(up.z - top.z, sign * up.y) * sign, top)
+  const upper = around(xAxis, Math.atan2(up.z - top.z, sign * (up.y - top.y)) * sign, top)
   const nextSpine = up.sub(low)
   const camber = Math.atan2(spine.clone().cross(nextSpine).x, spine.dot(nextSpine))
   const upright = around(xAxis, camber, bottomPin)
@@ -102,7 +114,7 @@ export function wishbonePoseAt(
 
 export function wishboneStaticPose(p: Record<string, number>): Pose | undefined {
   const angle = ((p.armAngle ?? 0) * Math.PI) / 180
-  if (Math.abs(angle) < 1e-7) return undefined
+  if (!((p.knuckleHeight ?? 0) > 0) && Math.abs(angle) < 1e-7) return undefined
   return wishbonePoseAt(p, angle)
 }
 

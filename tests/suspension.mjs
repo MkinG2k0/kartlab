@@ -192,6 +192,191 @@ try {
   assert.equal(validateObjectParams('a_arm', { ...extremeParams, armAngle: angleBounds.min }), null)
   assert.match(validateObjectParams('a_arm', { ...extremeParams, armAngle: angleBounds.min - 1 }) ?? '', /Угол рычагов недостижим/)
 
+  // Parametric node handles for a_arm: YZ-only (no X axis), independent base/pivot dragging & View integration
+  const { objectHasNodeHandles, objectNodeHandles, applyObjectNodeDrag, projectDeltaOntoHandle } =
+    await server.ssrLoadModule('/src/objectHandles.ts')
+  for (const side of [0, 1]) {
+    const sign = side === 1 ? -1 : 1
+    const baseArm = createSceneObject('a_arm', [], {
+      pos: [-920, sign * 125, 315],
+      params: {
+        mode: 2, side, reach: 240, upperReach: 220, pivotWidth: 160, armSpacing: 100,
+        armAngle: -15, tubeDiameter: 25, shockOffset: 120, withHub: 1, hubLength: 60,
+        frameMounts: 2, mountDepth: 30, upperMountDepth: 0, upperMountOffsetY: 0,
+      },
+    })
+    assert.equal(objectHasNodeHandles(baseArm), true)
+    const handles = objectNodeHandles(baseArm)
+    assert.ok(handles.length >= 6)
+    for (const h of handles) {
+      assert.ok(h.axes.length >= 1 && h.axes.length <= 2)
+      for (const a of h.axes) {
+        assert.ok(Math.abs(a.x) < 1e-6, `Expected no X axis on ${h.label}, got ${a.x}`)
+      }
+      const xOnly = projectDeltaOntoHandle(h, new Vector3(42, 0, 0))
+      close(xOnly.length(), 0)
+    }
+
+    // 1. Lower weld base & pivot move lower arm + bracket rigidly in Y/Z with ZERO metal stretching
+    const lowerBase0 = snap(baseArm, 'База к раме низ')
+    const upperBase0 = snap(baseArm, 'База к раме верх')
+    const upPivot0 = snap(baseArm, 'Крепление верх')
+    const lowPivot0 = snap(baseArm, 'Крепление низ')
+    const lowBaseDrag = applyObjectNodeDrag(baseArm, 'База к раме низ', new Vector3(0, -sign * 25, 0))
+    assert.ok(lowBaseDrag)
+    close(lowBaseDrag.obj.params.mountDepth, 30)
+    close(lowBaseDrag.obj.params.upperMountDepth, 0)
+    close(lowBaseDrag.obj.params.reach, 240)
+    close(lowBaseDrag.obj.params.upperReach, 220)
+    close(lowBaseDrag.obj.params.armAngle, -15)
+    close(snap(lowBaseDrag.obj, 'База к раме низ').distanceTo(lowerBase0.clone().add(new Vector3(0, -sign * 25, 0))), 0)
+    close(snap(lowBaseDrag.obj, 'Крепление низ').distanceTo(lowPivot0.clone().add(new Vector3(0, -sign * 25, 0))), 0)
+    close(snap(lowBaseDrag.obj, 'База к раме верх').distanceTo(upperBase0), 0)
+    close(snap(lowBaseDrag.obj, 'Крепление верх').distanceTo(upPivot0), 0)
+
+    // 2. Upper weld base & pivot move upper arm + bracket rigidly in Y/Z with ZERO metal stretching
+    const upBaseDrag = applyObjectNodeDrag(baseArm, 'База к раме верх', new Vector3(0, -sign * 20, 0))
+    assert.ok(upBaseDrag)
+    close(upBaseDrag.obj.params.mountDepth, 30)
+    close(upBaseDrag.obj.params.upperMountDepth, 0)
+    close(upBaseDrag.obj.params.reach, 240)
+    close(upBaseDrag.obj.params.upperReach, 220)
+    close(upBaseDrag.obj.params.armAngle, -15)
+    close(snap(upBaseDrag.obj, 'База к раме верх').distanceTo(upperBase0.clone().add(new Vector3(0, -sign * 20, 0))), 0)
+    close(snap(upBaseDrag.obj, 'Крепление верх').distanceTo(upPivot0.clone().add(new Vector3(0, -sign * 20, 0))), 0)
+    close(snap(upBaseDrag.obj, 'База к раме низ').distanceTo(lowerBase0), 0)
+    close(snap(upBaseDrag.obj, 'Крепление низ').distanceTo(lowPivot0), 0)
+
+    // 3. Lower pivot outward along Y -> arm + bracket move rigidly, metal lengths UNCHANGED, upper arm stays fixed
+    const lowPivotDrag = applyObjectNodeDrag(baseArm, 'Крепление низ', new Vector3(0, sign * 20, 0))
+    assert.ok(lowPivotDrag)
+    close(lowPivotDrag.obj.params.mountDepth, 30)
+    close(lowPivotDrag.obj.params.upperMountDepth, 0)
+    close(lowPivotDrag.obj.params.reach, 240)
+    close(lowPivotDrag.obj.params.upperReach, 220)
+    close(lowPivotDrag.obj.params.armAngle, -15)
+    close(snap(lowPivotDrag.obj, 'Крепление низ').distanceTo(lowPivot0.clone().add(new Vector3(0, sign * 20, 0))), 0)
+    close(snap(lowPivotDrag.obj, 'База к раме низ').distanceTo(lowerBase0.clone().add(new Vector3(0, sign * 20, 0))), 0)
+    close(snap(lowPivotDrag.obj, 'Крепление верх').distanceTo(upPivot0), 0)
+    close(snap(lowPivotDrag.obj, 'База к раме верх').distanceTo(upperBase0), 0)
+
+    // 4. Upper pivot outward along Y & up along Z -> upper arm + bracket move rigidly, ALL steel lengths (including knuckle spine!) UNCHANGED, lower stays fixed
+    const upPivotDrag = applyObjectNodeDrag(baseArm, 'Крепление верх', new Vector3(0, sign * 15, 20))
+    assert.ok(upPivotDrag)
+    close(upPivotDrag.obj.params.upperMountOffsetY, 15)
+    close(upPivotDrag.obj.params.armSpacing, 120)
+    close(upPivotDrag.obj.params.upperMountDepth, 0)
+    close(upPivotDrag.obj.params.mountDepth, 30)
+    close(upPivotDrag.obj.params.reach, 240)
+    close(upPivotDrag.obj.params.upperReach, 220)
+    close(upPivotDrag.obj.params.armAngle, -15)
+    close(upPivotDrag.obj.params.knuckleHeight, 100)
+    close(upPivotDrag.obj.params.knuckleDeltaY, -20)
+    close(snap(upPivotDrag.obj, 'Крепление верх').y - upPivot0.y, sign * 15)
+    close(snap(upPivotDrag.obj, 'Крепление верх').z - upPivot0.z, 20)
+    close(snap(upPivotDrag.obj, 'База к раме верх').y - upperBase0.y, sign * 15)
+    close(snap(upPivotDrag.obj, 'Крепление низ').distanceTo(lowPivot0), 0)
+
+    // 4b. Lower pivot dragged DOWN by 40 mm -> armSpacing grows to 140, gold knuckle height stays locked at 100 mm!
+    const lowDownDrag = applyObjectNodeDrag(baseArm, 'Крепление низ', new Vector3(0, 0, -40))
+    assert.ok(lowDownDrag)
+    close(lowDownDrag.obj.params.armSpacing, 140)
+    close(lowDownDrag.obj.params.knuckleHeight, 100)
+    close(lowDownDrag.obj.params.knuckleDeltaY, -20)
+    close(lowDownDrag.obj.params.reach, 240)
+    close(lowDownDrag.obj.params.upperReach, 220)
+    close(lowDownDrag.obj.params.mountDepth, 30)
+    close(snap(lowDownDrag.obj, 'Крепление низ').z, lowPivot0.z - 40)
+    close(snap(lowDownDrag.obj, 'Крепление верх').z, upPivot0.z)
+
+    // 5. Move lower base/pivot up along Z -> lower moves up, upper stays at same Z
+    const lowZDrag = applyObjectNodeDrag(baseArm, 'База к раме низ', new Vector3(0, 0, 15))
+    assert.ok(lowZDrag)
+    close(lowZDrag.obj.params.armSpacing, 85)
+    close(snap(lowZDrag.obj, 'Крепление верх').z, upPivot0.z)
+    close(snap(lowZDrag.obj, 'База к раме низ').z, lowerBase0.z + 15)
+
+    // 6. Move shock ear along lower arm
+    const rad = (-15 * Math.PI) / 180
+    const armDir = new Vector3(0, sign * Math.cos(rad), Math.sin(rad))
+    const shockDrag = applyObjectNodeDrag(baseArm, 'Ухо аморта', armDir.clone().multiplyScalar(25))
+    assert.ok(shockDrag)
+    close(shockDrag.obj.params.shockOffset, 145)
+
+    // 7. Move kingpin outward along Y & upward along Z -> pure rigid 4-bar arc (armAngle only, ZERO steel stretching!)
+    const kpDrag = applyObjectNodeDrag(baseArm, 'Ось кулака', new Vector3(0, sign * 30, 0))
+    assert.ok(kpDrag)
+    close(kpDrag.obj.params.reach, 240)
+    close(kpDrag.obj.params.upperReach, 220)
+    close(kpDrag.obj.params.mountDepth, 30)
+    close(kpDrag.obj.params.hubLength, 60)
+    assert.ok(kpDrag.obj.params.armAngle > baseArm.params.armAngle)
+    const kpZ = applyObjectNodeDrag(baseArm, 'Ось кулака', new Vector3(0, 0, 30))
+    assert.ok(kpZ && kpZ.obj.params.armAngle > baseArm.params.armAngle)
+    close(kpZ.obj.params.reach, 240)
+    close(kpZ.obj.params.upperReach, 220)
+
+    // 8. Move hub along spindle
+    const hubH = handles.find((h) => h.label === 'Ступица 4×110')
+    assert.ok(hubH)
+    const hubDrag = applyObjectNodeDrag(baseArm, 'Ступица 4×110', hubH.axes[0].clone().multiplyScalar(15))
+    assert.ok(hubDrag)
+    close(hubDrag.obj.params.hubLength, 75)
+
+    // 9. Kinematics still holds with non-zero upperMountOffsetY
+    const offsetArm = { ...baseArm, params: { ...baseArm.params, upperMountOffsetY: 20, upperMountDepth: 50 } }
+    assert.equal(validateObjectParams('a_arm', offsetArm.params), null)
+    const hubOff0 = snap(offsetArm, 'Ступица 4×110')
+    for (const bump of [-35, 0, 45]) {
+      const res = solveSuspensionKinematics([offsetArm], [], [], {
+        ...defaultKinematicsConfig(), enabled: true, frontLeft: bump, frontRight: bump, rearLeft: bump, rearRight: bump,
+      })
+      close(snap(res.objects[0], 'Ступица 4×110').z - hubOff0.z, bump)
+      close(snap(res.objects[0], 'База к раме верх').distanceTo(snap(offsetArm, 'База к раме верх')), 0)
+    }
+  }
+
+  // 10. View integration check: dragging a linked base node does NOT drag the whole object or linked bracket
+  const testArm = createSceneObject('a_arm', [], {
+    pos: [-900, 120, 300],
+    params: { mode: 2, side: 0, reach: 220, upperReach: 200, armSpacing: 100, mountDepth: 30, frameMounts: 2, withHub: 1 },
+  })
+  const basePt = snap(testArm, 'База к раме низ')
+  const testBracket = createSceneObject('bracket', [], { pos: basePt.toArray() })
+  const testLinks = [{
+    id: 'lnk-base',
+    a: { kind: 'object', id: testArm.id, node: 'База к раме низ' },
+    b: { kind: 'object', id: testBracket.id, node: 'База сварки' },
+  }]
+  const baseIdx = objectNodeHandles(testArm).findIndex((h) => h.label === 'База к раме низ')
+  let committedObjects
+  const armView = Object.assign(Object.create(View.prototype), {
+    state: {
+      selected: new Set([testArm.id]), parts: [], objects: [testArm, testBracket],
+      plane: 'YZ', snap: false, moveTarget: 'node', active: baseIdx, links: testLinks,
+      status() {}, message() {},
+      edit(_parts, objects) { committedObjects = objects },
+    },
+    motion: {
+      rotate: false, point: baseIdx, delta: new Vector3(), axis: -1,
+      customAxis: new Vector3(0, 1, 0), axisLabel: 'Лок. Y', value: '-20',
+      start: new Vector2(),
+    },
+    pos: new Vector2(), moveGuide: new Group(), snapGuide: new Group(), marker: {},
+    clear() {}, rebuild() {}, screen: (v) => new Vector2(v.y, v.z),
+  })
+  assert.equal(armView.moveAxes().axes.length, 2)
+  assert.ok(armView.moveAxes().axes.every((a) => Math.abs(a.x) < 1e-6))
+  armView.apply()
+  armView.finish()
+  assert.ok(committedObjects)
+  close(committedObjects[0].params.mountDepth, 30)
+  close(committedObjects[0].params.reach, 220)
+  close(committedObjects[0].params.upperReach, 200)
+  close(committedObjects[0].pos[1], 100)
+  close(committedObjects[0].params.upperMountOffsetY, 20)
+  close(new Vector3(...committedObjects[1].pos).distanceTo(new Vector3(...testBracket.pos)), 0)
+
   console.log('Suspension linkage OK')
 } finally {
   await server.close()

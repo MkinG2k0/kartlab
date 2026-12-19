@@ -148,7 +148,7 @@ try {
 
   // 3. Templates & project creation
   const tpls = await callTool('kartlab_list_templates')
-  assert.equal(tpls.templates.length, 3)
+  assert.equal(tpls.templates.length, 4)
   const arachnid = tpls.templates.find((t) => t.name === 'Arachnid 01')
   assert.ok(arachnid && arachnid.partsCount > 10 && arachnid.objectsCount > 10)
 

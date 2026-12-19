@@ -126,6 +126,7 @@ import {
   syncLinkedEndpoints,
   unbindObjectLinks,
 } from './objectLinks'
+import { objectHasNodeHandles, objectNodeHandles } from './objectHandles'
 import {
   analyzeSuspension,
   computeModelBounds,
@@ -992,7 +993,14 @@ export default function Editor({
     single = selected.length === 1 && !selectedObjs.length ? selected[0] : undefined,
     singleObj = selectedObjs.length === 1 && !selected.length ? selectedObjs[0] : undefined
   const current: Profile = selected[0] ?? profile
-  const active = Math.min(node, twoPoint(singleObj) ? 1 : (single?.pts.length ?? 1) - 1)
+  const objHandleCount =
+    singleObj && objectHasNodeHandles(singleObj) ? objectNodeHandles(singleObj, p.parts).length : 0
+  const maxActive = twoPoint(singleObj)
+    ? 1
+    : objHandleCount > 0
+      ? objHandleCount - 1
+      : (single?.pts.length ?? 1) - 1
+  const active = Math.max(0, Math.min(node, Math.max(0, maxActive)))
   const activeNodeSet = useMemo(() => {
     if (!single) return new Set<number>()
     const valid = selectedNodes.filter((i) => i >= 0 && i < single.pts.length)
@@ -5010,6 +5018,28 @@ export default function Editor({
                       )}
                     </>
                   )}
+                  {singleObj && objectHasNodeHandles(singleObj) && (() => {
+                    const objHandles = objectNodeHandles(singleObj, p.parts)
+                    const activeH = moveTarget === 'node' ? objHandles[Math.max(0, Math.min(active, objHandles.length - 1))] : undefined
+                    return (
+                      <>
+                        <i />
+                        <button
+                          className={moveTarget === 'part' ? 'on' : ''}
+                          onClick={() => selectNode(-1)}
+                        >
+                          Объект
+                        </button>
+                        <button
+                          className={moveTarget === 'node' ? 'on' : ''}
+                          onClick={() => selectNode(Math.max(0, Math.min(active, objHandles.length - 1)), true)}
+                          title={activeH?.hint ?? 'Регулировка отдельного узла стрелками без переноса всего объекта'}
+                        >
+                          {activeH ? 'Узел: ' + activeH.shortLabel : 'Узел'}
+                        </button>
+                      </>
+                    )
+                  })()}
                   {hasSelectedPin && (
                     <button
                       className="pin-btn warn"
@@ -5694,6 +5724,36 @@ export default function Editor({
                                 <Crosshair />
                                 Растянуть по 2 точкам…
                               </button>
+                            </section>
+                          )
+                        })()}
+                        {singleObj && objectHasNodeHandles(singleObj) && (() => {
+                          const objHandles = objectNodeHandles(singleObj, p.parts)
+                          const activeH = moveTarget === 'node' ? objHandles[Math.max(0, Math.min(active, objHandles.length - 1))] : undefined
+                          return (
+                            <section>
+                              <h3>Регулируемые узлы</h3>
+                              <div className="plate-quick-seg mb-2" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }} role="group" aria-label="Выбор регулируемого узла">
+                                <button
+                                  type="button"
+                                  className={moveTarget !== 'node' ? 'on' : ''}
+                                  onClick={() => selectNode(-1)}
+                                >
+                                  Весь
+                                </button>
+                                {objHandles.map((h, idx) => (
+                                  <button
+                                    key={h.label}
+                                    type="button"
+                                    className={moveTarget === 'node' && active === idx ? 'on' : ''}
+                                    onClick={() => selectNode(idx, true)}
+                                    title={h.hint}
+                                  >
+                                    {h.shortLabel}
+                                  </button>
+                                ))}
+                              </div>
+                              {activeH?.hint && <small className="param-hint">{activeH.hint}</small>}
                             </section>
                           )
                         })()}

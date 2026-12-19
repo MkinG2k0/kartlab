@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { driveCatalog, driveError, axleProfile, sprocketDisk, centers, chainMesh, sprocketMesh, outerFactor, chainPath } from './drive'
-import { lowerEye, snapGroup, steeringTip, wishbonePoseAt, wishboneStaticPose, type MovingGroup } from './suspension'
+import { lowerEye, snapGroup, steeringTip, wishboneKnuckleDims, wishbonePoseAt, wishboneStaticPose, type MovingGroup } from './suspension'
 import type { AssemblyType, Coord, ObjectCategory, SceneObjectType } from './model'
 import { buildSkidPlateSpecs, SKID_PLATE_DEFAULTS } from './skidPlate'
 
@@ -509,6 +509,10 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
       side: 0,
       frameMounts: 1,
       mountDepth: 26,
+      upperMountDepth: 0,
+      upperMountOffsetY: 0,
+      knuckleHeight: 0,
+      knuckleDeltaY: 0,
     },
     fields: [
       {
@@ -590,11 +594,55 @@ export const ASSEMBLY_CATALOG: ObjectCatalogEntry[] = [
         label: 'Вылет креплений к раме',
         unit: 'мм',
         min: 14,
-        max: 80,
+        max: 200,
         sliderMin: 16,
-        sliderMax: 60,
+        sliderMax: 120,
         step: 2,
         hint: 'Глубина приварных ушей в сторону трубы рамы',
+      },
+      {
+        key: 'upperMountDepth',
+        label: 'Вылет верх. крепления',
+        unit: 'мм',
+        min: 0,
+        max: 200,
+        sliderMin: 0,
+        sliderMax: 120,
+        step: 2,
+        hint: '0 = как у нижнего, >0 = свой вылет верхних ушей до рамы',
+      },
+      {
+        key: 'upperMountOffsetY',
+        label: 'Смещение верх. базы (Y)',
+        unit: 'мм',
+        min: -150,
+        max: 150,
+        sliderMin: -80,
+        sliderMax: 80,
+        step: 2,
+        hint: 'Сдвиг верхнего крепления к раме по оси Y относительно нижнего',
+      },
+      {
+        key: 'knuckleHeight',
+        label: 'Высота кулака',
+        unit: 'мм',
+        min: 0,
+        max: 300,
+        sliderMin: 0,
+        sliderMax: 220,
+        step: 1,
+        hint: '0 = авто по разносу на раме, >0 = фиксированная длина кулака (4-звенник)',
+      },
+      {
+        key: 'knuckleDeltaY',
+        label: 'Смещение шаровых кулака (Y)',
+        unit: 'мм',
+        min: -200,
+        max: 200,
+        sliderMin: -100,
+        sliderMax: 100,
+        step: 1,
+        hint: 'Горизонтальный сдвиг верхней шаровой кулака при фиксированной высоте кулака',
       },
     ],
   },
@@ -1268,7 +1316,7 @@ export function validateAssemblyParams(type: AssemblyType, p: Record<string, num
       return 'Ухо амортизатора должно помещаться в пределах вылета нижнего рычага'
     if (p.pivotWidth < p.tubeDiameter * 3)
       return 'База на раме слишком узкая для заданного диаметра трубы'
-    if (p.mode === 2 && Math.abs(p.reach - p.upperReach) > p.armSpacing * 1.2)
+    if (p.mode === 2 && !((p.knuckleHeight ?? 0) > 0) && Math.abs(p.reach - (p.upperReach + (p.upperMountOffsetY ?? 0))) > p.armSpacing * 1.2)
       return 'Слишком большая разница между верхним и нижним рычагом для заданного разноса'
     if (p.mode === 2 && !wishbonePoseAt(p, (p.armAngle ?? 0) * DEG))
       return 'Угол рычагов недостижим для заданных вылетов и разноса'
@@ -1365,7 +1413,8 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
             : Math.max(p.reach, p.upperReach) + (p.withHub >= 1 ? p.hubLength + 12 : 18)
       const rad = Math.abs(p.armAngle ?? 0) * DEG
       const h = (p.mode === 2 ? p.armSpacing : 0) + maxReach * Math.sin(rad) + p.tubeDiameter * 2.5
-      const mountPad = p.frameMounts >= 1 ? p.mountDepth : 0
+      const mountPad =
+        p.frameMounts >= 1 ? Math.max(p.mountDepth, p.upperMountDepth ?? 0) + Math.abs(p.upperMountOffsetY ?? 0) : 0
       return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach * Math.cos(rad) + p.tubeDiameter + mountPad, h]
     }
     case 'skid_plate': {
@@ -1444,7 +1493,8 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
 
 export function armMountDepth(p: Record<string, number>, upper: boolean) {
   const sleeveR = p.tubeDiameter * 0.64 * (upper ? 0.92 : 1)
-  return Math.max(Math.max(14, sleeveR * 1.12) + 4, p.mountDepth)
+  const raw = upper && (p.upperMountDepth ?? 0) > 0 ? p.upperMountDepth : p.mountDepth
+  return Math.max(Math.max(14, sleeveR * 1.12) + 4, raw)
 }
 
 export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>): { offset: T.Vector3; label: string }[] {
@@ -1544,7 +1594,9 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       ]
     case 'a_arm': {
       const sign = p.side === 1 ? -1 : 1
-      const base = (upper: boolean) => -sign * (armMountDepth(p, upper) + (p.frameMounts >= 2 ? 6 : 0))
+      const upperOff = p.mode === 2 ? p.upperMountOffsetY ?? 0 : 0
+      const base = (upper: boolean) =>
+        sign * ((upper ? upperOff : 0) - (armMountDepth(p, upper) + (p.frameMounts >= 2 ? 6 : 0)))
       const pose = wishboneStaticPose(p)
       const withPose = (pts: { offset: T.Vector3; label: string }[]) => {
         if (!pose) return pts
@@ -1580,7 +1632,7 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       }
       const pts: { offset: T.Vector3; label: string }[] = [
         { offset: new T.Vector3(0, 0, 0), label: 'Крепление низ' },
-        { offset: new T.Vector3(0, 0, p.armSpacing), label: 'Крепление верх' },
+        { offset: new T.Vector3(0, sign * upperOff, p.armSpacing), label: 'Крепление верх' },
       ]
       if (p.frameMounts >= 1) {
         pts.push(
@@ -1592,15 +1644,16 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
         pts.push({ offset: lowerEye(p), label: 'Ухо аморта' })
       }
       const outerR = (p.tubeDiameter / 2) * 1.18
+      const { kH, kDY } = wishboneKnuckleDims(p)
       const spineLowY = p.reach + outerR + 4
-      const spineUpY = p.upperReach + outerR + 4
+      const spineUpY = p.reach + kDY + outerR + 4
       const hubOriginY = spineLowY * 0.55 + spineUpY * 0.45
-      pts.push({ offset: new T.Vector3(0, sign * hubOriginY, p.armSpacing * 0.45), label: 'Ось кулака' })
+      pts.push({ offset: new T.Vector3(0, sign * hubOriginY, kH * 0.45), label: 'Ось кулака' })
       if (p.withHub >= 1) {
         pts.push({ offset: steeringTip(p), label: 'Сошка' })
         const spindleLen = p.hubLength
         pts.push({
-          offset: new T.Vector3(0, sign * (hubOriginY + spindleLen), p.armSpacing * 0.45),
+          offset: new T.Vector3(0, sign * (hubOriginY + spindleLen), kH * 0.45),
           label: 'Ступица 4×110',
         })
       }
@@ -4400,11 +4453,11 @@ export function buildAssemblyParts(
       })
     }
 
-    const addFramePivotMount = (cz: number, sleeveLen: number, sleeveR: number) => {
+    const addFramePivotMount = (cy: number, cz: number, sleeveLen: number, sleeveR: number, upper: boolean) => {
       if (p.frameMounts < 1) return
       const tabThick = 5
       const halfH = Math.max(14, sleeveR * 1.12)
-      const depth = armMountDepth(p, mode === 1 || cz > 0)
+      const depth = armMountDepth(p, upper)
       const boltR = Math.max(4, boreR * 0.92)
       const earGeo = makeRoundedEarGeo(depth, halfH, boltR, tabThick, seg)
       earGeo.rotateY(-Math.PI / 2)
@@ -4415,7 +4468,7 @@ export function buildAssemblyParts(
         parts.push({
           geometry: earGeo.clone(),
           color: '#c7d0de',
-          position: [sx * earOffX, 0, cz],
+          position: [sx * earOffX, cy, cz],
           showEdges: true,
           edgeAngle: 35,
         })
@@ -4425,7 +4478,7 @@ export function buildAssemblyParts(
         parts.push({
           geometry: new T.BoxGeometry(innerSpan + tabThick * 2, 6, halfH * 2),
           color: '#9aa4b5',
-          position: [0, -sign * (depth + 3), cz],
+          position: [0, cy - sign * (depth + 3), cz],
           showEdges: true,
           edgeAngle: 35,
         })
@@ -4434,35 +4487,36 @@ export function buildAssemblyParts(
       parts.push({
         geometry: cylX(boltR, boltLen, 12),
         color: '#dde3ed',
-        position: [0, 0, cz],
+        position: [0, cy, cz],
       })
       for (const sx of [-1, 1]) {
         parts.push({
           geometry: cylX(boltR * 1.8, 2.5, 14),
           color: '#b7c0cf',
-          position: [sx * (earOffX + tabThick / 2 + 1.5), 0, cz],
+          position: [sx * (earOffX + tabThick / 2 + 1.5), cy, cz],
         })
       }
       parts.push({
         geometry: cylX(boltR * 1.85, 7.5, 6),
         color: '#dde3ed',
-        position: [-(earOffX + tabThick / 2 + 6), 0, cz],
+        position: [-(earOffX + tabThick / 2 + 6), cy, cz],
       })
       parts.push({
         geometry: cylX(boltR * 1.85, 8.5, 6),
         color: '#dde3ed',
-        position: [earOffX + tabThick / 2 + 6.5, 0, cz],
+        position: [earOffX + tabThick / 2 + 6.5, cy, cz],
       })
       parts.push({
         geometry: cylX(boltR * 1.45, 2.8, 12),
         color: '#4a78c2',
-        position: [earOffX + tabThick / 2 + 11.5, 0, cz],
+        position: [earOffX + tabThick / 2 + 11.5, cy, cz],
       })
     }
 
+    const upperBaseY = mode === 2 ? sign * (p.upperMountOffsetY ?? 0) : 0
     // The clevises belong to the chassis, even while the sleeves turn.
-    if (mode !== 1) addFramePivotMount(0, p.pivotWidth, pivotR)
-    if (mode !== 0) addFramePivotMount(mode === 2 ? p.armSpacing : 0, p.pivotWidth, pivotR * 0.92)
+    if (mode !== 1) addFramePivotMount(0, 0, p.pivotWidth, pivotR, false)
+    if (mode !== 0) addFramePivotMount(upperBaseY, mode === 2 ? p.armSpacing : 0, p.pivotWidth, pivotR * 0.92, true)
     const lowerStart = parts.length
     // Lower triangular A-arm (modes 0 & 2)
     if (mode === 0 || mode === 2) {
@@ -4519,29 +4573,30 @@ export function buildAssemblyParts(
       const uReach = p.upperReach
       const rUp = rTube * 0.9
       const upOuterW = outerW * 0.92
-      addPivotSleeve(0, 0, zUp, p.pivotWidth, pivotR * 0.92, 'accent')
+      addPivotSleeve(0, upperBaseY, zUp, p.pivotWidth, pivotR * 0.92, 'accent')
 
       const uCurve = new T.CatmullRomCurve3([
-        new T.Vector3(-xAttach, 0, zUp),
-        new T.Vector3(-xAttach * 0.72, sign * (uReach * 0.56), zUp),
-        new T.Vector3(-upOuterW * 0.44, sign * (uReach - rUp * 0.25), zUp),
-        new T.Vector3(upOuterW * 0.44, sign * (uReach - rUp * 0.25), zUp),
-        new T.Vector3(xAttach * 0.72, sign * (uReach * 0.56), zUp),
-        new T.Vector3(xAttach, 0, zUp),
+        new T.Vector3(-xAttach, upperBaseY, zUp),
+        new T.Vector3(-xAttach * 0.72, upperBaseY + sign * (uReach * 0.56), zUp),
+        new T.Vector3(-upOuterW * 0.44, upperBaseY + sign * (uReach - rUp * 0.25), zUp),
+        new T.Vector3(upOuterW * 0.44, upperBaseY + sign * (uReach - rUp * 0.25), zUp),
+        new T.Vector3(xAttach * 0.72, upperBaseY + sign * (uReach * 0.56), zUp),
+        new T.Vector3(xAttach, upperBaseY, zUp),
       ])
       parts.push({
         geometry: new T.TubeGeometry(uCurve, seg, rUp, Math.max(10, Math.round(seg * 0.55)), false),
         color: 'accent',
       })
-      addPivotSleeve(0, sign * uReach, zUp, upOuterW, outerR * 0.92, 'accent')
+      addPivotSleeve(0, upperBaseY + sign * uReach, zUp, upOuterW, outerR * 0.92, 'accent')
     }
 
     const uprightStart = parts.length
     // Steering knuckle with upper/lower clevis forks ("рожки"), steering arm & 4x110 hub
     if (mode === 2 && p.withHub >= 1) {
+      const { kH, kDY } = wishboneKnuckleDims(p)
       const lowY = sign * p.reach
-      const upY = sign * p.upperReach
-      const zUp = p.armSpacing
+      const upY = lowY + sign * kDY
+      const zUp = kH
       const forkThick = 5
       const forkD = outerR * 2.1
       const clevisColor = '#b9a25e' // gold-zinc passivated steel
