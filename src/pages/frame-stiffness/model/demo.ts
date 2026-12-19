@@ -17,7 +17,7 @@ const beams: FrameBeam[] = [
 }))
 
 export const demoFrame = {
-  ok: true as const, nodes, beams, warnings: [] as string[],
+  ok: true as const, nodes, beams, warnings: [] as string[], disconnectedParts: [],
   nodeLabels: {
     rl: 'Задняя опора 1', rr: 'Задняя опора 2', ml: 'Средний узел 1',
     mr: 'Средний узел 2', fl: 'Передняя точка 1', fr: 'Передняя точка 2',

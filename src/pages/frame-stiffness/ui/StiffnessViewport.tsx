@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { Box, Minus, Plus } from 'lucide-react'
-import type { FrameBeam, FrameNode, Vec3 } from '@/features/frame-stiffness'
+import type { DisconnectedPart, FrameBeam, FrameNode, Vec3 } from '@/features/frame-stiffness'
 import { endpointAt, type Point2, type ProjectedBeam } from '../model/viewportPicking'
 
 const W = 720
@@ -34,9 +34,11 @@ type Props = {
   onPick: (id: string) => void
   displacements?: Record<string, Vec3>
   deformationScale: number
+  disconnectedParts: readonly DisconnectedPart[]
+  selectedProblem?: DisconnectedPart
 }
 
-export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick, displacements, deformationScale }: Props) {
+export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick, displacements, deformationScale, disconnectedParts, selectedProblem }: Props) {
   const patternId = useId()
   const [view, setView] = useState<View>('3D')
   const [zoom, setZoom] = useState(1)
@@ -61,26 +63,34 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
     const p = node.position
     return project([p[0] + d[0] * deformationScale, p[1] + d[1] * deformationScale, p[2] + d[2] * deformationScale])
   }), [nodes, project, displacements, deformationScale])
+  const byId = useMemo(() => new Map(nodes.map((node, i) => [node.id, i])), [nodes])
+  const marked = useMemo(() => new Set(disconnectedParts.flatMap((part) => part.beamIds)), [disconnectedParts])
+  const highlighted = useMemo(() => new Set(selectedProblem?.beamIds), [selectedProblem])
+  const focusPoints = useMemo(() => {
+    if (!highlighted.size) return []
+    return beams.filter((beam) => highlighted.has(beam.id))
+      .flatMap((beam) => [original[byId.get(beam.from)!], original[byId.get(beam.to)!]]).filter(Boolean)
+  }, [original, byId, beams, highlighted])
   const fit = useMemo(() => {
     let lowX = Infinity
     let lowY = Infinity
     let highX = -Infinity
     let highY = -Infinity
-    for (const [x, y] of [...original, ...(deformed ?? [])]) {
+    for (const [x, y] of focusPoints.length ? focusPoints : [...original, ...(deformed ?? [])]) {
       lowX = Math.min(lowX, x)
       highX = Math.max(highX, x)
       lowY = Math.min(lowY, y)
       highY = Math.max(highY, y)
     }
-    const scale = Math.min((W - 144) / Math.max(highX - lowX, 1), (H - 144) / Math.max(highY - lowY, 1)) * zoom
+    const minSpan = focusPoints.length ? 100 : 1
+    const scale = Math.min((W - 144) / Math.max(highX - lowX, minSpan), (H - 144) / Math.max(highY - lowY, minSpan)) * zoom
     return ([x, y]: readonly [number, number]) => [
       W / 2 + (x - (lowX + highX) / 2) * scale,
       H / 2 + (y - (lowY + highY) / 2) * scale,
     ] as const
-  }, [original, deformed, zoom])
+  }, [original, deformed, focusPoints, zoom])
   const positions = original.map(fit)
   const deformedPositions = deformed?.map(fit)
-  const byId = useMemo(() => new Map(nodes.map((node, i) => [node.id, i])), [nodes])
   const beamCandidates: ProjectedBeam[] = beams.flatMap(({ id, from, to }) => {
     const i = byId.get(from), j = byId.get(to)
     if (i === undefined || j === undefined) return []
@@ -197,6 +207,17 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
           </defs>
           <rect width={W} height={H} fill={`url(#${patternId})`} />
           {drawBeams(positions, deformedPositions ? '#737373' : '#a3a3a3', deformedPositions ? 2 : 3, Boolean(deformedPositions))}
+          {beamCandidates.filter(({ id }) => marked.has(id))
+            .sort((a, b) => Number(highlighted.has(a.id)) - Number(highlighted.has(b.id))).map(({ id, a, b }) => {
+            const focused = highlighted.has(id)
+            const color = focused ? '#fecaca' : '#f87171'
+            return <g key={id} data-stiffness-problem-beam={id} data-focused={focused || undefined}>
+              <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={focused ? 8 : 5}
+                strokeLinecap="round" opacity={highlighted.size && !focused ? 0.55 : 1} />
+              <circle cx={a[0]} cy={a[1]} r="6" fill="none" stroke={color} strokeWidth="2" />
+              <circle cx={b[0]} cy={b[1]} r="6" fill="none" stroke={color} strokeWidth="2" />
+            </g>
+          })}
           {deformedPositions && drawBeams(deformedPositions, '#facc15', 3)}
           {picks.map((id, idx) => {
             const point = positions[byId.get(id) ?? -1]
@@ -243,6 +264,7 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
           {hoverReserved && <span className="text-red-300"> · уже назначен</span>}
         </p>}
         <span><span className="text-neutral-400">━</span> Исходная рама</span>
+        {marked.size > 0 && <span><span className="text-red-300">━</span> Несоединённые участки</span>}
         {deformedPositions && <span><span className="text-yellow-300">━</span> Деформация ×{deformationScale}</span>}
         <span><span className="text-blue-300">△</span> Опора</span>
         <span><span className="text-green-300">↑</span>/<span className="text-red-300">↓</span> Нагрузка</span>
