@@ -400,7 +400,7 @@ const SERVER_INSTRUCTIONS = [
   '- DISCOVERY: kartlab_capabilities lists all available commands and types. Use kartlab_get_catalog with types and snapPoints:true for local node labels and parameter limits. kartlab_list_templates lists built-in starter projects.',
   '- DRIVETRAIN: use sprocket and chain objects. kartlab_bind_drive mounts a sprocket on gearbox or engine and mates either chain center independently to a sprocket or the integral rear_axle sprocket. kartlab_get_drive reports ratio, pitch, length, slack and alignment. A chain length of 0 selects an even link count automatically.',
   '- EDIT: kartlab_fillet_corner rounds corners, kartlab_edit_path edits knots, kartlab_bind_endpoint attaches steering rods or brake hoses. Use kartlab_set_workspace for grid and selection, kartlab_set_visibility and kartlab_edit_group for organization. kartlab_apply_geometry requires a fresh get_project id and date.',
-  '- INSPECTION: kartlab_set_section, kartlab_set_kinematics, kartlab_set_timeline and kartlab_get_inspection control non-destructive CAD previews. kartlab_get_report returns cut lists and routes. kartlab_export initiates browser downloads when requested.',
+  '- INSPECTION: kartlab_set_section, kartlab_set_kinematics, kartlab_set_timeline and kartlab_get_inspection control non-destructive CAD previews. kartlab_get_front_clearance checks sampled front tyre / frame / steering envelope gaps without changing the model. kartlab_get_report returns cut lists and routes. kartlab_export initiates browser downloads when requested.',
   '- VERIFY: Run `kartlab_inspect` and `kartlab_capture_screenshot` after building.',
 ].join('\n')
 
@@ -1082,6 +1082,19 @@ const TOOLS = [
             },
           },
         },
+      },
+    },
+  },
+  {
+    name: 'kartlab_get_front_clearance',
+    description: 'Read-only sampled front tyre clearance against frame tubes, linked tie rods and linked spherical outer-joint proxies. Returns minimum envelope estimate, IDs, sampled poses and exclusions. Inner rim profile is NOT checked; geometric steer is not steering rack motion or physical validation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        minBumpMm: { type: 'number', minimum: -120, maximum: 160, default: 0 },
+        maxBumpMm: { type: 'number', minimum: -120, maximum: 160, default: 75 },
+        maxSteerDeg: { type: 'number', minimum: 0, maximum: 65, default: 40 },
+        wheelIds: { type: 'array', items: { type: 'string' }, description: 'Optional exact IDs of the linked front wheels to check.' },
       },
     },
   },

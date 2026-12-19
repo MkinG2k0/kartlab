@@ -38,3 +38,5 @@ export { analyzeChainDiagnostics, formatChainDiagnostic, CHAIN_ALIGNMENT_TOLERAN
 export type { ChainDiagnostic, ChainDiagnosticCode } from './model/chainDiagnostics'
 export { useInspectionTimeline } from './model/useInspectionTimeline'
 export { inspectFrameNode, type FrameNodeCandidate } from './model/frameNodeDiagnostics'
+
+export { analyzeFrontClearance, type FrontClearanceOptions } from './model/frontClearance'
