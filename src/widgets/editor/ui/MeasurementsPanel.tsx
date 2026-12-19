@@ -1,6 +1,7 @@
 import { ArrowLeftRight, List, Pin, RotateCcw, X } from 'lucide-react'
 import { fmt, type MeasurementPlane } from '@/entities/project'
 import type { MeasurementMode, MeasurementReading } from '@/features/inspect-project'
+import './measurements-panel.css'
 
 const PLANES: { id: MeasurementPlane; label: string }[] = [
   { id: 'auto', label: 'Авто' },
@@ -36,11 +37,11 @@ type Props = {
 
 export function MeasurementValues({ reading }: { reading: MeasurementReading }) {
   return (
-    <dl className="measure-values">
+    <dl className="measure-values mb-3 text-[13px] tabular-nums">
       {reading.dimensions.map(({ label, value }) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value}</dd>
+        <div key={label} className="flex items-baseline justify-between gap-2 py-1">
+          <dt className="text-(--muted)">{label}</dt>
+          <dd className="text-right">{value}</dd>
         </div>
       ))}
     </dl>
@@ -106,9 +107,13 @@ export function MeasurementsPanel({
         </div>
 
         {showPlaneControls && (
-          <div className="measure-plane-box">
+          <div className="measure-plane-box mt-3 flex flex-col gap-2">
             <span className="sub-label">Плоскость размера</span>
-            <div className="plate-quick-seg measure-plane-seg" role="group" aria-label="Плоскость размера">
+            <div
+              className="plate-quick-seg measure-plane-seg [&>button]:flex-1"
+              role="group"
+              aria-label="Плоскость размера"
+            >
               {PLANES.map((item) => (
                 <button
                   key={item.id}
@@ -122,11 +127,12 @@ export function MeasurementsPanel({
               ))}
             </div>
             {activeReading && (activeReading.planeCoord !== undefined || offset !== undefined) && (
-              <div className="measure-offset-row">
-                <span className="measure-offset-label">
-                  {PLANE_COORD_NAME[activePlane]}: <b>{fmt(offset ?? activeReading.planeCoord ?? 0, 1)}</b>
+              <div className="measure-offset-row flex flex-col gap-1.5 rounded-[7px] border border-(--line) bg-[#14161b] px-2.5 py-2">
+                <span className="measure-offset-label text-[12px] text-(--muted)">
+                  {PLANE_COORD_NAME[activePlane]}:{' '}
+                  <b className="text-[#e3e5e9] tabular-nums">{fmt(offset ?? activeReading.planeCoord ?? 0, 1)}</b>
                 </span>
-                <div className="measure-offset-actions">
+                <div className="measure-offset-actions flex items-center gap-1.5">
                   <button
                     type="button"
                     className="btn"
@@ -169,7 +175,7 @@ export function MeasurementsPanel({
         )}
 
         {current ? (
-          <div className="measure-current">
+          <div className="measure-current mt-4">
             <h3>{current.name}</h3>
             <MeasurementValues reading={current} />
             {current.overlay ? (
@@ -182,7 +188,7 @@ export function MeasurementsPanel({
             )}
           </div>
         ) : editingSaved ? (
-          <div className="measure-current">
+          <div className="measure-current mt-4">
             <h3>{editingSaved.name}</h3>
             <MeasurementValues reading={editingSaved} />
           </div>

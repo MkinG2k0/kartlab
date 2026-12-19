@@ -812,46 +812,14 @@
   line-height: 1.55;
   margin-top: 10px;
 }
-.measure-panel .switch {
-  display: flex;
-  width: 100%;
-}
-.measure-panel .switch > button {
-  flex: 1;
-  font-size: 12px;
-  padding: 0 6px;
-  white-space: nowrap;
-}
-.measure-current {
-  margin-top: 16px;
-}
-.measure-values {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.measure-values > div,
-.measure-saved-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-.measure-values > div {
-  padding-block: 4px;
-}
-.measure-values dt {
-  color: var(--muted);
-}
-.measure-values dd {
-  margin: 0;
-  text-align: right;
-}
 .measure-saved-item + .measure-saved-item {
   border-top: 1px solid var(--line);
   padding-top: 8px;
 }
 .measure-saved-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   align-items: center;
   margin-bottom: 4px;
 }
@@ -959,94 +927,6 @@
   color: #9be7f4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.measure-plane-box {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.measure-plane-seg {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-}
-.measure-offset-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: #14161b;
-}
-.measure-offset-label {
-  font-size: 12px;
-  color: var(--muted);
-}
-.measure-offset-label b {
-  color: #e3e6ee;
-  font-variant-numeric: tabular-nums;
-}
-.measure-offset-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.measure-offset-actions .btn {
-  margin-top: 0;
-  height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
-  flex: 1;
-}
-.measure-offset-actions .icon {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-}
-.measure-left-hint p {
-  margin-top: 0;
-}
-.measure-plane-box {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.measure-plane-seg {
-  display: flex;
-  gap: 4px;
-}
-.measure-plane-seg > button {
-  flex: 1;
-}
-.measure-offset-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.measure-offset-label {
-  font-size: 12px;
-  color: var(--muted);
-}
-.measure-offset-label b {
-  color: #e3e5e9;
-  font-variant-numeric: tabular-nums;
-}
-.measure-offset-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.measure-offset-actions .btn {
-  margin-top: 0;
-  height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
-  flex: 1;
-}
-.measure-left-hint p {
-  margin-top: 0;
 }
 .inspector h3 {
   margin-bottom: 11px;

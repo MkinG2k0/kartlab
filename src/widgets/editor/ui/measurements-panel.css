@@ -1,0 +1,19 @@
+/* The shared switch and inspector buttons have unlayered styles. Keep only
+   the panel overrides that need to participate in that cascade. */
+.measure-panel .switch {
+  display: flex;
+  width: 100%;
+}
+.measure-panel .switch > button {
+  font-size: 12px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.measure-offset-actions .btn {
+  flex: 1;
+}
+.measure-offset-actions .icon {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
