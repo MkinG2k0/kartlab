@@ -32,6 +32,7 @@ type Props = {
   beams: readonly FrameBeam[]
   labels: Record<string, string>
   picks: readonly string[]
+  pickable?: ReadonlySet<string>
   active: number | null
   onPick: (id: string) => void
   displacements?: Record<string, Vec3>
@@ -42,7 +43,7 @@ type Props = {
   suspensionGuide?: readonly SuspensionGuideSpan[]
 }
 
-export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick, displacements, rotations, deformationScale, disconnectedParts, selectedProblem, suspensionGuide }: Props) {
+export function StiffnessViewport({ nodes, beams, labels, picks, pickable, active, onPick, displacements, rotations, deformationScale, disconnectedParts, selectedProblem, suspensionGuide }: Props) {
   const patternId = useId()
   const [view, setView] = useState<View>('3D')
   const [zoom, setZoom] = useState(1)
@@ -99,7 +100,7 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
   const hoveredBeam = hover ? beamCandidates.find(({ id }) => hover.beamId === id) : undefined
   const hoveredProfile = hoveredBeam && beams.find(({ id }) => id === hoveredBeam.id)
   const hoveredNode = hover ? (byId.get(hover.nodeId) ?? -1) : -1
-  const hoverReserved = active !== null && hoveredNode >= 0 && picks.some((id, i) => i !== active && id === nodes[hoveredNode].id)
+  const hoverReserved = active !== null && (active >= 2 || !pickable) && hoveredNode >= 0 && picks.some((id, i) => i !== active && id === nodes[hoveredNode].id)
   const hoverColor = hoverReserved ? '#f87171' : '#facc15'
 
   function hit(event: PointerEvent<SVGSVGElement>) {
@@ -108,7 +109,7 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
     const scale = Math.hypot(matrix.a, matrix.b)
     if (scale === 0) return undefined
     const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse())
-    return endpointAt(beamCandidates, [cursor.x, cursor.y] satisfies Point2, (event.pointerType === 'touch' ? 22 : 14) / scale)
+    return endpointAt(pickable ? beamCandidates.filter((b) => pickable.has(b.from) && pickable.has(b.to)) : beamCandidates, [cursor.x, cursor.y] satisfies Point2, (event.pointerType === 'touch' ? 22 : 14) / scale)
   }
 
   function pointerDown(event: PointerEvent<SVGSVGElement>) {
@@ -148,7 +149,7 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
     if (cancelled || held.moved || active === null ||
       Math.hypot(event.clientX - held.x, event.clientY - held.y) >= (event.pointerType === 'touch' ? 8 : 5)) return
     const target = hit(event)
-    if (!target || picks.some((id, i) => i !== active && id === target.nodeId)) return
+    if (!target || (active >= 2 || !pickable) && picks.some((id, i) => i !== active && id === target.nodeId)) return
     setHover(undefined)
     onPick(target.nodeId)
   }
@@ -161,7 +162,7 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
       const pair = deformed ? beam.deformation : [beam.a, beam.b]
       if (!pair) return null
       const [a, b] = pair.map(fit)
-      return <line key={beam.id} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={color} strokeWidth={width}
+      return <line key={beam.id} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} data-stiffness-axle={beam.fixture && !deformed || undefined} stroke={beam.fixture ? '#7dd3fc' : color} strokeWidth={beam.fixture ? 5 : width}
         data-stiffness-deformed={deformed || undefined} strokeDasharray={muted ? '5 5' : undefined} strokeLinecap="round" />
     })
   }
@@ -210,7 +211,7 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
           {guide.map(({ id, a, b, kind }) => {
             const [x1, y1] = fit(a), [x2, y2] = fit(b)
             return <line key={id} pointerEvents="none" data-swingarm-reference={kind}
-              x1={x1} y1={y1} x2={x2} y2={y2} stroke="#7dd3fc" strokeWidth={kind === 'shock' ? 4 : 3}
+              x1={x1} y1={y1} x2={x2} y2={y2} stroke={kind === 'spring' ? '#c4b5fd' : '#7dd3fc'} strokeWidth={kind === 'tube' ? 3 : 4}
               strokeDasharray={kind === 'shock' ? '2 4' : '7 4'} strokeLinecap="round" />
           })}
           {beamCandidates.filter(({ id }) => marked.has(id))
@@ -266,11 +267,13 @@ export function StiffnessViewport({ nodes, beams, labels, picks, active, onPick,
           {view === '3D' && <span className="ml-1 font-normal text-neutral-400">Перетаскивание вращает раму.</span>}
         </p>}
         {hoveredProfile && hoveredNode >= 0 && <p className="w-full text-neutral-300">
-          {sectionLabel(hoveredProfile.section)} · {labels[nodes[hoveredNode].id] ?? 'узел'}
+          {hoveredProfile.fixture ? 'Задний вал' : sectionLabel(hoveredProfile.section)} · {labels[nodes[hoveredNode].id] ?? 'узел'}
           {hoverReserved && <span className="text-red-300"> · уже назначен</span>}
         </p>}
         <span><span className="text-neutral-400">━</span> Исходная рама</span>
-        {guide.length > 0 && <span><span className="text-sky-300">┄</span> Маятник <span className="text-neutral-400">(справочно)</span></span>}
+        {beams.some((beam) => beam.fixture) && <span><span className="text-sky-300">━</span> Задний вал (опоры стенда)</span>}
+        {guide.some(({kind}) => kind === 'spring') && <span><span className="text-violet-300">┄</span> Пружины</span>}
+        {guide.some(({kind}) => kind !== 'spring') && <span><span className="text-sky-300">┄</span> Маятник <span className="text-neutral-400">(справочно)</span></span>}
         {marked.size > 0 && <span><span className="text-red-300">━</span> Несоединённые участки</span>}
         {displacements && <span><span className="text-yellow-300">━</span> Деформация ×{deformationScale}</span>}
         <span><span className="text-blue-300">△</span> Опора</span>
