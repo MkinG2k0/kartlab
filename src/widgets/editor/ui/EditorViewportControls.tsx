@@ -1,4 +1,4 @@
-import { Box, Focus, Grid2X2 } from 'lucide-react'
+import { Box, Eye, EyeOff, Focus, Grid2X2 } from 'lucide-react'
 import { planes, type Plane } from '@/shared/lib/viewport'
 import type { Settings } from '../lib/view'
 import { EditorMeasurementViewSettings } from './EditorToolbarSettings'
@@ -11,6 +11,7 @@ type Props = {
   orient: (plane: Plane | '3D') => void
   frameSelection: () => void
   showMeasurementSettings: boolean
+  objectVisibility?: { hidden: boolean; disabled: boolean; toggle: () => void }
 }
 
 export function EditorViewportControls({
@@ -19,6 +20,7 @@ export function EditorViewportControls({
   orient,
   frameSelection,
   showMeasurementSettings,
+  objectVisibility,
 }: Props) {
   return (
     <div className="stage-top">
@@ -50,6 +52,19 @@ export function EditorViewportControls({
         >
           <Grid2X2 />
         </button>
+        {objectVisibility && (
+          <button
+            type="button"
+            className={objectVisibility.hidden ? 'enabled' : ''}
+            title={objectVisibility.hidden ? 'Показать объекты' : 'Скрыть объекты'}
+            aria-label="Скрыть объекты"
+            aria-pressed={objectVisibility.hidden}
+            disabled={objectVisibility.disabled}
+            onClick={objectVisibility.toggle}
+          >
+            {objectVisibility.hidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+          </button>
+        )}
         {showMeasurementSettings && (
           <EditorMeasurementViewSettings settings={settings} setHeight={(height) => axisSettings({ height })} />
         )}

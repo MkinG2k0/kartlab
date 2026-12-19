@@ -243,6 +243,7 @@ export default function Editor({
     resizingPanel, workRef, startPanelResize, handleResizerKey,
   } = useEditorPanels(template?.showInspector)
   const [settings, configure] = useState(initialSettings)
+  const [hideSceneObjects, setHideSceneObjects] = useState(false)
   useEffect(() => {
     try {
       localStorage.setItem('kartlab.showLines', settings.lines ? '1' : '0')
@@ -395,6 +396,7 @@ export default function Editor({
       if (clearSelection) select(emptySets())
     },
     prepareOpen: () => {
+      setHideSceneObjects(false)
       closeAssembly()
       closeInspect()
       setPickMode('')
@@ -407,12 +409,14 @@ export default function Editor({
   })
   function openInspect() {
     if (inspectOpen) return closeInspect()
+    setHideSceneObjects(false)
     if (measureMode) closeMeasurements()
     closeAssembly()
     startInspect()
   }
   function openAssembly() {
     if (assemblyOpen) return closeAssembly()
+    setHideSceneObjects(false)
     if (measureMode) closeMeasurements()
     closeInspect()
     switchTool('select')
@@ -580,6 +584,7 @@ export default function Editor({
       closeMeasurements()
       return
     }
+    setHideSceneObjects(false)
     closeAssembly()
     closeInspect()
     setPickMode('')
@@ -601,6 +606,7 @@ export default function Editor({
     setTool('select')
   }
   function finishObjectPlacement(result: ObjectPlacement) {
+    setHideSceneObjects(false)
     if (result.noticeBeforeCommit) message(result.noticeBeforeCommit)
     commit(result.change)
     setPlacing(undefined)
@@ -932,6 +938,7 @@ export default function Editor({
     setElementsHidden(new Set([...selected.map((x) => x.id), ...selectedObjs.map((o) => o.id)]), true)
   }
   function showAllElements() {
+    setHideSceneObjects(false)
     const change = revealAll(projectSelection)
     if (change) commit(change)
   }
@@ -946,7 +953,20 @@ export default function Editor({
   const filletTarget = filletDraft ? null : findCornerTarget({
     parts: p.parts, single, selected, hasSelectedObjects: selectedObjs.length > 0, active, nodeMode: moveTarget === 'node',
   })
+  function toggleSceneObjects() {
+    if (!hideSceneObjects) {
+      // Keep structural selection, but an object hidden by this view cannot remain selected.
+      if (selectedObjs.length) {
+        select(new Set(selected.map((part) => part.id)))
+        setNode(0)
+        setMoveTarget('part')
+      }
+      setHoveredParam(null)
+    }
+    setHideSceneObjects(!hideSceneObjects)
+  }
   function setSelection(ids: Set<string>) {
+    if (hideSceneObjects && objects.some((object) => ids.has(object.id))) setHideSceneObjects(false)
     switchTool('select')
     setNode(0)
     setMoveTarget('part')
@@ -1007,6 +1027,7 @@ export default function Editor({
     cuts: inspectCuts,
     parts: inspectParts,
     objects: inspectObjects,
+    hideSceneObjects,
     selected: sel,
     tool,
     profile: effectiveProfile,
@@ -1151,7 +1172,10 @@ export default function Editor({
     stepTimeline,
     completeAssemblyStep: completeAndAdvanceAssembly,
     stepAssembly: stepAssemblyBy,
-    selectVisible: () => setSelection(new Set([...visible.map((x) => x.id), ...visibleObjects.map((o) => o.id)])),
+    selectVisible: () => setSelection(new Set([
+      ...visible.map((part) => part.id),
+      ...(hideSceneObjects ? [] : visibleObjects.map((object) => object.id)),
+    ])),
     ungroup: ungroupSelection,
     openModal: open,
     switchTool,
@@ -1223,6 +1247,7 @@ export default function Editor({
     return pos
   }
   function startCatalogPlacement(draft: Omit<SceneObject, 'id' | 'pos'>, twoPoint: boolean) {
+    setHideSceneObjects(false)
     close()
     switchTool('place')
     setRepositionId(null)
@@ -1541,7 +1566,7 @@ export default function Editor({
                   <EditorPartsTree
                     parts={p.parts}
                     groups={p.groups}
-                    objects={objects}
+                    objects={hideSceneObjects ? EMPTY_OBJECTS : objects}
                     selected={sel}
                     wholeGroup={wholeGroup}
                     fold={fold}
@@ -1591,6 +1616,15 @@ export default function Editor({
             orient={(view) => viewport.current?.orient(view)}
             frameSelection={() => viewport.current?.frame(true)}
             showMeasurementSettings={Boolean(measureMode) && !assemblyOpen}
+            objectVisibility={
+              !assemblyOpen && !measureMode && !inspectOpen && !template
+                ? {
+                    hidden: hideSceneObjects,
+                    disabled: (!objects.length && !hideSceneObjects) || Boolean(tx.kind || rotation || pickMode) || tool === 'place',
+                    toggle: toggleSceneObjects,
+                  }
+                : undefined
+            }
           />
           {pickMode === 'plateLines' && (
             <EditorScenePickNotice
