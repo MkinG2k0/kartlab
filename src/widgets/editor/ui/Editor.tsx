@@ -214,6 +214,8 @@ function initialSettings(): Settings {
   }
   return { plane: 'XY', height: 0, step: 10, grid: true, snap: true, lines }
 }
+const defaultEditorProfile: Profile = { ...base, color: '#c7d0de' }
+
 export default function Editor({
   project: committedProject,
   save,
@@ -248,8 +250,8 @@ export default function Editor({
       /* The view works without storage. */
     }
   }, [settings.lines])
-  const [profile, setProfile] = useState<Profile>(base)
-  const presets = useRef([{ ...base }, { ...base, round: true }])
+  const [profile, setProfile] = useState<Profile>(defaultEditorProfile)
+  const presets = useRef([{ ...defaultEditorProfile }, { ...defaultEditorProfile, round: true }])
   const [custom, setCustom] = useState<Coord>([0, 0, 0])
   const [modal, open] = useState(''),
     [status, setStatus] = useState(''),
