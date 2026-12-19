@@ -11,3 +11,4 @@ export { placeByEndpoints, placeSceneObject, type ObjectPlacement, type Placemen
 export { linkScenePick, toggleSkidPlateBoundary } from './model/scenePickCommands'
 
 export { alignPartNode, alignPartNodes, nodeAlignmentAnchors, straightenBetweenNodes, straightenBetweenSegments } from './model/nodeAlignment'
+export { captureObjectClipboard, pasteObjectClipboard, type ObjectClipboard } from './model/objectClipboard'

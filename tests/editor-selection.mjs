@@ -19,6 +19,9 @@ try {
   const { reflectedSelection, detachedMirrors } = await server.ssrLoadModule(
     '/src/features/edit-project/model/selectionMirrors.ts',
   )
+  const { captureObjectClipboard, pasteObjectClipboard } = await server.ssrLoadModule(
+    '/src/features/edit-project/model/objectClipboard.ts',
+  )
   const a = {
     ...base,
     id: 'a',
@@ -94,6 +97,22 @@ try {
   const shown = revealAll(selection({ ...project, ...hidden }, []))
   assert.equal(shown.parts[0].hidden, undefined)
   assert.equal(revealAll(input), undefined)
+  const clipboard = captureObjectClipboard(mirroredProject, new Set(['a']), true)
+  assert.deepEqual([...clipboard.source.ids], ['a', twin.id])
+  const cutProject = { ...mirroredProject, ...withoutSelection(mirroredInput), groups: {} }
+  const pastedCut = pasteObjectClipboard(clipboard, cutProject, false)
+  const restored = pastedCut.change.parts.filter((part) => pastedCut.ids.has(part.id))
+  assert.deepEqual(restored[0].pts, a.pts)
+  assert.equal(restored[0].name, a.name)
+  assert.equal(pastedCut.change.groups[restored[0].group], 'Рама')
+  assert.equal(restored[0].mirror.peer, restored[1].id)
+  const clipboardCopy = captureObjectClipboard(project, new Set(['a']), false)
+  const pastedCopy = pasteObjectClipboard(clipboardCopy, project, false)
+  assert.deepEqual(pastedCopy.change.parts.at(-1).pts[0], [50, 40, 0])
+  clipboardCopy.pasted++
+  const second = pasteObjectClipboard(clipboardCopy, { ...project, ...pastedCopy.change }, true)
+  assert.deepEqual(second.change.parts.at(-1).pts[0], [0, 140, 0])
+  assert.notEqual(second.change.parts.at(-1).id, pastedCopy.change.parts.at(-1).id)
   assert.equal(JSON.stringify(project), original)
   console.log('Selection regressions OK: mirrored copies, IDs, origin, groups, removal and visibility')
 } finally {

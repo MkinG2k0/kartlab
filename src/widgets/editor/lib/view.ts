@@ -2727,7 +2727,7 @@ export class View {
       const m = this.motion
       if (e.key === 'Escape') this.clear()
       else if (e.key === 'Enter' || e.code === 'NumpadEnter') this.finish()
-      else {
+      else if (!(e.ctrlKey || e.metaKey) || !['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
         const axis = axes.findIndex((x) => e.code === 'Key' + x)
         if (m.rotate && (axis >= 0 || e.code === 'KeyR')) {
           if (!e.repeat) this.chooseAxis(axis >= 0 ? axis : profileAxis, false)
