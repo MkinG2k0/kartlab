@@ -18,14 +18,16 @@ export function ReportDisclosure({ headingId, title, children }: Props) {
           onClick={() => setOpen((previous) => !previous)}
         >
           <ChevronRight
-            className={open ? 'report-disclosure-icon rotate-90' : 'report-disclosure-icon'}
+            className="report-disclosure-icon"
             aria-hidden="true"
           />
           {title}
         </button>
       </h2>
-      <div id={panelId} className="report-expanded-only" data-collapsed={!open}>
-        {children}
+      <div id={panelId} className="report-disclosure-panel" data-open={open} inert={!open}>
+        <div className="report-disclosure-clip">
+          <div className="report-disclosure-content">{children}</div>
+        </div>
       </div>
     </section>
   )
