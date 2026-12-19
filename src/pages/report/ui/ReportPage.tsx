@@ -20,6 +20,7 @@ import {
   buildProjectReport,
   cutProgressKeys,
   DEFAULT_REPORT_CUT_MODE,
+  manufacturingProject,
   reportToCsv,
   reportToText,
   type CutPiece,
@@ -65,7 +66,8 @@ export default function ReportPage({
   onOpenMcp,
 }: Props) {
   const [cutMode, setCutMode] = useState<CutPlanningMode>(DEFAULT_REPORT_CUT_MODE)
-  const cad = useJoints(project, true, cutMode)
+  const model = useMemo(() => manufacturingProject(project), [project])
+  const cad = useJoints(model, true, cutMode)
   const [wastePct, setWastePct] = useState(10)
   const [onlyMulti, setOnlyMulti] = useState(false)
   const [search, setSearch] = useState('')
@@ -116,7 +118,7 @@ export default function ReportPage({
     setCopied(false)
   }
 
-  const report = useMemo(() => buildProjectReport(project, wastePct, cad.cuts, cutMode), [project, wastePct, cad.cuts, cutMode])
+  const report = useMemo(() => buildProjectReport(model, wastePct, cad.cuts, cutMode), [model, wastePct, cad.cuts, cutMode])
   const modelLengthMm = useMemo(
     () => project.parts.reduce((sum, part) => sum + partLength(part), 0),
     [project.parts],
@@ -700,7 +702,7 @@ export default function ReportPage({
       {cutTemplate && <CutTemplatePreview {...cutTemplate} onClose={() => setCutTemplate(null)} />}
       {previewPart && (
         <PartPreviewModal
-          project={project}
+          project={model}
           cuts={cad.cuts}
           partReport={previewPart}
           piece={previewPiece}

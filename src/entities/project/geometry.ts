@@ -73,3 +73,6 @@ export {
   wishboneStaticPose,
 } from './geometry/suspension'
 export type { MovingGroup } from './geometry/suspension'
+
+export { projectContinuousMirrors } from './geometry/continuousMirrors'
+export type { ContinuousMirror, ContinuousMirrorProjection } from './geometry/continuousMirrors'

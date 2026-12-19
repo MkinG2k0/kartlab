@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Download, Focus, Camera } from 'lucide-react'
 import type { Project } from '@/entities/project'
-import { useJoints } from '@/features/manufacturing'
+import { manufacturingProject, useJoints } from '@/features/manufacturing'
 import { download } from '@/shared/lib/download'
 import type { Projection3d } from '@/shared/lib/viewport'
 import { createPhotoScene, type PhotoBackground, type PhotoView } from '../lib/photoScene'
@@ -28,7 +28,8 @@ export default function PhotoPage({ project, back }: Props) {
   const [sceneError, setSceneError] = useState('')
   const [captureError, setCaptureError] = useState('')
   const [capturing, setCapturing] = useState(false)
-  const cad = useJoints(project)
+  const physical = useMemo(() => manufacturingProject(project), [project])
+  const cad = useJoints(physical)
   const empty = !project.parts.some((part) => !part.hidden) && !project.objects?.some((object) => !object.hidden)
 
   useEffect(() => {
@@ -53,11 +54,11 @@ export default function PhotoPage({ project, back }: Props) {
 
   useEffect(() => {
     try {
-      viewer.current?.setProject(project, cad.cuts)
+      viewer.current?.setProject(physical, cad.cuts, project.parts)
     } catch {
       setSceneError('Не удалось построить 3D-модель для снимка.')
     }
-  }, [project, cad.cuts])
+  }, [physical, cad.cuts, project.parts])
 
   useEffect(() => {
     viewer.current?.setBackground(background)

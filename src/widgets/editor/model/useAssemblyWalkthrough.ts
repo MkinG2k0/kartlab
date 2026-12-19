@@ -40,7 +40,8 @@ export function useAssemblyWalkthrough({ project: p, objects, showTree, revealSt
     assemblySummary.total > 0 ? Math.round((assemblySummary.done / assemblySummary.total) * 100) : 0
   const assemblyReportById = useMemo(() => {
     if (!assemblyOpen) return new Map<string, PartReport>()
-    const rep = buildProjectReport(p, 10)
+    // Assembly progress still addresses the editable source parts.
+    const rep = buildProjectReport(p, 10, undefined, undefined, { physicalMirrors: false })
     return new Map(rep.parts.map((item) => [item.id, item]))
   }, [assemblyOpen, p])
   const assemblyVisual = useMemo(

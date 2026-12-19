@@ -12,6 +12,7 @@ import {
 } from 'three'
 import { anchors, bezier, segments, vec, type CustomSnapPoint, type Part, type SceneObject } from '@/entities/project'
 import { objectSnapPoints } from '@/entities/project/catalog'
+import { meshPartIdAtPoint } from './scenePicking'
 
 // Cache model-space samples. Only the projection changes when the camera moves.
 function buildGuides(part: Part) {
@@ -322,7 +323,6 @@ export function findMeasurementSnap(
   const v = new Vector3()
 
   for (const mesh of candidates) {
-    const id = String(mesh.userData.id)
     const data = getEdgeSnapData(mesh.geometry)
     for (let i = 0; i + 2 < data.corners.length; i += 3) {
       v.set(data.corners[i], data.corners[i + 1], data.corners[i + 2]).applyMatrix4(mesh.matrixWorld)
@@ -332,7 +332,7 @@ export function findMeasurementSnap(
       if (dSq <= cornerThreshSq) {
         if (!bestCorner || dSq < bestCorner.distSq - 4 || (Math.abs(dSq - bestCorner.distSq) <= 4 && depth < bestCorner.depth)) {
           bestCorner = {
-            hit: { point: v.clone(), id, label: 'Угол', kind: 'corner' },
+            hit: { point: v.clone(), id: meshPartIdAtPoint(mesh, v), label: 'Угол', kind: 'corner' },
             distSq: dSq,
             depth,
           }
@@ -355,7 +355,6 @@ export function findMeasurementSnap(
   const ac2 = new Vector2()
 
   for (const mesh of candidates) {
-    const id = String(mesh.userData.id)
     const data = getEdgeSnapData(mesh.geometry)
     for (let i = 0; i + 5 < data.edges.length; i += 6) {
       va.set(data.edges[i], data.edges[i + 1], data.edges[i + 2]).applyMatrix4(mesh.matrixWorld)
@@ -377,7 +376,7 @@ export function findMeasurementSnap(
       const label = isMid ? 'Середина грани' : 'Грань'
       if (!bestEdge || dSq < bestEdge.distSq - 3 || (Math.abs(dSq - bestEdge.distSq) <= 3 && depth < bestEdge.depth)) {
         bestEdge = {
-          hit: { point: worldPt, id, label, kind: 'edge' },
+          hit: { point: worldPt, id: meshPartIdAtPoint(mesh, worldPt), label, kind: 'edge' },
           distSq: dSq,
           depth,
         }
@@ -395,7 +394,7 @@ export function findMeasurementSnap(
     }
     return {
       point: rayHit.point.clone(),
-      id: String(rayHit.object.userData.id),
+      id: meshPartIdAtPoint(rayHit.object, rayHit.point),
       label: 'Поверхность',
       kind: 'face',
       normal,

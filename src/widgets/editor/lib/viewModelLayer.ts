@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { type CustomObjectDef, type Part, type PinGroup, type SceneObject, xyz } from '@/entities/project'
 import { buildSceneObjectMesh, getCustomObjectDef } from '@/entities/project/catalog'
-import { member, release, type CutMesh } from '@/entities/project/geometry'
+import { member, release, type ContinuousMirror, type CutMesh } from '@/entities/project/geometry'
 import type { MeasurementBounds } from '@/features/inspect-project'
 
 export type AssemblyVisualState = {
@@ -12,6 +12,7 @@ export type AssemblyVisualState = {
 }
 
 type PartEntry = { part: Part; sel: boolean; mesh: T.Mesh; cut?: CutMesh }
+type PhysicalEntry = { mirror: ContinuousMirror; sel: boolean; cut?: CutMesh; mesh: T.Mesh }
 type ObjectEntry = {
   obj: SceneObject
   sel: boolean
@@ -43,6 +44,7 @@ function boundsOf(item: T.Object3D): MeasurementBounds | undefined {
 /** Cache owns geometry; the group only contains the meshes visible this frame. */
 export class ViewModelLayer {
   private partEntries = new Map<string, PartEntry>()
+  private physicalEntries = new Map<string, PhysicalEntry>()
   private objectEntries = new Map<string, ObjectEntry>()
 
   constructor(readonly group: T.Group) {}
@@ -88,6 +90,8 @@ export class ViewModelLayer {
     state: ModelVisualState,
     moving: boolean,
     show: SelectionVisuals,
+    physicalMirrors?: ReadonlyMap<string, ContinuousMirror>,
+    physicalCuts?: ReadonlyMap<string, CutMesh>,
   ) {
     this.group.clear()
     show.reset()
@@ -117,17 +121,60 @@ export class ViewModelLayer {
       return 'future'
     }
     const next: typeof this.partEntries = new Map()
+    const nextPhysical: typeof this.physicalEntries = new Map()
+    const continuingIds = new Set([state.continuing?.id, state.continuing?.mirror?.peer])
+    const partById = new Map(parts.map((part) => [part.id, part]))
+    const visibleMirror = (part: Part) => {
+      const pair = physicalMirrors?.get(part.id)
+      return pair?.sources.every((source) => partById.get(source.id) === source &&
+        !source.hidden && !continuingIds.has(source.id)) ? pair : undefined
+    }
     for (const p of parts) {
       if (p.hidden || state.continuing?.id === p.id || state.continuing?.mirror?.peer === p.id) continue
+      const pair = visibleMirror(p)
       const cached = this.partEntries.get(p.id),
         sel = selected.has(p.id)
-      const cut = moving && (sel || movingPeers.has(p.id)) ? undefined : state.cuts.get(p.id)
+      // Bounds for a source half still use its logical CAD; ordinary rendered members use
+      // physical CAD so a nearby member's coping follows the continuous contour.
+      const cuts = !pair && !physicalMirrors?.has(p.id) && physicalCuts ? physicalCuts : state.cuts
+      const cut = moving && (sel || movingPeers.has(p.id)) ? undefined : cuts.get(p.id)
       const entry =
         cached && cached.part === p && cached.sel === sel && cached.cut === cut
           ? cached
           : { part: p, sel, cut, mesh: member(p, sel, cut) }
       if (entry === cached) this.partEntries.delete(p.id)
       next.set(p.id, entry)
+      if (pair) {
+        if (pair.physical.id === p.id) {
+          const physicalSelected = pair.sources.some((source) => selected.has(source.id))
+          const physicalCut = moving ? undefined : physicalCuts?.get(pair.physical.id)
+          const cachedPhysical = this.physicalEntries.get(pair.physical.id)
+          const physical = cachedPhysical?.mirror === pair && cachedPhysical.sel === physicalSelected &&
+            cachedPhysical.cut === physicalCut
+            ? cachedPhysical
+            : { mirror: pair, sel: physicalSelected, cut: physicalCut, mesh: member(pair.physical, physicalSelected, physicalCut) }
+          if (physical === cachedPhysical) this.physicalEntries.delete(pair.physical.id)
+          const mirror = pair.sources[0].mirror!
+          const origin = mirror.origin[mirror.axis]
+          const aSide = pair.sources[0].pts.reduce((furthest, point) => {
+            const side = point[mirror.axis] - origin
+            return Math.abs(side) > Math.abs(furthest) ? side : furthest
+          }, 0)
+          const aPositive = aSide > 0
+          physical.mesh.userData.mirrorSides = {
+            axis: mirror.axis, origin,
+            positive: pair.sources[aPositive ? 0 : 1].id,
+            negative: pair.sources[aPositive ? 1 : 0].id,
+          }
+          if (physical.mesh.material instanceof T.MeshPhongMaterial)
+            physical.mesh.material.color.set(pair.physical.color).multiplyScalar(state.lines && !physicalSelected ? 0.24 : 1)
+          this.group.add(physical.mesh)
+          nextPhysical.set(pair.physical.id, physical)
+        }
+        // The visible mesh is shared; bounds, guides and editable handles stay on the original half.
+        if (sel && selected.size === 1) show.part(p)
+        continue
+      }
       const role = assemblyRole(p.id)
       if (role === 'future' && !asm!.ghostFuture) continue
       const material = entry.mesh.material
@@ -139,8 +186,9 @@ export class ViewModelLayer {
     }
     for (const { mesh } of this.partEntries.values()) release(mesh)
     this.partEntries = next
+    for (const { mesh } of this.physicalEntries.values()) release(mesh)
+    this.physicalEntries = nextPhysical
 
-    const partById = new Map(parts.map((pt) => [pt.id, pt]))
     const nextObjects: typeof this.objectEntries = new Map()
     for (const o of objects) {
       if (o.hidden) continue
@@ -180,10 +228,12 @@ export class ViewModelLayer {
     // A cached assembly member may be detached from the scene while hidden.
     const roots = new Set(this.group.children)
     for (const { mesh } of this.partEntries.values()) roots.add(mesh)
+    for (const { mesh } of this.physicalEntries.values()) roots.add(mesh)
     for (const { group } of this.objectEntries.values()) roots.add(group)
     this.group.clear()
     for (const root of roots) release(root)
     this.partEntries.clear()
+    this.physicalEntries.clear()
     this.objectEntries.clear()
   }
 }

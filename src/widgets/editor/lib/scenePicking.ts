@@ -4,11 +4,20 @@ import { nodeAlignmentAnchors } from '@/features/edit-project'
 
 type Screen = (point: Vector3) => Vector2
 
+export function meshPartIdAtPoint(mesh: Object3D, point: Vector3): string {
+  const { id, mirrorSides } = mesh.userData as {
+    id: string
+    mirrorSides?: { axis: number; origin: number; positive: string; negative: string }
+  }
+  if (!mirrorSides) return id
+  const side = point.getComponent(mirrorSides.axis) - mirrorSides.origin
+  return Math.abs(side) <= 1e-8 ? id : side > 0 ? mirrorSides.positive : mirrorSides.negative
+}
+
 export function meshItemAtRay(ray: Raycaster, root: Object3D): string | undefined {
-  return ray
-    .intersectObjects(root.children, true)
-    .find((hit) => hit.object instanceof Mesh && typeof hit.object.userData.id === 'string')?.object.userData
-    .id
+  const hit = ray.intersectObjects(root.children, true)
+    .find((hit) => hit.object instanceof Mesh && typeof hit.object.userData.id === 'string')
+  return hit ? meshPartIdAtPoint(hit.object, hit.point) : undefined
 }
 
 /** Selection prioritizes guides, item measurement prioritizes the struck mesh. */

@@ -2,6 +2,7 @@ import type { Project } from '@/entities/project'
 import { getCustomObjectDef } from '@/entities/project/catalog'
 import type { CutMesh, Plan } from '@/entities/project/geometry'
 import { cutPlanInputs, prepareCutPlan } from './cutPlanning'
+import { manufacturingProject } from './manufacturingProject'
 
 export type ExportFormat = 'json' | 'step' | 'glb' | 'stl'
 export type ExportReadiness =
@@ -37,7 +38,8 @@ export function exportReadiness(project: Project, format: string, state: ExportC
   // JSON is a backup of the committed model, not the current preview or its CAD meshes.
   if (normalized === 'json') return { ready: true }
   if (state.hasPreview) return { ready: false, reason: 'preview', message: 'Сначала примените или отмените предварительное изменение' }
-  const input = cutPlanInputs(project)
+  const model = normalized === 'step' ? manufacturingProject(project) : project
+  const input = cutPlanInputs(model)
   const visibleObjects = (project.objects ?? []).filter((object) => !object.hidden)
   if (!input.outputParts.length && !visibleObjects.length) {
     return { ready: false, reason: 'empty', message: 'Нет видимых деталей' }
@@ -53,7 +55,7 @@ export function exportReadiness(project: Project, format: string, state: ExportC
       message: 'Для объекта «' + missingTemplate.name + '» не найден шаблон' + template + '. Добавьте его в библиотеку или скройте объект.',
     }
   }
-  const plan = state.plan ?? prepareCutPlan(input).plan
+  const plan = (model === project ? state.plan : undefined) ?? prepareCutPlan(input).plan
   const issue = state.warnings?.[0] ?? plan.issues[0]
   if (issue) return { ready: false, reason: 'cad-error', message: 'Перед экспортом исправьте ошибки в разделе «Стыки». ' + issue }
   // STEP rebuilds exact solids itself and rejects its own CAD failures. Mesh formats

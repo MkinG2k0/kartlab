@@ -104,6 +104,7 @@ import {
 } from '@/entities/project/catalog'
 import {
   joinParts,
+  projectContinuousMirrors,
   near,
   objectHasNodeHandles,
   objectNodeHandles,
@@ -218,6 +219,7 @@ const emptySets = () => new Set<string>()
 const EMPTY_OBJECTS: SceneObject[] = []
 const EMPTY_PINS: PinGroup[] = []
 const EMPTY_LINKS: ObjectLink[] = []
+const EMPTY_SCENE_CUT_PARTS: Part[] = []
 const validGridStep = (step: number) => Number.isFinite(step) && step >= 0.001 && step <= 1e5
 function initialSettings(): Settings {
   let lines = false
@@ -423,6 +425,17 @@ export default function Editor({
     },
     message,
   })
+  const physicalMirrors = useMemo(
+    () => projectContinuousMirrors(p),
+    [p.parts, p.joints, p.objects],
+  )
+  const showPhysicalMirrors = !assemblyOpen && !kinematics.enabled && physicalMirrors.byPhysicalId.size > 0
+  const sceneCutProject = useMemo(() => showPhysicalMirrors
+    ? { ...p, parts: physicalMirrors.parts, joints: physicalMirrors.joints }
+    : { ...p, parts: EMPTY_SCENE_CUT_PARTS, joints: undefined },
+    [p, physicalMirrors, showPhysicalMirrors],
+  )
+  const physicalCad = useJoints(sceneCutProject)
   useEffect(() => {
     if (!assemblyOpen || !currentAssemblyStep) return
     const el = treeListRef.current?.querySelector('.tree-row.asm-current')
@@ -1152,6 +1165,9 @@ export default function Editor({
     ...settings,
     projection3d,
     cuts: inspectCuts,
+    physicalMirrors: showPhysicalMirrors ? physicalMirrors : undefined,
+    physicalCuts: showPhysicalMirrors ? physicalCad.cuts : undefined,
+    mirrorRules: showPhysicalMirrors ? p.joints : undefined,
     parts: inspectParts,
     objects: inspectObjects,
     hideSceneObjects,
@@ -1272,7 +1288,7 @@ export default function Editor({
   useLayoutEffect(() => {
     const all = viewport.current?.allMeasurementBounds()
     if (all) refreshMeasurementBounds(all)
-  }, [measurementPins, measureMode, measureItem, measurePoints, inspectParts, inspectObjects, inspectCuts, refreshMeasurementBounds])
+  }, [measurementPins, measureMode, measureItem, measurePoints, inspectParts, inspectObjects, inspectCuts, physicalCad.cuts, physicalMirrors, showPhysicalMirrors, refreshMeasurementBounds])
   useEditorShortcuts({
     modalOpen: Boolean(modal),
     draftKind: tx.kind,
@@ -2319,10 +2335,12 @@ export default function Editor({
                                 Привязать узел к оси симметрии
                               </button>
                             )}
-                            {canMergeMirror && (
-                              <button className="btn wide" onClick={mergeWithMirror}>
+                            {single && physicalMirrors.bySourceId.has(single.id) ? (
+                              <small>Цельная деталь на плоскости зеркала. Зеркальное редактирование остаётся.</small>
+                            ) : canMergeMirror && (
+                              <button className="btn wide" onClick={mergeWithMirror} title="Сливает контуры и снимает зеркальную связь">
                                 <Link2 />
-                                Объединить с симметрией
+                                Слить контуры без симметрии
                               </button>
                             )}
                             <button className="btn wide" onClick={unlinkSymmetry}>
