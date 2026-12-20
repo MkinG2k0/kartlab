@@ -72,7 +72,7 @@ try {
     { command: true, target: 'range' },
     { draftKind: 'slider' },
     true,
-    [['history', false]],
+    [['history', false, true]],
   )
   test(
     'range Meta+Shift+Z requests redo',
@@ -80,15 +80,15 @@ try {
     { command: true, shift: true, target: 'range' },
     { draftKind: 'slider' },
     true,
-    [['history', true]],
+    [['history', true, true]],
   )
   test(
-    'ordinary focused field owns undo',
+    'focused field routes physical KeyZ to editor undo',
     'KeyZ',
-    { command: true, target: 'input' },
+    { key: 'я', command: true, target: 'input' },
     { draftKind: 'slider' },
-    false,
-    [],
+    true,
+    [['history', false, true]],
   )
   test(
     'a modal owns Escape before any draft',
@@ -232,7 +232,6 @@ try {
   )
   for (const [code, input] of [
     ['Delete', { target: 'textarea' }],
-    ['KeyZ', { target: 'textarea', command: true }],
     ['ArrowRight', { target: 'textarea' }],
   ]) {
     test('text editing owns ' + code, code, input, { inspectOpen: true }, false, [])

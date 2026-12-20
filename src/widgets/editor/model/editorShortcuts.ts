@@ -27,7 +27,7 @@ type ShortcutState = {
 }
 
 type ShortcutActions = {
-  history: (forward: boolean) => void
+  history: (forward: boolean, keepFocus?: boolean) => void
   cancelPreview: () => void
   closeMeasurements: () => void
   frameSelection: () => void
@@ -62,14 +62,10 @@ export function dispatchEditorShortcut(
   actions: ShortcutActions,
 ): boolean {
   const { code, key, command, shift, alt, repeat, target } = input
-  if (
-    !state.modalOpen &&
-    state.draftKind === 'slider' &&
-    target === 'range' &&
-    command &&
-    (code === 'KeyZ' || code === 'KeyY')
-  ) {
-    actions.history(code === 'KeyY' || shift)
+  if (!state.modalOpen && command && !alt && (code === 'KeyZ' || code === 'KeyY')) {
+    if (!state.measureMode && target === 'other' && actions.handleViewportKey()) return true
+    if (target === 'other') actions.history(code === 'KeyY' || shift)
+    else actions.history(code === 'KeyY' || shift, true)
     return true
   }
   if (!state.modalOpen && state.draftKind && key === 'Escape') {
@@ -87,8 +83,6 @@ export function dispatchEditorShortcut(
 
   if (state.measureMode) {
     if (code === 'Escape') actions.closeMeasurements()
-    else if (command && code === 'KeyZ') actions.history(shift)
-    else if (command && code === 'KeyY') actions.history(true)
     else if (!command && code === 'KeyF') actions.frameSelection()
     else if (!command && !shift && code === 'KeyH') {
       if (alt) actions.showAll()
@@ -157,9 +151,7 @@ export function dispatchEditorShortcut(
     if (repeat) return true
     return actions.objectClipboard(code === 'KeyC' ? 'copy' : code === 'KeyX' ? 'cut' : 'paste')
   }
-  if (command && code === 'KeyZ') actions.history(shift)
-  else if (command && code === 'KeyY') actions.history(true)
-  else if (command && code === 'KeyA') actions.selectVisible()
+  if (command && code === 'KeyA') actions.selectVisible()
   else if (command && code === 'KeyG') {
     if (state.hasSelection) {
       if (shift) actions.ungroup()
