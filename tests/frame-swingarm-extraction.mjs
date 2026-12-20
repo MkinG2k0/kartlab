@@ -35,6 +35,8 @@ try {
   assert.ok(Math.abs(f.markers.pivotCenters[0][1]-120)<1e-6)
   assert.equal(frame({rearClose:0}).parts.length,4)
   assert.equal(frame({rearClose:2,dropZ:-100,trussStyle:1,bushingInset:30,extraCrossOffset:290}).parts.length,14)
+  frame({rearClose:2, frontChamferDeg:40, bushingInset:30, dropZ:-65})
+  frame({rearClose:0, frontChamferDeg:40})
   assert.throws(() => extractSwingarmFrame(object, 0),/толщину/)
   console.log('Swingarm extraction OK')
 } finally { await server.close() }

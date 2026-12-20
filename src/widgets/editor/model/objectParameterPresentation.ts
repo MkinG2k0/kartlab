@@ -94,7 +94,7 @@ const groups: Record<Exclude<SceneObjectType, 'custom'>, GroupDefinition[]> = {
     group('bearings', 'Подшипники', 'bearingSpan', 'bearingAngle'),
   ],
   rear_swingarm: [
-    primary('length', 'pivotSpan', 'rearWidth', 'tubeSize', 'dropZ'),
+    primary('length', 'pivotSpan', 'rearWidth', 'tubeSize', 'dropZ', 'frontChamferDeg'),
     group(
       'bushings',
       'Втулки и крепления к раме',

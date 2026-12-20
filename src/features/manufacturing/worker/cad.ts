@@ -26,6 +26,7 @@ import { type Part, type Coord, type SceneObject, sideAxes, vec, xyz, segments, 
 import { cornerCutPlane } from '@/entities/project/geometry'
 import { chainPath, sprocketProfile, axleProfile, driveError } from '@/entities/project/catalog'
 import { lowerEye, steeringTip, wishboneKnuckleDims, wishboneStaticPose, type MovingGroup } from '@/entities/project/geometry'
+import { rearSwingarmTubeFrames, tubeFrameSpans } from '@/entities/project/catalog/assemblies/rearSwingarmTubeFrames'
 import { armMountDepth, pivotBushingMateMetrics, pivotBushingMetrics, rearSwingarmLayout } from '@/entities/project/catalog'
 import { normalizeObjectParams } from '@/entities/project/catalog'
 import { customObjectJointRules, evaluateCustomObject } from '@/entities/project/catalog'
@@ -1013,19 +1014,12 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
         halfBushing,
         tubeR,
         frontCrossX,
-        frontCrossHalfY,
         axleX,
         axlePosX,
         bearR,
         bearingDrop,
-        rearClose,
         reinfCrossX,
         hasReinfCross,
-        extraCrossX,
-        hasExtraCross,
-        extraCrossPt,
-        sideArmPath,
-        bushingBlockPath,
         pitchDeg,
         upX,
         upZ,
@@ -1035,25 +1029,17 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
       } = l
       const armR = Math.max(7, p.tubeSize * 0.48)
       const fPt = beamAtX(frontCrossX)
-      const rcPt = beamAtX(reinfCrossX)
-      const beamBox = (length: number, width: number, center: Coord) =>
-        makeBaseBox(length, width, p.tubeSize)
-          .translate(0, 0, -tubeR)
-          .rotate(-pitchDeg, [0, 0, 0], [0, 1, 0])
-          .translate(...center)
-      const solids: Shape3D[] = [
-        bushingBlockPath(1)
-          ? beamBox(p.tubeSize, frontCrossHalfY * 2, [frontCrossX, 0, fPt.z])
-          : cylBetween([frontCrossX, -frontCrossHalfY, fPt.z], [frontCrossX, frontCrossHalfY, fPt.z], armR),
-      ]
-      if (hasReinfCross) {
-        solids.push(cylBetween([reinfCrossX, -rcPt.y, rcPt.z], [reinfCrossX, rcPt.y, rcPt.z], armR))
-      }
-      if (hasExtraCross) {
-        solids.push(
-          cylBetween([extraCrossX, -extraCrossPt.y, extraCrossPt.z], [extraCrossX, extraCrossPt.y, extraCrossPt.z], armR),
-        )
-      }
+      const solids: Shape3D[] = rearSwingarmTubeFrames(p, l).flatMap((frame) =>
+        tubeFrameSpans(frame).map(([start, end]) => {
+          const a = start.map(xyz), b = end.map(xyz)
+          const faces = [makePolygon([...a].reverse()), makePolygon(b)]
+          for (let i = 0; i < 4; i++) {
+            const j = (i + 1) % 4
+            faces.push(makePolygon([a[i], a[j], b[j], b[i]]))
+          }
+          return makeSolid(faces)
+        }),
+      )
       for (const sy of [-1, 1]) {
         appendPivotBushingSolids(
           solids,
@@ -1063,15 +1049,6 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
           p.frameMounts,
           p.mountDepth,
         )
-        const block = bushingBlockPath(sy)
-        if (block) {
-          const [a, b] = block.map(vec)
-          solids.push(beamBox(a.distanceTo(b), p.tubeSize, xyz(a.lerp(b, 0.5))))
-        }
-        const path = sideArmPath(sy)
-        for (let i = 1; i < path.length; i++) {
-          solids.push(cylBetween(path[i - 1], path[i], armR))
-        }
         const by = sy * axPt.y
         if (bearingDrop > 0) {
           const rPlate = bearR + 7
@@ -1105,9 +1082,6 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
             cylBetween(t0, [axleX - upX * (tubeR * 0.5), sy * axPt.y, axPt.z - upZ * (tubeR * 0.5)], armR * 0.72),
           )
         }
-      }
-      if (rearClose >= 1) {
-        solids.push(cylBetween(sideArmPath(-1).at(-1)!, sideArmPath(1).at(-1)!, armR))
       }
       if (p.trussStyle >= 1) {
         const gX = hasReinfCross ? reinfCrossX : Math.max(frontCrossX + p.tubeSize * 1.5, axleX * 0.45)
