@@ -61,7 +61,10 @@ export function extractSwingarmFrame(object: SceneObject, wallThicknessMm: numbe
     if (x === l.frontCrossX) {
       ys.push(-l.frontCrossHalfY, l.frontCrossHalfY)
       if (p.trussStyle >= 1) ys.push(0)
-      if (l.bushingBlockPath(1)) ys.push(-l.halfBushing, l.halfBushing)
+      for (const side of [-1, 1]) {
+        const block = l.bushingBlockPath(side)
+        if (block) ys.push(block[1][1])
+      }
     }
     tube(key, name, ys.sort((a,b) => a-b).map(y => [x,y,right[2]]))
   }
@@ -71,10 +74,8 @@ export function extractSwingarmFrame(object: SceneObject, wallThicknessMm: numbe
     const xs = new Set([...rail.map(v => v[0]), ...stations.keys(), l.axleX])
     if (p.trussStyle >= 1) { xs.add(gx); xs.add(wx) }
     tube('rail'+s, 'Продольная балка '+side, [...xs].sort((a,b) => a-b).map(x => at(x,s)))
-    if (l.bushingBlockPath(s)) {
-      tube('block'+s, 'Балка втулки '+side, [[l.a0x,s*l.halfBushing,0],
-        [l.frontCrossX,s*l.halfBushing,at(l.frontCrossX,s)[2]]])
-    }
+    const block = l.bushingBlockPath(s)
+    if (block) tube('block'+s, 'Балка втулки '+side, block)
     if (p.trussStyle >= 1) {
       const front = at(l.frontCrossX,s), axle = at(l.axleX,s)
       const bottom: Coord = [front[0]-l.upX*p.tubeSize*2.1, front[1], front[2]-l.upZ*p.tubeSize*2.1]
