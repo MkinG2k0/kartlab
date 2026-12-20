@@ -27,6 +27,15 @@ try {
         tubeDiameter: 22, withHub: 1, hubLength: 52, shockOffset: 130, frameMounts: 2,
       },
     })
+    for (const shift of [-12.7, 0, 12.7]) {
+      const shifted = { ...arm, params: { ...arm.params, upperMountOffsetX: shift } }
+      for (const label of ['Крепление верх', 'База к раме верх', 'Крепление низ', 'База к раме низ', 'Ступица 4×110', 'Ухо аморта']) {
+        const delta = snap(shifted, label).clone().sub(snap(arm, label))
+        close(delta.x, label.endsWith('верх') ? shift : 0)
+        close(delta.y, 0)
+        close(delta.z, 0)
+      }
+    }
     const hub = snap(arm, 'Ступица 4×110')
     const brake = createSceneObject('brake', [], { pos: hub.toArray() })
     const sw = createSceneObject('rear_swingarm', [], { pos: [500, 0, 240], params: { frameMounts: 2, length: 510 } })
@@ -129,7 +138,7 @@ try {
       links: [], status() {}, edit(_parts, objects) { result = objects[0] },
     },
     motion: { rotate: false, point: 1, delta: new Vector3(), axis: 2, start: new Vector2() },
-    pos: new Vector2(), moveGuide: new Group(), snapGuide: new Group(), marker: {},
+    rig: { pixelsPerUnit: () => 1 }, pos: new Vector2(), moveGuide: new Group(), snapGuide: new Group(), marker: {},
     clear() {}, rebuild() {}, screen: (v) => new Vector2(v.x, v.z),
   })
   view.finish()
@@ -418,7 +427,7 @@ try {
       customAxis: new Vector3(0, 1, 0), axisLabel: 'Лок. Y', value: '-20',
       start: new Vector2(),
     },
-    pos: new Vector2(), moveGuide: new Group(), snapGuide: new Group(), marker: {},
+    rig: { pixelsPerUnit: () => 1 }, pos: new Vector2(), moveGuide: new Group(), snapGuide: new Group(), marker: {},
     clear() {}, rebuild() {}, screen: (v) => new Vector2(v.y, v.z),
   })
   assert.equal(armView.moveAxes().axes.length, 2)

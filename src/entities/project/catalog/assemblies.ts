@@ -182,7 +182,7 @@ export function assemblySize(type: AssemblyType, p: Record<string, number>): Coo
       const h = (p.mode === 2 ? p.armSpacing : 0) + maxReach * Math.sin(rad) + p.tubeDiameter * 2.5
       const mountPad =
         p.frameMounts >= 1 ? Math.max(p.mountDepth, p.upperMountDepth ?? 0) + Math.abs(p.upperMountOffsetY ?? 0) : 0
-      return [Math.max(p.pivotWidth, p.tubeDiameter * 2), maxReach * Math.cos(rad) + p.tubeDiameter + mountPad, h]
+      return [Math.max(p.pivotWidth, p.tubeDiameter * 2) + (p.mode === 2 ? Math.abs(p.upperMountOffsetX ?? 0) : 0), maxReach * Math.cos(rad) + p.tubeDiameter + mountPad, h]
     }
     case 'skid_plate': {
       const ribPad = p.ribStyle > 0 ? p.ribHeight * 2 : 0
@@ -393,12 +393,12 @@ export function assemblySnapPoints(type: AssemblyType, p: Record<string, number>
       }
       const pts: { offset: T.Vector3; label: string }[] = [
         { offset: new T.Vector3(0, 0, 0), label: 'Крепление низ' },
-        { offset: new T.Vector3(0, sign * upperOff, p.armSpacing), label: 'Крепление верх' },
+        { offset: new T.Vector3(p.upperMountOffsetX ?? 0, sign * upperOff, p.armSpacing), label: 'Крепление верх' },
       ]
       if (p.frameMounts >= 1) {
         pts.push(
           { offset: new T.Vector3(0, base(false), 0), label: 'База к раме низ' },
-          { offset: new T.Vector3(0, base(true), p.armSpacing), label: 'База к раме верх' },
+          { offset: new T.Vector3(p.upperMountOffsetX ?? 0, base(true), p.armSpacing), label: 'База к раме верх' },
         )
       }
       if (p.shockOffset > 0) {

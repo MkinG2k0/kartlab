@@ -780,6 +780,7 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
         const mat = staticPose?.[group]
         solids.push(mat ? transformCad(shape, mat) : shape)
       }
+      const upperBaseX = mode === 2 ? p.upperMountOffsetX ?? 0 : 0
       const upperBaseY = mode === 2 ? sign * (p.upperMountOffsetY ?? 0) : 0
       const addCadPivotMount = (cy: number, cz: number, sleeveLen: number, sleeveR: number, upper: boolean) => {
         if (p.frameMounts < 1) return
@@ -789,25 +790,25 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
         const innerSpan = sleeveLen + 6
         const earOffX = innerSpan / 2 + tabThick / 2
         const earLenY = depth + halfH
+        const cx = upper ? upperBaseX : 0
         const earMidY = cy - sign * (depth - halfH) * 0.5
         for (const sx of [-1, 1]) {
-          solids.push(makeBaseBox(tabThick, earLenY, halfH * 2).translate(sx * earOffX, earMidY, cz - halfH))
+          solids.push(makeBaseBox(tabThick, earLenY, halfH * 2).translate(cx + sx * earOffX, earMidY, cz - halfH))
         }
         if (p.frameMounts >= 2) {
           solids.push(
-            makeBaseBox(innerSpan + tabThick * 2, 6, halfH * 2).translate(0, cy - sign * (depth + 3), cz - halfH),
+            makeBaseBox(innerSpan + tabThick * 2, 6, halfH * 2).translate(cx, cy - sign * (depth + 3), cz - halfH),
           )
         }
         solids.push(
           makeCylinder(
             Math.max(4, rTube * 0.42),
             innerSpan + tabThick * 2 + 16,
-            [-(innerSpan / 2 + tabThick + 8), cy, cz],
+            [cx - (innerSpan / 2 + tabThick + 8), cy, cz],
             [1, 0, 0],
           ),
         )
       }
-
       if (mode === 0 || mode === 2) {
         pushMoving('lower', makeCylinder(pivotR, p.pivotWidth, [-p.pivotWidth / 2, 0, 0], [1, 0, 0]))
         addCadPivotMount(0, 0, p.pivotWidth, pivotR, false)
@@ -829,18 +830,17 @@ export function buildSceneObjectCad(obj: SceneObject, parts?: Part[]): Shape3D {
           pushMoving('lower', bolt)
         }
       }
-
       if (mode === 1 || mode === 2) {
         const zUp = mode === 2 ? p.armSpacing : 0
         const uReach = p.upperReach
         const rUp = rTube * 0.9
         const upOuterW = outerW * 0.92
-        pushMoving('upper', makeCylinder(pivotR * 0.92, p.pivotWidth, [-p.pivotWidth / 2, upperBaseY, zUp], [1, 0, 0]))
+        pushMoving('upper', makeCylinder(pivotR * 0.92, p.pivotWidth, [upperBaseX - p.pivotWidth / 2, upperBaseY, zUp], [1, 0, 0]))
         addCadPivotMount(upperBaseY, zUp, p.pivotWidth, pivotR * 0.92, true)
         for (const sx of [-1, 1]) {
-          const elbow: Coord = [sx * xAttach * 0.72, upperBaseY + sign * (uReach * 0.56), zUp]
+          const elbow: Coord = [upperBaseX * 0.44 + sx * xAttach * 0.72, upperBaseY + sign * (uReach * 0.56), zUp]
           const tip: Coord = [sx * upOuterW * 0.44, upperBaseY + sign * uReach, zUp]
-          pushMoving('upper', cylBetween([sx * xAttach, upperBaseY, zUp], elbow, rUp))
+          pushMoving('upper', cylBetween([upperBaseX + sx * xAttach, upperBaseY, zUp], elbow, rUp))
           pushMoving('upper', cylBetween(elbow, tip, rUp))
         }
         pushMoving('upper', makeCylinder(outerR * 0.92, upOuterW, [-upOuterW / 2, upperBaseY + sign * uReach, zUp], [1, 0, 0]))
