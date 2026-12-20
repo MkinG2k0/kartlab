@@ -80,7 +80,7 @@ const groups: Record<Exclude<SceneObjectType, 'custom'>, GroupDefinition[]> = {
     group('geometry', 'Геометрия рычагов', 'armSpacing', 'armAngle', 'tubeDiameter'),
     group('shock', 'Амортизатор', 'shockOffset'),
     group('hub', 'Ступица и кулак', 'withHub', 'hubLength', 'knuckleHeight', 'knuckleDeltaY'),
-    group('mount', 'Крепления к раме', 'frameMounts', 'mountDepth', 'upperMountDepth', 'upperMountOffsetY'),
+    group('mount', 'Крепления к раме', 'frameMounts', 'mountDepth', 'upperMountDepth', 'upperMountOffsetX', 'upperMountOffsetY'),
   ],
   skid_plate: [
     primary('thickness', 'w', 'd', 'cornerRadius'),

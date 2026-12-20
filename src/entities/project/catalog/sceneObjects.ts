@@ -267,7 +267,7 @@ export function validateObjectParams(
   for (const field of entry.fields) {
     const raw = params[field.key]
     const optionalLegacyField = type === 'plate' && isPlateHoleField(field.key) ||
-      type === 'a_arm' && ['upperMountDepth', 'upperMountOffsetY', 'knuckleHeight', 'knuckleDeltaY'].includes(field.key)
+      type === 'a_arm' && ['upperMountDepth', 'upperMountOffsetX', 'upperMountOffsetY', 'knuckleHeight', 'knuckleDeltaY'].includes(field.key)
     const val = raw === undefined && optionalLegacyField ? (entry.defaults[field.key] ?? 0) : raw
     if (typeof val !== 'number' || !Number.isFinite(val)) {
       return `Укажите корректное число для поля «${field.label}»`
