@@ -229,7 +229,7 @@ export function useEditorEditing(
     makeGroup,
     close,
   })
-  function history(forward = false) {
+  function history(forward = false, keepFocus = false) {
     if (tx.kind) {
       if (forward) return
       if (filletDraft) cornerCommands.cancelFillet()
@@ -237,7 +237,8 @@ export function useEditorEditing(
       return
     }
     if (!tx.travel(forward)) return
-    reset()
+    if (!keepFocus) reset()
+    else viewport.current?.clear()
     if (measureMode === 'points') setTool('measure')
   }
   return {

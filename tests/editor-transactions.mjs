@@ -264,10 +264,19 @@ try {
   assert.equal((await rpc('get_project')).objects[0].params.length, 420)
   assert.equal(await writes(), beforeDrag + 1)
   assert.deepEqual(await history(base.id), [sliderHistory[0] + 1, 0])
-  await key('Control+z')
+  const length = field('Длина по осям')
+  await length.fill('999')
+  await length.press('Control+z')
   assert.equal((await rpc('get_project')).objects[0].params.length, 320)
-  await key('Control+y')
+  assert.equal(await length.inputValue(), '320')
+  assert.ok(await length.evaluate((input) => input === document.activeElement))
+  await length.blur()
+  assert.equal((await rpc('get_project')).objects[0].params.length, 320, 'blur must not commit the stale 999 draft')
+  await range.focus()
+  await range.press('Control+Shift+z')
   assert.equal((await rpc('get_project')).objects[0].params.length, 420)
+  assert.ok(await range.evaluate((input) => input === document.activeElement))
+  assert.deepEqual(await history(base.id), [sliderHistory[0] + 1, 0])
   // The same editor inside a custom object has two boundaries: finishing a
   // slider updates the unpublished template scene; only publishing changes the library.
   const name = 'Проверка черновика амортизатора'

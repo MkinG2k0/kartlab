@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { fmt, type Coord } from '@/entities/project'
 import { axes } from '@/shared/lib/viewport'
+import { hasActiveModal } from '@/shared/ui'
 
 export function Num({
   value,
@@ -28,7 +29,7 @@ export function Num({
         readOnly={readonly}
         placeholder={mixed ? '—' : undefined}
         value={raw ?? (mixed ? '' : fmt(value))}
-        onChange={(e) => change(e.target.value)}
+        onChange={(e) => { skip.current = false; change(e.target.value) }}
         onFocus={(e) => {
           skip.current = false
           e.target.select()
@@ -39,7 +40,10 @@ export function Num({
           change(undefined)
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') {
+          if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.nativeEvent.isComposing && !hasActiveModal() && ['KeyZ', 'KeyY'].includes(e.code)) {
+            skip.current = true
+            change(undefined)
+          } else if (e.key === 'Escape') {
             skip.current = true
             e.currentTarget.blur()
           } else if (e.key === 'Enter') e.currentTarget.blur()
