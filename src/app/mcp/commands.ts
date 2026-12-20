@@ -1846,7 +1846,7 @@ export async function executeMcpMethod(
         orientation: objectWorldOrientation(o, p.parts),
         sizeMm: b.size.map(r1),
         bboxMm: { min: b.min.map(r1), max: b.max.map(r1) },
-        params: o.type === 'custom' ? normalizeObjectParams(o.type, o.params, o.customId) : o.params,
+        params: o.type === 'custom' || o.type === 'rear_axle' ? normalizeObjectParams(o.type, o.params, o.customId) : o.params,
         ...(o.sourcePartIds?.length ? { sourcePartIds: o.sourcePartIds, sourcePartNames } : {}),
         snapPoints: objectSnapPoints(o, p.parts).map((sp) => ({
           label: sp.label,
@@ -1880,7 +1880,7 @@ export async function executeMcpMethod(
             name: obj?.name ?? n.id,
             node: objectLinkNodeLabel(n, obj),
             ...(n.snapId === undefined ? {} : { snapId: n.snapId }),
-            ...(obj?.type === 'custom' && !resolveLinkNodePos(n, p.objects ?? [], p.parts) ? { unavailable: true } : {}),
+            ...(obj && !resolveLinkNodePos(n, p.objects ?? [], p.parts) ? { unavailable: true } : {}),
           }
         }
         return {

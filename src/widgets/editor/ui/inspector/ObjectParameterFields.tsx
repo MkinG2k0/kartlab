@@ -106,6 +106,23 @@ export function ObjectParameterFields({
               />
             )
           const cur = normParams[f.key] ?? entry.defaults[f.key]
+          if (singleObj.type === 'rear_axle' && f.key === 'bearingEnabled') {
+            return (
+              <div key={f.key} className="param-field">
+                <label className="flex items-center justify-between gap-2">
+                  <span>{f.label}</span>
+                  <input type="checkbox" checked={cur === 1} onChange={(e) => {
+                    const enabled = e.currentTarget.checked
+                    const next = { ...instanceParams, bearingEnabled: Number(enabled) }
+                    const problem = validateObjectParams('rear_axle', next)
+                    if (problem) message(problem)
+                    else patchObjects({ params: next })
+                  }} />
+                </label>
+                {f.hint && <small className="param-hint">{f.hint}</small>}
+              </div>
+            )
+          }
           if (f.kind === 'toggle') {
             const on = cur >= 0.5
             return (

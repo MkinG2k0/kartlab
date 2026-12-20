@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { normalizeAxleBearings, rearAxleSliderBounds } from './assemblies/rearAxleBearings'
 import { buildPlateMesh, plateCatalogEntry, validatePlateParams } from './plate'
 import { isPlateHoleField, mirrorPlateHoles, readPlateHoles, samePlateHoles } from './plateHoles'
 import { previewPose, snapGroup, wishbonePoseAt } from '../geometry/suspension'
@@ -251,6 +252,7 @@ export function normalizeObjectParams(
       out[field.key] = field.integer ? Math.round(val) : val
     }
   }
+  if (type === 'rear_axle') normalizeAxleBearings(raw, out)
   return out
 }
 
@@ -266,7 +268,7 @@ export function validateObjectParams(
   const entry = getCatalogEntry(type)
   for (const field of entry.fields) {
     const raw = params[field.key]
-    const optionalLegacyField = type === 'plate' && isPlateHoleField(field.key) ||
+    const optionalLegacyField = (type === 'rear_axle' && field.key === 'bearingEnabled') || type === 'plate' && isPlateHoleField(field.key) ||
       type === 'a_arm' && ['upperMountDepth', 'upperMountOffsetY', 'knuckleHeight', 'knuckleDeltaY'].includes(field.key)
     const val = raw === undefined && optionalLegacyField ? (entry.defaults[field.key] ?? 0) : raw
     if (typeof val !== 'number' || !Number.isFinite(val)) {
@@ -424,34 +426,7 @@ export function sliderBounds(
     if (k === 'cornerRadius') max = Math.min(max, Math.max(0, Math.floor(minSide / 2 - 1)))
     else if (k === 'w' || k === 'd') min = Math.max(min, Math.ceil((params.cornerRadius ?? 0) * 2 + 2))
   } else if (type === 'rear_axle') {
-    if (k === 'sprocketPos') {
-      const lim = Math.max(0, Math.floor(params.length / 2 - 35))
-      min = Math.max(min, -lim)
-      max = Math.min(max, lim)
-    } else if (k === 'brakePos') {
-      const lim = Math.max(0, Math.floor(params.length / 2 - 40))
-      min = Math.max(min, -lim)
-      max = Math.min(max, lim)
-    } else if (k === 'bearingSpan') {
-      max = Math.min(max, Math.max(0, Math.floor(params.length - 80)))
-    } else if (k === 'sprocketDiameter') {
-      min = Math.max(min, Math.ceil(params.shaftDiameter + 35))
-    } else if (k === 'discDiameter') {
-      min = Math.max(min, Math.ceil(params.shaftDiameter + 45))
-    } else if (k === 'shaftDiameter') {
-      max = Math.min(max, Math.floor(Math.min(params.sprocketDiameter - 35, params.discDiameter - 45)))
-    } else if (k === 'length') {
-      min = Math.max(
-        min,
-        Math.ceil(
-          Math.max(
-            Math.abs(params.sprocketPos) * 2 + 70,
-            Math.abs(params.brakePos) * 2 + 80,
-            params.bearingSpan > 0 ? params.bearingSpan + 80 : 0,
-          ),
-        ),
-      )
-    }
+    ({ min, max } = rearAxleSliderBounds(k, params, min, max))
   } else if (type === 'rear_swingarm') {
     const inset = params.bushingInset ?? 0
     const { hardwareExtra, minSpan, maxInset } = rearSwingarmBushingSpacing(params)

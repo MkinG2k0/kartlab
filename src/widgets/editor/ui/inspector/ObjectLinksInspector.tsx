@@ -55,7 +55,7 @@ export function ObjectLinksInspector({
                   : 'Узел ' + (Number(other.node) + 1)
                 : objectLinkNodeLabel(other, otherObject)
             const unavailable = (end: ObjectLinkNode, object?: SceneObject) =>
-              object?.type === 'custom' && resolveLinkNodePos(end, objects, parts) === null
+              object != null && resolveLinkNodePos(end, objects, parts) === null
             return (
               <span key={lnk.id} className="linked-part-chip">
                 <span>

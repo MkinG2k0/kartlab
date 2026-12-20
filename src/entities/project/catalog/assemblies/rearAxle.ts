@@ -1,7 +1,10 @@
 import * as T from 'three'
 import { axleProfile, sprocketDisk } from '../drive'
 import { DEG } from './meshPrimitives'
+import { appendAxleBearings, DEFAULT_BEARING_SPAN } from './rearAxleBearings'
 import type { ObjectCatalogEntry, PartMeshSpec } from './contracts'
+
+export { AXLE_BEARING_NODES, BEARING_END_MARGIN, axleBearingsEnabled, isAxleBearingNode } from './rearAxleBearings'
 
 export const rearAxleCatalogEntry: ObjectCatalogEntry = {
   type: 'rear_axle',
@@ -27,7 +30,8 @@ export const rearAxleCatalogEntry: ObjectCatalogEntry = {
     discThickness: 6,
     caliperSize: 64,
     caliperAngle: 45,
-    bearingSpan: 480,
+    bearingEnabled: 0,
+    bearingSpan: DEFAULT_BEARING_SPAN,
     bearingAngle: 0,
   },
   fields: [
@@ -73,6 +77,13 @@ export const rearAxleCatalogEntry: ObjectCatalogEntry = {
       hint: 'Поворот суппорта вокруг диска в плоскости XZ',
     },
     {
+      key: 'bearingEnabled',
+      label: 'Подшипники на валу',
+      kind: 'toggle',
+      min: 0, max: 1, integer: true,
+      hint: 'Отключение скрывает корпуса и точки привязки, не сбрасывая разнос и угол.',
+    },
+    {
       key: 'bearingSpan',
       label: 'Разнос подшипников',
       unit: 'мм',
@@ -81,7 +92,7 @@ export const rearAxleCatalogEntry: ObjectCatalogEntry = {
       sliderMin: 0,
       sliderMax: 1000,
       step: 10,
-      hint: '0 = без подшипников, >0 = пара корпусов на ±разнос/2',
+      hint: 'Расстояние между центрами подшипников вдоль вала',
     },
     {
       key: 'bearingAngle',
@@ -258,64 +269,7 @@ export function buildRearAxleParts(p: Record<string, number>, seg: number): Part
     rotation: [0, -p.caliperAngle + 90, 0],
   })
 
-  // Pillow-block bearings
-  if (p.bearingSpan > 0) {
-    const bOutR = shaftR + 14
-    const ringShape = new T.Shape()
-    ringShape.absarc(0, 0, bOutR, 0, Math.PI * 2, false)
-    const ringBore = new T.Path()
-    ringBore.absarc(0, 0, shaftR + 3, 0, Math.PI * 2, true)
-    ringShape.holes.push(ringBore)
-    const housingBase = new T.ExtrudeGeometry(ringShape, {
-      depth: 26,
-      bevelEnabled: false,
-      curveSegments: seg,
-    })
-    housingBase.translate(0, 0, -13)
-    housingBase.rotateX(Math.PI / 2)
-
-    const bRad = p.bearingAngle * DEG
-    const cb = Math.cos(bRad)
-    const sb = Math.sin(bRad)
-    const rotY = (lx: number, lz: number): [number, number] => [lx * cb + lz * sb, -lx * sb + lz * cb]
-    const [footX, footZ] = rotY(0, -(bOutR + 3))
-
-    for (const sy of [-1, 1]) {
-      const by = sy * (p.bearingSpan / 2)
-      parts.push({
-        geometry: housingBase.clone(),
-        color: '#383f4d',
-        position: [0, by, 0],
-        showEdges: true,
-        edgeAngle: 35,
-      })
-      parts.push({
-        geometry: new T.CylinderGeometry(shaftR + 3.5, shaftR + 3.5, 32, seg),
-        color: '#9aa4b5',
-        position: [0, by, 0],
-      })
-      parts.push({
-        geometry: new T.BoxGeometry(bOutR * 2.5, 28, 12),
-        color: '#383f4d',
-        position: [footX, by, footZ],
-        rotation: [0, p.bearingAngle, 0],
-        showEdges: true,
-        edgeAngle: 35,
-      })
-      for (const sx of [-1, 1]) {
-        const boltGeo = new T.CylinderGeometry(3.5, 3.5, 16, 6)
-        boltGeo.rotateX(Math.PI / 2)
-        const [bx, bz] = rotY(sx * (bOutR * 0.9), -(bOutR - 1))
-        parts.push({
-          geometry: boltGeo,
-          color: '#dde3ed',
-          position: [bx, by, bz],
-          rotation: [0, p.bearingAngle, 0],
-        })
-      }
-    }
-    housingBase.dispose()
-  }
+  appendAxleBearings(parts, p, seg)
 
   return parts
 }
