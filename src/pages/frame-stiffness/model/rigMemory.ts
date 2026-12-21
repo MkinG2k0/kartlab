@@ -1,18 +1,18 @@
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 import type { FrameNode } from '@/features/frame-stiffness'
 
 export type RigPicks = [string, string, string, string]
 type Site = Pick<FrameNode, 'id' | 'position'>
 type Settings = { autoJoin: boolean; force: string; elastic: string; shear: string; scale: number }
 type Stored = Partial<Settings> & { sites?: (Site | null)[] }
-const key = (scope: string) => 'kartlab:frame-stiffness:rig:v1:' + scope
 const numeric = (value: unknown, max = Infinity) => typeof value === 'string' && value.trim() !== '' &&
   Number.isFinite(Number(value.replace(',', '.'))) && Number(value.replace(',', '.')) > 0 && Number(value.replace(',', '.')) <= max
 const isSite = (v: Site | null) => v === null || (typeof v?.id === 'string' && Array.isArray(v.position) &&
   v.position.length === 3 && v.position.every(Number.isFinite))
 
-export function loadRig(scope: string): Stored {
+export function loadRig(scope: string, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage): Stored {
   try {
-    const data = JSON.parse(localStorage.getItem(key(scope)) ?? 'null')
+    const data = JSON.parse(storage.read('rig', scope) ?? 'null')
     if (!data || data.version !== 1) return {}
     return {
       sites: Array.isArray(data.sites) && data.sites.length === 4 && data.sites.every(isSite) ? data.sites : undefined,
@@ -37,10 +37,10 @@ export function restoreRigPicks(sites: (Site | null)[], nodes: Site[]): RigPicks
   }) as RigPicks
 }
 
-export function saveRig(scope: string, settings: Settings, picks: RigPicks, nodes: Site[]) {
+export function saveRig(scope: string, settings: Settings, picks: RigPicks, nodes: Site[], storage: ProjectWorkspaceStorage = deviceWorkspaceStorage) {
   try {
-    const prev = loadRig(scope)
-    localStorage.setItem(key(scope), JSON.stringify({ ...settings, version: 1,
+    const prev = loadRig(scope, storage)
+    storage.write('rig', scope, JSON.stringify({ ...settings, version: 1,
       force: numeric(settings.force, 1e6) ? settings.force : prev.force,
       elastic: numeric(settings.elastic) ? settings.elastic : prev.elastic,
       shear: numeric(settings.shear) ? settings.shear : prev.shear,

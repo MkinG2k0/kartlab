@@ -19,6 +19,7 @@ model User {
   likes     BuildLike[]
   comments  BuildComment[]
   quotas    WriteQuota[]
+  profileProjects ProfileProject[]
 }
 
 model AuthAccount {
@@ -97,4 +98,20 @@ model WriteQuota {
   count  Int
 
   @@id([userId, action])
+}
+
+model ProfileProject {
+  ownerId           String
+  owner             User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  id                String
+  revision          Int       @default(1)
+  snapshot          Json?
+  snapshotBytes     Int       @default(0)
+  lastMutation      String?
+  lastPayloadDigest String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+
+  @@id([ownerId, id])
 }

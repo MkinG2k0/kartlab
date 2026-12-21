@@ -11,6 +11,7 @@ const publicModules = new Set([
   'entities/project/catalog.ts',
   'entities/project/geometry.ts',
   'entities/project/repository.ts',
+  'entities/project/workspace.ts', // Optional React adapter; keep it outside the worker-safe project barrel.
   'entities/project/ui.ts',
   'widgets/editor/mcp.ts',
 ])

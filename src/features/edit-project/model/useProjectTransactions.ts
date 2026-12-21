@@ -5,7 +5,7 @@ import { applyProjectRevision } from './applyProjectRevision'
 
 type PreviewKind = 'corner' | 'slider'
 type Preview = { kind: PreviewKind; base: Project; project: Project }
-type HistoryScope = { id: string; revision: string; history: History }
+type HistoryScope = { id: string; owner?: string; revision: string; history: History }
 const emptyHistory: History = { undo: [], redo: [] }
 
 function sameRevision(a: Project, b: Project) {
@@ -18,17 +18,18 @@ export function useProjectTransactions(
   project: Project,
   save: (next: Project) => void | Promise<void>,
   persistHistory: boolean,
+  owner?: string,
 ) {
   const { id, storageRevision } = project
   const revision = projectRevision(project)
   const loadScope = (): HistoryScope => ({
-    id, revision, history: persistHistory ? loadHistory(id, storageRevision) : emptyHistory,
+    id, owner, revision, history: persistHistory ? loadHistory(id, storageRevision, owner) : emptyHistory,
   })
   const [scope, setScope] = useState(loadScope)
   const historyRef = useRef(scope)
   // The rendered base is allowed until React applies our own optimistic head.
   // Any other revision must never inherit the draft's undo or redo snapshots.
-  const matches = (entry: HistoryScope) => entry.id === id && (
+  const matches = (entry: HistoryScope) => entry.id === id && entry.owner === owner && (
     !persistHistory || entry.revision === revision || entry.history.head === revision
   )
   const currentHistory = () => matches(historyRef.current) ? historyRef.current.history : loadScope().history
@@ -36,11 +37,11 @@ export function useProjectTransactions(
   useLayoutEffect(() => {
     if (!persistHistory) return
     const previous = historyRef.current
-    if (previous.id === id && previous.revision === revision) return
+    if (previous.id === id && previous.owner === owner && previous.revision === revision) return
     const next = matches(previous) ? { ...previous, revision } : loadScope()
     historyRef.current = next
     setScope(next)
-  }, [id, revision, persistHistory])
+  }, [id, owner, revision, persistHistory])
   const [draft, setDraft] = useState<Preview | null>(null)
   // Reading the latest preview synchronously also makes pointerup + blur idempotent.
   const draftRef = useRef(draft)
@@ -54,11 +55,11 @@ export function useProjectTransactions(
   }, [project.id, project.date, project.storageRevision])
   const persist = (projectNext: Project, next: History) => {
     const committed = save(projectNext)
-    const nextScope = { id, revision, history: next }
+    const nextScope = { id, owner, revision, history: next }
     historyRef.current = nextScope
     setScope(nextScope)
     // A rejected stale edit must not erase the other tab's committed undo stack.
-    if (persistHistory) void Promise.resolve(committed).then(() => saveHistory(project.id, next), () => {})
+    if (persistHistory) void Promise.resolve(committed).then(() => saveHistory(project.id, next, owner), () => {})
   }
   const assertIdle = () => {
     if (draftRef.current) throw Error('Сначала примените или отмените предварительное изменение')

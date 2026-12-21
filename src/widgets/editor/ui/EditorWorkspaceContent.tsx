@@ -1,3 +1,4 @@
+import { Cloud } from 'lucide-react'
 import type { EditorViewContext } from '../model/editorViewContext'
 import { EditorChrome } from './EditorChrome'
 import { EditorWorkArea, EditorWorkspaceLayout } from './EditorWorkspaceLayout'
@@ -11,6 +12,8 @@ export function EditorWorkspaceContent(context: EditorViewContext) {
   const { props, session, drawing, modes, editing } = context
   const {
     failed,
+    profileOwner,
+    profileStatus,
     back,
     template,
     openReport,
@@ -74,6 +77,7 @@ export function EditorWorkspaceContent(context: EditorViewContext) {
           project={{
             projectName: p.name,
             failed,
+            profileOwner,
             back,
             openReport,
             template: template ? { show: template.showInspector, toggle: template.toggleInspector } : undefined,
@@ -130,6 +134,12 @@ export function EditorWorkspaceContent(context: EditorViewContext) {
           }}
           joints={{ auto: hasAutoJoint, exists: Boolean(p.joints?.length), calculation: cad }}
         />
+      )}
+      {!inspectionWorkspace && !template && profileOwner && (
+        <div className="profile-save-status" role="status">
+          <Cloud size={16} aria-hidden />
+          <span>{profileStatus || 'Проект в профиле · проверяем синхронизацию…'}</span>
+        </div>
       )}
       <EditorWorkArea
         panel={{ workRef, resizingPanel, leftWidth, rightWidth }}

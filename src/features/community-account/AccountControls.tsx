@@ -58,8 +58,8 @@ export function HomeAccount() {
     </button>
     {open && <Modal title={user ? 'Мой аккаунт' : 'Вход в KartLab'} close={close}>
       <div className="account-panel">
-        <p>{user ? 'Вы вошли как ' + user.name + '.' : 'Войдите, чтобы публиковать сборки, ставить лайки и комментировать.'}</p>
-        <p className="account-note">Проекты по-прежнему хранятся в этом браузере. Вход не публикует их автоматически.</p>
+        <p>{user ? 'Вы вошли как ' + user.name + '.' : 'Войдите, чтобы сохранять проекты в профиле, публиковать сборки, ставить лайки и комментировать.'}</p>
+        <p className="account-note">Существующие локальные проекты остаются в этом браузере. Вход не переносит и не публикует их автоматически.</p>
         {loginFailed && <p role="alert">Вход не завершён. Выберите способ, чтобы попробовать ещё раз.</p>}
         {failed && <div role="alert"><p>{failed}</p><button className="btn" onClick={() => retry(n => n + 1)}>Повторить</button></div>}
         {user ? <button className="btn" disabled={busy} onClick={() => void logout()}>Выйти</button>

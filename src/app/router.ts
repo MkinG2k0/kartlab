@@ -4,12 +4,13 @@ import { useHashLocation } from 'wouter/use-hash-location'
 import type { InspectionMode } from '@/pages/inspection'
 
 type Route = { id: string } & (
-  { view: 'editor' | 'report' | 'photo' | 'customBuilder' } |
+  { view: 'editor' | 'report' | 'photo' } | { view: 'customBuilder'; projectId?: string } |
   { view: 'inspection'; mode: InspectionMode } |
   { view: 'community'; mode: 'gallery' | 'detail' | 'publish' }
 )
 
 const communityPath = /^\/community(?:\/(?<publish>publish)\/(?<localId>[\w-]+)|\/(?<publicId>[\w-]+))?\/?$/
+const profileCustomPath = /^\/profile-object\/(?<projectId>[\w-]+)\/(?<id>.+)$/
 const customPath = /^\/custom\/(?<id>.+)$/
 const inspectionPath = /^\/(?<id>[^/]+)\/inspection(?:\/(?<mode>section|kinematics|stiffness))?$/
 const legacyStiffnessPath = /^\/(?<id>[^/]+)\/stiffness$/
@@ -22,6 +23,8 @@ function resolveRoute(parser: ReturnType<typeof useRouter>['parser'], path: stri
     id: community?.localId ?? community?.publicId ?? '', view: 'community',
     mode: community?.localId ? 'publish' : community?.publicId ? 'detail' : 'gallery',
   }
+  const [, scoped] = matchRoute<{ projectId: string; id: string }>(parser, profileCustomPath, path)
+  if (scoped) return { view: 'customBuilder', id: scoped.id, projectId: scoped.projectId }
   const [, custom] = matchRoute<{ id: string }>(parser, customPath, path)
   if (custom) return { id: custom.id, view: 'customBuilder' }
   const [, inspection] = matchRoute<{ id: string; mode?: InspectionMode }>(parser, inspectionPath, path)
@@ -37,7 +40,8 @@ function resolveRoute(parser: ReturnType<typeof useRouter>['parser'], path: stri
 function hashFor(route: Route) {
   if (route.view === 'community') return route.mode === 'gallery' ? 'community'
     : 'community/' + (route.mode === 'publish' ? 'publish/' : '') + encodeURIComponent(route.id)
-  if (route.view === 'customBuilder') return 'custom/' + route.id
+  if (route.view === 'customBuilder') return route.projectId
+    ? 'profile-object/' + route.projectId + '/' + encodeURIComponent(route.id) : 'custom/' + route.id
   if (route.view === 'inspection') return route.id + '/inspection' + (route.mode === 'section' ? '' : '/' + route.mode)
   if (route.view === 'editor') return route.id
   return route.id + '/' + route.view

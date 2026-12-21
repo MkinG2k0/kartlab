@@ -1,5 +1,6 @@
 import { Box3, Vector3, CubicBezierCurve3, Quaternion } from 'three'
 import { isCustomSnapId } from './objectSnapIdentity'
+import { validWorkspaceState, type WorkspaceState } from './workspaceState'
 export type Coord = [number, number, number]
 export type CornerCut = { depth: number; cap?: boolean }
 // Tangents are offsets from the anchor. Moving a knot moves its handles with it.
@@ -231,8 +232,8 @@ export type MeasurementPin =
   | { id: string; kind: 'points'; points: [Coord, Coord]; plane?: MeasurementPlane; offset?: number; name?: string }
 
 export type Project = {
-  /** Local optimistic-lock token; not part of the interchange format. */
-  storageRevision?: string
+  storageRevision?: string // Local optimistic-lock token; not exported.
+  workspaceState?: WorkspaceState
   id: string
   name: string
   date: number
@@ -878,9 +879,8 @@ export function validProject(p: Project): boolean {
   const allIds = [...p.parts.map((part) => part?.id), ...objs.map((o) => o?.id)]
   return !(
     typeof p.name !== 'string' ||
-    !p.groups ||
-    Array.isArray(p.groups) ||
-    typeof p.groups !== 'object' ||
+    (!p.groups || Array.isArray(p.groups) || typeof p.groups !== 'object') ||
+    (p.workspaceState !== undefined && !validWorkspaceState(p.workspaceState)) ||
     Object.values(p.groups).some((n) => typeof n !== 'string') ||
     !Array.isArray(p.parts) ||
     !p.parts.every((part) => part && validPart(part)) ||

@@ -1,4 +1,5 @@
 import type { Part, Project, SceneObject } from '@/entities/project'
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 
 export type AssemblyItemKind = 'part' | 'object'
 
@@ -39,10 +40,6 @@ export const ROUTE_GROUP_KEY = '__route__'
 export const PRIMITIVE_GROUP_KEY = '__primitive__'
 export const OBJECT_GROUP_KEY = '__object__'
 
-function storageKey(projectId: string) {
-  return 'kartlab.assembly.' + projectId
-}
-
 export function defaultAssemblyProgress(): AssemblyProgress {
   return {
     doneIds: [],
@@ -52,9 +49,9 @@ export function defaultAssemblyProgress(): AssemblyProgress {
   }
 }
 
-export function loadAssemblyProgress(projectId: string): AssemblyProgress {
+export function loadAssemblyProgress(projectId: string, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage): AssemblyProgress {
   try {
-    const raw = localStorage.getItem(storageKey(projectId))
+    const raw = storage.read('assembly', projectId)
     if (!raw) return defaultAssemblyProgress()
     const parsed = JSON.parse(raw) as Partial<AssemblyProgress>
     return {
@@ -70,12 +67,11 @@ export function loadAssemblyProgress(projectId: string): AssemblyProgress {
   }
 }
 
-export function saveAssemblyProgress(projectId: string, progress: AssemblyProgress) {
-  try {
-    localStorage.setItem(storageKey(projectId), JSON.stringify(progress))
-  } catch {
-    /* Ignore storage quota/privacy errors. */
-  }
+export function saveAssemblyProgress(projectId: string, progress: AssemblyProgress, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage) {
+  const serialized = JSON.stringify(progress)
+  if (storage !== deviceWorkspaceStorage && !storage.read('assembly', projectId) &&
+      serialized === JSON.stringify(defaultAssemblyProgress())) return
+  storage.write('assembly', projectId, serialized)
 }
 
 export function buildAssemblyPlan(project: Project): AssemblyPlan {

@@ -1,3 +1,4 @@
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 import type { Vec3 } from '@/features/frame-stiffness'
 
 export type Conditions = {
@@ -11,13 +12,12 @@ export type Conditions = {
 
 export type Reference = { conditions: Conditions; stiffness: number }
 
-const key = (id: string) => `kartlab.frame-stiffness.reference.v1:${id}`
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 const positive = (n: unknown): n is number => finite(n) && n > 0
 
-export function loadReference(projectId: string): Reference | null {
+export function loadReference(projectId: string, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage): Reference | null {
   try {
-    const raw = sessionStorage.getItem(key(projectId))
+    const raw = storage.read('reference', projectId)
     if (!raw || raw.length > 20000) return null
     const saved = JSON.parse(raw)
     const c = saved?.conditions
@@ -35,14 +35,8 @@ export function loadReference(projectId: string): Reference | null {
   }
 }
 
-export function storeReference(projectId: string, value: Reference | null): boolean {
-  try {
-    if (value) sessionStorage.setItem(key(projectId), JSON.stringify(value))
-    else sessionStorage.removeItem(key(projectId))
-    return true
-  } catch {
-    return false
-  }
+export function storeReference(projectId: string, value: Reference | null, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage) {
+  return storage.write('reference', projectId, value ? JSON.stringify(value) : null)
 }
 
 export function sameConditions(a: Conditions, b: Conditions): boolean {

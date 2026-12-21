@@ -7,10 +7,11 @@ import { useAppMcpBridge } from './mcp/mcpBridge'
 import type { McpEditorApi } from '@/widgets/editor/mcp'
 import { McpDialog } from '@/widgets/mcp-console'
 import { syncLinkedEndpoints } from '@/entities/project'
-import { createEmptyCustomObjectDef, getCustomObjectRegistry } from '@/entities/project/catalog'
-import { CustomObjectAlreadyExistsError, planProjectImport, ProjectImportError } from '@/entities/project/repository'
+import { createEmptyCustomObjectDef } from '@/entities/project/catalog'
 import { useAppNavigation } from './router'
-import { useProjectRepository } from './providers/useProjectRepository'
+import { useWorkspaceRepository } from './providers/useWorkspaceRepository'
+import { ProjectStateBoundary } from './providers/ProjectStateBoundary'
+import { useWorkspaceIdentity } from './providers/useWorkspaceIdentity'
 
 const CommunityPage = lazy(() => import('@/pages/community'))
 const Editor = lazy(() => import('@/pages/editor'))
@@ -25,10 +26,21 @@ const loading = (
   </div>
 )
 export function App() {
+  const { ready, owner, useLocalNow } = useWorkspaceIdentity()
+  if (!ready) return <main className="grid min-h-dvh place-content-center gap-3 p-6">
+    <p role="status">Проверяем вход в профиль…</p>
+    <button className="btn" onClick={useLocalNow}>Открыть локальные проекты без ожидания</button>
+  </main>
+  return <WorkspaceApp key={owner ? 'account:' + owner : 'guest'} owner={owner} />
+}
+
+function WorkspaceApp({ owner }: { owner?: string }) {
   const [error, setError] = useState('')
   const [importNotice, setImportNotice] = useState<{ projectId: string; messages: string[] }>()
   const [route, navigate] = useAppNavigation()
-  const { projects, customObjects, failed, upgradeBlocked, update, patch, notice, dismissNotice, lastProjectWrite, saveCustomObject } = useProjectRepository(!route.id)
+  const returnProjectIdRef = useRef('')
+  const repo = useWorkspaceRepository(owner, route.id, route.view === 'customBuilder' ? route.projectId || returnProjectIdRef.current : '')
+  const { projects, customObjects, failed, upgradeBlocked, update, patch, notice, dismissNotice, lastProjectWrite, saveCustomObject } = repo
   const [tab, setTab] = useState(0),
     [list, setList] = useState(false),
     [sort, setSort] = useState(0),
@@ -41,7 +53,6 @@ export function App() {
   const registerMcpEditor = useCallback((api: McpEditorApi | null) => {
     editorApiRef.current = api
   }, [])
-  const returnProjectIdRef = useRef<string>('')
   function open(p: Project) {
     returnProjectIdRef.current = ''
     setImportNotice(undefined)
@@ -64,20 +75,21 @@ export function App() {
   }
   function openCustomBuilder(customId?: string, newDef?: CustomObjectDef) {
     const activeProjId = route.view !== 'customBuilder' && route.id ? route.id : ''
+    const projectId = repo.profile ? activeProjId || (route.view === 'customBuilder' ? route.projectId : undefined) : undefined
     if (activeProjId) returnProjectIdRef.current = activeProjId
     setMenu('')
     if (newDef) {
       void saveCustomObject(newDef).catch(() => {})
-      navigate({ id: newDef.id, view: 'customBuilder' })
+      navigate({ id: newDef.id, view: 'customBuilder', projectId })
       return
     }
     if (customId && (customObjects ?? []).some((c) => c.id === customId)) {
-      navigate({ id: customId, view: 'customBuilder' })
+      navigate({ id: customId, view: 'customBuilder', projectId })
       return
     }
     const fresh = createEmptyCustomObjectDef('Новый объект ' + ((customObjects?.length ?? 0) + 1))
     void saveCustomObject(fresh).catch(() => {})
-    navigate({ id: fresh.id, view: 'customBuilder' })
+    navigate({ id: fresh.id, view: 'customBuilder', projectId })
   }
   function goHome(targetTab?: number) {
     returnProjectIdRef.current = ''
@@ -87,14 +99,7 @@ export function App() {
   const openCommunity = () => navigate({ id: '', view: 'community', mode: 'gallery' })
   const openPublish = (id: string) => navigate({ id, view: 'community', mode: 'publish' })
   async function create(p: Project) {
-    const { project, definitionsToCreate, restoredVersions, missingTemplates } = planProjectImport(p, getCustomObjectRegistry())
-    try {
-      for (const definition of definitionsToCreate) await saveCustomObject(definition, null)
-    } catch (error) {
-      if (error instanceof CustomObjectAlreadyExistsError) throw new ProjectImportError(error.message, { cause: error })
-      throw new ProjectImportError('Не удалось сохранить шаблоны из файла проекта.', { cause: error })
-    }
-    await update(project, null)
+    const { project, restoredVersions, missingTemplates } = await repo.create(p)
     open(project)
     const messages = []
     if (restoredVersions.length) messages.push(`Версии шаблонов из копии сохранены отдельно: ${restoredVersions.join(', ')}.`)
@@ -156,7 +161,7 @@ export function App() {
     </main>
   )
   const currentCustom =
-    route.view === 'customBuilder' ? customObjects.find((c) => c.id === route.id) : undefined
+    route.view === 'customBuilder' && (!route.projectId || repo.hasCloudProject(route.projectId)) ? customObjects.find((c) => c.id === route.id) : undefined
   if (currentCustom) {
     return (
       <>
@@ -167,7 +172,7 @@ export function App() {
             onSave={(next) => saveCustomObject(next, currentCustom.date)}
             onDuplicate={(copy) => openCustomBuilder(copy.id, copy)}
             onBack={() => {
-              const retId = returnProjectIdRef.current
+              const retId = (route.view === 'customBuilder' && route.projectId) || returnProjectIdRef.current
               const retProj = retId ? projects.find((p) => p.id === retId) : undefined
               if (retProj) open(retProj)
               else goHome(3)
@@ -176,9 +181,7 @@ export function App() {
         </Suspense>
         {mcpOpen && (
           <McpDialog
-            status={mcp.status}
-            logs={mcp.logs}
-            clearLogs={mcp.clearLogs}
+            status={mcp.status} logs={mcp.logs} clearLogs={mcp.clearLogs}
             close={() => setMcpOpen(false)}
           />
         )}
@@ -187,7 +190,7 @@ export function App() {
   }
   if (current)
     return (
-      <>
+      <ProjectStateBoundary project={current} profile={repo.profile} save={repo.saveWorkspaceSlot}>
         {importNotice?.projectId === current.id && (
           <aside className="fixed inset-x-4 bottom-4 z-40 flex max-h-[50dvh] max-w-md items-start gap-3 overflow-auto rounded-lg border border-yellow-400/40 bg-neutral-900 p-3 text-sm text-neutral-50 shadow-lg sm:left-auto">
             <div className="min-w-0 wrap-anywhere" role="status">{importNotice.messages.map((message) => <p key={message}>{message}</p>)}</div>
@@ -205,7 +208,7 @@ export function App() {
               renderScene={(mode, active) => (
                 <Suspense fallback={loading}>
                   <Editor
-                    project={current}
+                    project={current} profileOwner={repo.profile ? owner : undefined}
                     failed={failed}
                     customObjects={customObjects}
                     inspectionWorkspace={{ mode, active }}
@@ -245,6 +248,8 @@ export function App() {
             <Editor
               key={current.id}
               project={current}
+              profileOwner={repo.profile ? owner : undefined}
+              profileStatus={repo.profile ? repo.workspace?.statusProject?.(current.id) : undefined}
               save={(next) => update(next, current)}
               failed={failed}
               customObjects={customObjects}
@@ -270,10 +275,12 @@ export function App() {
             close={() => setMcpOpen(false)}
           />
         )}
-      </>
+      </ProjectStateBoundary>
     )
   return (
-    <ProjectsPage
+    <ProjectsPage workspace={repo.workspace && { ...repo.workspace, select: (scope) => {
+      show(undefined); setMenu(''); setError(''); setTab(0); setSearch(''); repo.workspace?.select(scope)
+    } }} definitionsFor={repo.definitionsFor}
       {...{
         projects, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
         menu, setMenu, dialog, show, help, setHelp, error, setError,

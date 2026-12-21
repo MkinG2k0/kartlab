@@ -12,24 +12,28 @@ import {
   Layers,
   Star,
 } from 'lucide-react'
-import { empty, parseProject, uid, type CustomObjectDef, type Project } from '@/entities/project'
-import { ProjectImportError, type ProjectPatch } from '@/entities/project/repository'
+import { empty, parseProject, type CustomObjectDef, type Project } from '@/entities/project'
+import { type ProjectPatch } from '@/entities/project/repository'
 import { HomeAccount } from '@/features/community-account'
 import './home-navigation.css'
 import { Help } from '@/features/project-help'
-import { Logo, Modal, NameForm } from '@/shared/ui'
+import { Logo, Modal } from '@/shared/ui'
 import { templates } from '@/entities/project/repository'
 import { parseCustomObjectJson } from '@/entities/project/catalog'
 import { getCustomObjectRegistry } from '@/entities/project/catalog'
 import { ProjectCard } from './ProjectCard'
 import type { McpStatusInfo } from '@/shared/api/mcp/mcpStatus'
 
-export type ProjectsDialog =
-  | { kind: 'new' | 'rename' | 'delete' | 'copy'; item: Project }
-  | { kind: 'deleteCustom'; item: CustomObjectDef }
+import { ProjectDialogs, type ProjectsDialog } from './ProjectDialogs'
+import { ProjectWorkspace, type ProjectsWorkspace } from './ProjectWorkspace'
+export type { ProjectsDialog } from './ProjectDialogs'
+export type { ProjectsWorkspace } from './ProjectWorkspace'
+
 const tabs = ['Проекты', 'Избранное', 'Шаблоны', 'Конструктор объектов']
 type Props = {
   projects: Project[]
+  workspace?: ProjectsWorkspace
+  definitionsFor?: (id: string) => CustomObjectDef[]
   customObjects: CustomObjectDef[]
   failed: boolean
   tab: number
@@ -53,8 +57,8 @@ type Props = {
   openMcp: () => void
   mcpDialog: ReactNode
   create: (project: Project) => Promise<void>
-  patch: (id: string, fields: ProjectPatch) => void
-  remove: (project: Project) => void
+  patch: (id: string, fields: ProjectPatch) => void | Promise<void>
+  remove: (project: Project) => void | Promise<void>
   open: (project: Project) => void
   openReport: (project: Project) => void
   openCommunity: () => void
@@ -64,7 +68,7 @@ type Props = {
 }
 
 export function ProjectsPage({
-  projects, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
+  projects, workspace, definitionsFor, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
   menu, setMenu, dialog, show, help, setHelp, error, setError, mcpStatus, mcpLogCount, openMcp, mcpDialog,
   create, patch, remove, open, openReport, openCommunity, openPublish, openCustomBuilder, saveCustomObject,
 }: Props) {
@@ -73,14 +77,6 @@ export function ProjectsPage({
   function toggle(e: MouseEvent, id: string) {
     e.stopPropagation()
     setMenu(menu === id ? '' : id)
-  }
-  function save(name: string) {
-    if (!dialog || dialog.kind === 'delete' || dialog.kind === 'deleteCustom') return
-    const { kind, item } = dialog
-    const p = { ...item, name, date: Date.now() }
-    if (kind === 'rename') patch(item.id, { name })
-    else create({ ...p, id: uid(), star: false })
-    show(undefined)
   }
   const visible = (tab === 2 ? templates : projects)
     .filter((p) => (tab !== 1 || p.star) && p.name.toLowerCase().includes(search.trim().toLowerCase()))
@@ -91,6 +87,11 @@ export function ProjectsPage({
           ? b.parts.length + (b.objects?.length ?? 0) - (a.parts.length + (a.objects?.length ?? 0))
           : b.date - a.date,
     )
+  const patchCard = (id: string, fields: ProjectPatch) => {
+    void Promise.resolve().then(() => patch(id, fields)).catch((error: unknown) => {
+      setError(error instanceof Error ? error.message : 'Не удалось изменить проект.')
+    })
+  }
   const filters = { list, setList, sort, setSort, search, setSearch, menu, setMenu, toggle }
   const changeTab = (i: number) => {
     setTab(i)
@@ -123,10 +124,10 @@ export function ProjectsPage({
                 MCP{mcpLogCount > 0 ? ` · ${mcpLogCount}` : ''}
               </button>
             )}
-            <button className="local" onClick={() => setHelp('help')}>
+            {!workspace && <button className="local" onClick={() => setHelp('help')}>
               <HardDrive />
               {failed ? 'Ошибка сохранения' : 'Локально'}
-            </button>
+            </button>}
             <button title="Горячие клавиши" className="icon" onClick={() => setHelp('keys')}>
               <Keyboard />
             </button>
@@ -137,6 +138,7 @@ export function ProjectsPage({
         </div>
       </header>
       <main className="wrap">
+        {tab !== 3 && workspace && <ProjectWorkspace {...{ workspace, projects }} />}
         {tab !== 3 && <ProjectHomeHero
           create={() => show({ kind: 'new', item: empty('Новый карт ' + (projects.length + 1)) })}
           importProject={() => input.current?.click()}
@@ -155,7 +157,7 @@ export function ProjectsPage({
               try {
                 await create(parseProject(await file.text()))
               } catch (error) {
-                setError(error instanceof ProjectImportError ? error.message : 'Выберите файл .kart.json, сохранённый из KartLab.')
+                setError(error instanceof Error ? error.message : 'Выберите файл .kart.json, сохранённый из KartLab.')
               }
           }}
         />
@@ -206,73 +208,28 @@ export function ProjectsPage({
           </div>
           <div className={list ? 'cards rows' : 'cards'}>
             {visible.map((p) => <ProjectCard key={p.id} p={p} template={tab === 2} menuOpen={menu === p.id}
-              toggle={(event) => toggle(event, p.id)} {...{ customObjects, patch, show, open, openReport, openPublish }} />)}
+              toggle={(event) => toggle(event, p.id)}
+              customObjects={definitionsFor?.(p.id) ?? customObjects}
+              transferLabel={workspace?.scope === 'local' ? 'Сохранить копию в профиле'
+                : workspace ? 'Сохранить локальную копию' : undefined}
+              status={workspace?.scope === 'profile' ? workspace.statusProject?.(p.id) : undefined}
+              patch={patchCard} {...{ show, open, openReport, openPublish }} />)}
         </div>
           {!visible.length && (
             <div className="empty">
               {search ? 'По запросу ничего не найдено' : tab === 1
                 ? 'Отметьте проект звёздочкой, чтобы добавить его сюда.'
-                : 'Создайте карт или откройте шаблон.'}
+                : workspace?.scope === 'profile' && workspace.status === 'loading' ? 'Загружаем проекты из профиля…'
+                  : 'Создайте карт или откройте шаблон.'}
             </div>
           )}
         </>}
       </main>
-      {dialog &&
-        (dialog.kind === 'delete' ? (
-          <Modal title="Удалить проект?" close={() => show(undefined)}>
-            <p>«{dialog.item.name}» будет удалён из этого браузера.</p>
-            <div className="actions">
-              <button className="btn" onClick={() => show(undefined)}>
-                Отмена
-              </button>
-              <button
-                className="btn danger"
-                onClick={() => {
-                  remove(dialog.item)
-                  show(undefined)
-                }}
-              >
-                Удалить
-              </button>
-            </div>
-          </Modal>
-        ) : dialog.kind === 'deleteCustom' ? (
-          <Modal title="Удалить объект?" close={() => show(undefined)}>
-            <p>«{dialog.item.name}» будет удалён из библиотеки объектов.</p>
-            <div className="actions">
-              <button className="btn" onClick={() => show(undefined)}>
-                Отмена
-              </button>
-              <button
-                className="btn danger"
-                onClick={() => {
-                  void saveCustomObject(dialog.item, undefined, true).catch(() => {})
-                  show(undefined)
-                }}
-              >
-                Удалить
-              </button>
-            </div>
-          </Modal>
-        ) : (
-          <NameForm
-            title={
-              dialog.kind === 'new'
-                ? 'Новый карт'
-                : dialog.kind === 'copy'
-                  ? 'Создать копию'
-                  : 'Переименовать проект'
-            }
-            initial={dialog.item.name}
-            save={save}
-            close={() => show(undefined)}
-            action={dialog.kind === 'rename' ? 'Сохранить' : 'Создать'}
-          />
-        ))}
+      <ProjectDialogs {...{ dialog, show, workspace, create, patch, remove, saveCustomObject }} />
       {help && <Help keys={help === 'keys'} close={() => setHelp('')} />}
       {mcpDialog}
       {error && (
-        <Modal title="Ошибка импорта" close={() => setError('')}>
+        <Modal title="Не удалось выполнить действие" close={() => setError('')}>
           <p>{error}</p>
         </Modal>
       )}
