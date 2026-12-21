@@ -3,13 +3,13 @@ import { community } from '@/entities/community'
 
 /** Never unlock cached private projects on a new page solely from browser storage. */
 export function useWorkspaceIdentity() {
-  const [identity, setIdentity] = useState<{ ready: boolean; owner?: string }>(() => ({ ready: !navigator.onLine }))
+  const [owner, setOwner] = useState<string>()
   useEffect(() => {
     let disposed = false
     let generation = 0
     let inFlight: AbortController | undefined
     const refresh = async () => {
-      if (!navigator.onLine) { setIdentity(last => ({ ...last, ready: true })); return }
+      if (!navigator.onLine) return
       const current = ++generation
       inFlight?.abort()
       const controller = new AbortController()
@@ -17,16 +17,15 @@ export function useWorkspaceIdentity() {
       const timer = setTimeout(() => controller.abort(), 6500)
       try {
         const session = await community.session(controller.signal)
-        if (!disposed && generation === current) setIdentity({ ready: true, owner: session.user?.id })
+        if (!disposed && generation === current) setOwner(session.user?.id)
       } catch {
         // A temporary outage must not throw away the active owner's queued changes.
-        if (!disposed && generation === current) setIdentity(last => ({ ...last, ready: true }))
       } finally { clearTimeout(timer) }
     }
     const invalidate = () => {
       ++generation
       inFlight?.abort()
-      setIdentity({ ready: true })
+      setOwner(undefined)
       void refresh()
     }
     const visible = () => { if (!document.hidden) void refresh() }
@@ -51,5 +50,5 @@ export function useWorkspaceIdentity() {
       document.removeEventListener('visibilitychange', visible)
     }
   }, [])
-  return { ...identity, useLocalNow: () => setIdentity({ ready: true }) }
+  return owner
 }

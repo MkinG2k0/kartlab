@@ -12,6 +12,7 @@ import { useAppNavigation } from './router'
 import { useWorkspaceRepository } from './providers/useWorkspaceRepository'
 import { ProjectStateBoundary } from './providers/ProjectStateBoundary'
 import { useWorkspaceIdentity } from './providers/useWorkspaceIdentity'
+import { useProjectRepository } from './providers/useProjectRepository'
 
 const CommunityPage = lazy(() => import('@/pages/community'))
 const Editor = lazy(() => import('@/pages/editor'))
@@ -26,20 +27,20 @@ const loading = (
   </div>
 )
 export function App() {
-  const { ready, owner, useLocalNow } = useWorkspaceIdentity()
-  if (!ready) return <main className="grid min-h-dvh place-content-center gap-3 p-6">
-    <p role="status">Проверяем вход в профиль…</p>
-    <button className="btn" onClick={useLocalNow}>Открыть локальные проекты без ожидания</button>
-  </main>
-  return <WorkspaceApp key={owner ? 'account:' + owner : 'guest'} owner={owner} />
+  const owner = useWorkspaceIdentity()
+  const navigation = useAppNavigation()
+  const device = useProjectRepository(!navigation[0].id)
+  return <WorkspaceApp key={owner ? 'account:' + owner : 'guest'} {...{ owner, navigation, device }} />
 }
 
-function WorkspaceApp({ owner }: { owner?: string }) {
+function WorkspaceApp({ owner, navigation, device }: {
+  owner?: string; navigation: ReturnType<typeof useAppNavigation>; device: ReturnType<typeof useProjectRepository>
+}) {
   const [error, setError] = useState('')
   const [importNotice, setImportNotice] = useState<{ projectId: string; messages: string[] }>()
-  const [route, navigate] = useAppNavigation()
+  const [route, navigate] = navigation
   const returnProjectIdRef = useRef('')
-  const repo = useWorkspaceRepository(owner, route.id, route.view === 'customBuilder' ? route.projectId || returnProjectIdRef.current : '')
+  const repo = useWorkspaceRepository(device, owner, route.id, route.view === 'customBuilder' ? route.projectId || returnProjectIdRef.current : '')
   const { projects, customObjects, failed, upgradeBlocked, update, patch, notice, dismissNotice, lastProjectWrite, saveCustomObject } = repo
   const [tab, setTab] = useState(0),
     [list, setList] = useState(false),

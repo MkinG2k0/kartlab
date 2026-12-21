@@ -6,7 +6,7 @@ import {
   CustomObjectAlreadyExistsError, planProjectImport, portableProject, ProjectImportError,
   useProfileProjects, type ProjectPatch,
 } from '@/entities/project/repository'
-import { useProjectRepository } from './useProjectRepository'
+import type { useProjectRepository } from './useProjectRepository'
 
 type Scope = 'profile' | 'local'
 const labels = {
@@ -21,8 +21,9 @@ function combine(base: CustomObjectDef[], override: CustomObjectDef[]) {
 }
 
 /** Profile projects never enter the device-wide local project/definition tables. */
-export function useWorkspaceRepository(owner: string | undefined, routeId: string, anchor: string) {
-  const device = useProjectRepository(!routeId)
+export function useWorkspaceRepository(
+  device: ReturnType<typeof useProjectRepository>, owner: string | undefined, routeId: string, anchor: string,
+) {
   const cloud = useProfileProjects(owner)
   const [preferred, select] = useState<Scope>(owner ? 'profile' : 'local')
   const [writeError, setWriteError] = useState('')
