@@ -85,7 +85,10 @@
   border-radius: .8rem;
   overflow: hidden;
 }
-.build-card:hover { border-color: #9da6b6; }
+.build-card:hover, .build-card:focus-visible { border-color: #9da6b6; }
+.build-card-action { display: inline-flex; gap: .35rem; align-items: center; margin-inline-start: auto; color: var(--community-muted); }
+.build-card:hover .build-card-action, .build-card:focus-visible .build-card-action { color: var(--community-accent); }
+.build-card-action svg { flex: none; }
 .build-card-art {
   position: relative;
   display: grid;

@@ -18,19 +18,19 @@ function BuildCard({ build }: { build: BuildSummary }) {
     .replace(/\s+/g, ' ')
     .trim()
   return (
-    <a className="build-card" href={`#community/${encodeURIComponent(build.id)}`}>
+    <a className="build-card" aria-labelledby={`build-card-title-${build.id} build-card-action-${build.id}`} href={`#community/${encodeURIComponent(build.id)}`}>
       <div className="build-card-art">
         <CardIcon size={74} strokeWidth={0.85} aria-hidden="true" />
         <span className="community-chip">{buildKinds[build.kind]}</span>
       </div>
       <div className="build-card-info">
-        <h2>{build.title}</h2>
+        <h2 id={`build-card-title-${build.id}`}>{build.title}</h2>
         <p>{description || 'Описание сборки в публикации.'}</p>
         <div className="community-muted text-xs">Автор: {build.author.name} · {formatBuildDate(build.createdAt)}</div>
         <div className="mt-2 flex items-center gap-4 text-sm">
           <span className="inline-flex items-center gap-1" title="Лайки"><Heart size={15} aria-hidden="true" /> {build.likeCount}</span>
           <span className="inline-flex items-center gap-1" title="Комментарии"><MessageSquare size={15} aria-hidden="true" /> {build.commentCount}</span>
-          <ArrowRight size={17} className="ml-auto" aria-hidden="true" />
+          <span id={`build-card-action-${build.id}`} className="build-card-action"><span>О сборке</span><ArrowRight size={17} aria-hidden="true" /></span>
         </div>
       </div>
     </a>
@@ -49,7 +49,7 @@ export function CommunityGallery({ session, publish }: { session?: Session; publ
     <section className="community-hero">
       <span className="community-label"><Radio size={16} aria-hidden="true" /> СООБЩЕСТВО KARTLAB</span>
       <h1>Сборки, которые можно повторить</h1>
-      <p>Откройте чужой карт или багги, посмотрите список деталей и сохраните свою копию в редакторе.</p>
+      <p>Нажмите на сборку, чтобы посмотреть модель, описание и обсуждение. У себя в редакторе можно открыть отдельную копию.</p>
       <button className="btn primary" onClick={publish}><Upload size={16} aria-hidden="true" /> Выбрать свой проект</button>
     </section>
     <div className="community-sort" aria-label="Сортировка сборок">

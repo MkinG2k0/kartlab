@@ -1,10 +1,11 @@
-export type WorkspaceKind = 'assembly' | 'cut' | 'fixture' | 'rig' | 'reference'
+export type WorkspaceKind = 'assembly' | 'cut' | 'fixture' | 'rig' | 'reference' | 'driverFit'
 export type WorkspaceSlot = WorkspaceKind | `rig:${string}` | `reference:${string}`
 export type WorkspaceState = Partial<Record<WorkspaceSlot, string>>
 
-const slotPattern = /^(assembly|cut|fixture|(?:rig|reference)(?::(?:assembled|rear-swingarm):[A-Za-z0-9_-]{1,128})?)$/
+const slotPattern = /^(assembly|cut|fixture|driverFit|(?:rig|reference)(?::(?:assembled|rear-swingarm):[A-Za-z0-9_-]{1,128})?)$/
 const slotLimit = 200_000
 const prefixes: Record<WorkspaceKind, string> = {
+  driverFit: 'kartlab.driver-fit.v1:',
   assembly: 'kartlab.assembly.',
   cut: 'kartlab.reportTodo.',
   fixture: 'kartlab.stiffness.scope.v1:',

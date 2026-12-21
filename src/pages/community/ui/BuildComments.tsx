@@ -40,7 +40,7 @@ export function BuildComments({ id, comments, count, hasMore, session, refresh }
   }
   return (
     <section className="community-panel" aria-labelledby="build-comments-title">
-      <h2 id="build-comments-title"><MessageSquare size={20} aria-hidden="true" /> Комментарии <span className="community-chip">{count}</span></h2>
+      <h2 id="build-comments-title" tabIndex={-1}><MessageSquare size={20} aria-hidden="true" /> Комментарии <span className="community-chip">{count}</span></h2>
       {session?.user
         ? <form className="mt-4 grid gap-2" onSubmit={(event) => {
             event.preventDefault()

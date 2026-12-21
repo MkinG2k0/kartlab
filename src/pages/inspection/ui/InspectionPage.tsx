@@ -1,16 +1,20 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft } from 'lucide-react'
+import type { Project } from '@/entities/project'
+
+const DriverFitPage = lazy(() => import('./DriverFitPage'))
 
 const tabs = [
   ['section', 'Сечение'],
   ['kinematics', 'Кинематика'],
   ['stiffness', 'Жёсткость'],
+  ['driver', 'Посадка'],
 ] as const
 export type InspectionMode = (typeof tabs)[number][0]
-type SceneMode = Exclude<InspectionMode, 'stiffness'>
+type SceneMode = 'section' | 'kinematics'
 
 type Props = {
-  projectName: string
+  project: Project
   mode: InspectionMode
   onModeChange: (mode: InspectionMode) => void
   onBack: () => void
@@ -18,15 +22,15 @@ type Props = {
   renderStiffness: () => ReactNode
 }
 
-export function InspectionPage({ projectName, mode, onModeChange, onBack, renderScene, renderStiffness }: Props) {
+export function InspectionPage({ project, mode, onModeChange, onBack, renderScene, renderStiffness }: Props) {
   const [lastSceneMode, setLastSceneMode] = useState<SceneMode | null>(null)
   const [visitedStiffness, setVisitedStiffness] = useState(false)
-  const sceneMode = mode === 'stiffness' ? lastSceneMode : mode
-  const sceneActive = mode !== 'stiffness'
+  const sceneActive = mode === 'section' || mode === 'kinematics'
+  const sceneMode = sceneActive ? mode : lastSceneMode
 
   useEffect(() => {
     if (mode === 'stiffness') setVisitedStiffness(true)
-    else setLastSceneMode(mode)
+    if (mode === 'section' || mode === 'kinematics') setLastSceneMode(mode)
   }, [mode])
 
   return (
@@ -37,7 +41,7 @@ export function InspectionPage({ projectName, mode, onModeChange, onBack, render
         </button>
         <div className="min-w-0 flex-1">
           <h1 className="text-sm font-semibold">Инспекция</h1>
-          <p className="truncate text-xs text-neutral-400" title={projectName}>{projectName}</p>
+          <p className="truncate text-xs text-neutral-400" title={project.name}>{project.name}</p>
         </div>
         <nav className="flex flex-wrap gap-1" aria-label="Режимы инспекции">
           {tabs.map(([value, name]) => (
@@ -51,8 +55,9 @@ export function InspectionPage({ projectName, mode, onModeChange, onBack, render
           {renderScene(sceneMode, sceneActive)}
         </div>
       )}
+      {mode === 'driver' && <div className="min-h-0 flex-1 overflow-y-auto"><DriverFitPage project={project} /></div>}
       {(mode === 'stiffness' || visitedStiffness) && (
-        <div hidden={sceneActive} className="min-h-0 flex-1 overflow-y-auto">
+        <div hidden={mode !== 'stiffness'} className="min-h-0 flex-1 overflow-y-auto">
           {renderStiffness()}
         </div>
       )}

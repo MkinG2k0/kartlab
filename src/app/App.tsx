@@ -201,7 +201,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
           {route.view === 'inspection' ? (
             <InspectionPage
               key={current.id}
-              projectName={current.name}
+              project={current}
               mode={route.mode}
               onModeChange={(mode) => openInspection(current, mode)}
               onBack={() => open(current)}
