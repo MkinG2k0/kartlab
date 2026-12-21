@@ -102,12 +102,13 @@ try {
   notify('notifications/initialized')
 
   const listRes = await rpc('tools/list')
-  assert.equal(listRes.tools.length, 56)
+  assert.equal(listRes.tools.length, 57)
+  assert.ok(listRes.tools.some((tool) => tool.name === 'kartlab_get_front_clearance'))
 
   const offlineStatus = await callTool('kartlab_status')
   assert.equal(offlineStatus.connected, false)
   assert.equal(offlineStatus.catalogSource, 'bundled')
-  assert.equal(offlineStatus.toolCount, 56)
+  assert.equal(offlineStatus.toolCount, 57)
 
   const offlineCaps = await callTool('kartlab_capabilities', { search: 'drive', details: true })
   assert.equal(offlineCaps.connected, false)
@@ -776,7 +777,7 @@ try {
   await page.getByText(/Закреплено без сдвига: Парный блок/).waitFor()
   await checkPair()
   assert.deepEqual(errors, [])
-  console.log('MCP tests passed (56 tools and a shared parametric library verified)')
+  console.log('MCP tests passed (57 tools and a shared parametric library verified)')
 } finally {
   await browser?.close()
   rl.close()

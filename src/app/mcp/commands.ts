@@ -92,6 +92,7 @@ import {
   type CutPlanningMode,
 } from '@/features/manufacturing'
 import {
+  analyzeFrontClearance,
   solveSuspensionKinematics,
   type KinematicsConfig,
 } from '@/features/inspect-project'
@@ -1925,6 +1926,18 @@ export async function executeMcpMethod(
       midSpanCrossings: midCrossings,
       ...(pairs ? { measurements: pairs } : {}),
     }
+  }
+
+  if (method === 'get_front_clearance') {
+    const { minBumpMm, maxBumpMm, maxSteerDeg, wheelIds } = params
+    if (wheelIds !== undefined && (!Array.isArray(wheelIds) || !wheelIds.every((id) => typeof id === 'string'))) {
+      throw new Error('wheelIds must be an array of exact wheel IDs.')
+    }
+    const number = (value: unknown) => typeof value === 'number' ? value : value === undefined ? undefined : NaN
+    return analyzeFrontClearance(p, {
+      minBumpMm: number(minBumpMm), maxBumpMm: number(maxBumpMm),
+      maxSteerDeg: number(maxSteerDeg), wheelIds,
+    })
   }
 
   if (method === 'set_kinematics') {

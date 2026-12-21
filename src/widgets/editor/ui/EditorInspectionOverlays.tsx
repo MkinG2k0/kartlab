@@ -72,6 +72,7 @@ export function EditorInspectionControls({
     />
   ) : (
     <EditorKinematicsPanel
+      sourceProject={inspection.sourceProject}
       kinematics={kinematics}
       suspension={suspSummary}
       telemetry={kinResult.telemetry}

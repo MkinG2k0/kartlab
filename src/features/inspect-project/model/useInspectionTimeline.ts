@@ -202,7 +202,7 @@ export function useInspectionTimeline(
     }
   }
   return {
-    inspectOpen, setInspectOpen, inspectTab, setInspectTab,
+    sourceProject: p, inspectOpen, setInspectOpen, inspectTab, setInspectTab,
     section, setSection, kinematics, setKinematics, kinematicsRef,
     timelinePlaying, setTimelinePlaying, timelineSpeed, setTimelineSpeed,
     kinTrack, setKinTrack, kinT, setKinT, kinTRef, setSecT, secTRef,

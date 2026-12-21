@@ -1,5 +1,5 @@
 import { Pause, Play, RotateCcw } from 'lucide-react'
-import { fmt } from '@/entities/project'
+import { fmt, type Project } from '@/entities/project'
 import type {
   CornerKey,
   KinematicsConfig,
@@ -7,8 +7,10 @@ import type {
   SuspensionSummary,
 } from '@/features/inspect-project'
 import { Num } from './EditorFields'
+import { EditorFrontClearance } from './EditorFrontClearance'
 
 type Props = {
+  sourceProject: Project
   kinematics: KinematicsConfig
   suspension: Pick<SuspensionSummary, 'hasFront' | 'hasRearIndep' | 'hasRearSwingarm'>
   telemetry: readonly KinematicsTelemetry[]
@@ -95,6 +97,7 @@ function SuspensionTelemetry({ rows }: { rows: readonly KinematicsTelemetry[] })
 }
 
 export function EditorKinematicsPanel({
+  sourceProject,
   kinematics,
   suspension,
   telemetry,
@@ -188,6 +191,7 @@ export function EditorKinematicsPanel({
       </div>
 
       <SuspensionTelemetry rows={telemetry} />
+      <EditorFrontClearance project={sourceProject} />
       <div className="inspect-actions mt-2">
         <button type="button" className="btn" onClick={reset}>
           <RotateCcw size={13} />
