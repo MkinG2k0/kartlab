@@ -10,7 +10,7 @@ import { EditorToolbar } from './EditorToolbar'
 type Header = ComponentProps<typeof EditorHeader>
 type Toolbar = ComponentProps<typeof EditorToolbar>
 type Props = {
-  project: Pick<Header, 'projectName' | 'template' | 'failed' | 'back' | 'openReport' | 'openPhoto'>
+  project: Pick<Header, 'projectName' | 'template' | 'failed' | 'back' | 'openReport' | 'openPhoto' | 'openPublish'>
   mcp: Pick<Header, 'mcpStatus' | 'mcpLogCount' | 'onOpenMcp'>
   panels: Pick<ReturnType<typeof useEditorPanels>, 'left' | 'right' | 'toggleLeft' | 'toggleRight'>
   preferences: Pick<

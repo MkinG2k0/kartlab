@@ -4,29 +4,21 @@ import { ObjectLibrary } from './ObjectLibrary'
 import { ProjectBrowseFilters } from './ProjectBrowseFilters'
 import {
   Blocks,
-  Box,
   CircleHelp,
-  Clock3,
-  Copy,
-  Download,
-  Ellipsis,
-  FileText,
   Folder,
   HardDrive,
   Keyboard,
   Layers,
-  Pencil,
   Star,
-  Trash2,
 } from 'lucide-react'
 import { empty, parseProject, uid, type CustomObjectDef, type Project } from '@/entities/project'
-import { backup, ProjectImportError, type ProjectPatch } from '@/entities/project/repository'
+import { ProjectImportError, type ProjectPatch } from '@/entities/project/repository'
 import { Help } from '@/features/project-help'
 import { Logo, Modal, NameForm } from '@/shared/ui'
 import { templates } from '@/entities/project/repository'
 import { parseCustomObjectJson } from '@/entities/project/catalog'
 import { getCustomObjectRegistry } from '@/entities/project/catalog'
-import { Thumbnail } from '@/widgets/project-preview'
+import { ProjectCard } from './ProjectCard'
 import type { McpStatusInfo } from '@/shared/api/mcp/mcpStatus'
 
 export type ProjectsDialog =
@@ -62,6 +54,8 @@ type Props = {
   remove: (project: Project) => void
   open: (project: Project) => void
   openReport: (project: Project) => void
+  openCommunity: () => void
+  openPublish: (id: string) => void
   openCustomBuilder: (id?: string, definition?: CustomObjectDef) => void
   saveCustomObject: (def: CustomObjectDef, expectedDate?: number, remove?: boolean) => Promise<void>
 }
@@ -69,7 +63,7 @@ type Props = {
 export function ProjectsPage({
   projects, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
   menu, setMenu, dialog, show, help, setHelp, error, setError, mcpStatus, mcpLogCount, openMcp, mcpDialog,
-  create, patch, remove, open, openReport, openCustomBuilder, saveCustomObject,
+  create, patch, remove, open, openReport, openCommunity, openPublish, openCustomBuilder, saveCustomObject,
 }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const customInput = useRef<HTMLInputElement>(null)
@@ -142,6 +136,7 @@ export function ProjectsPage({
           create={() => show({ kind: 'new', item: empty('Новый карт ' + (projects.length + 1)) })}
           importProject={() => input.current?.click()}
           showObjects={() => changeTab(3)}
+          showCommunity={openCommunity}
         />}
         <input
           type="file"
@@ -206,83 +201,8 @@ export function ProjectsPage({
             <ProjectBrowseFilters {...filters} placeholder="Поиск проектов" />
           </div>
           <div className={list ? 'cards rows' : 'cards'}>
-            {visible.map((p) => {
-                const start = () =>
-                  tab === 2 ? show({ kind: 'copy', item: { ...p, name: p.name + ' · копия' } }) : open(p)
-                const n = p.parts.length + (p.objects?.length ?? 0)
-                return (
-                  <article className="card" key={p.id}>
-                    <button className="card-body" onClick={start}>
-                      <Thumbnail p={p} />
-                      <div className="info">
-                        <h3>{p.name}</h3>
-                        <div className="meta flex items-center">
-                          <span>
-                            <Box />
-                            {n}{' '}
-                            {n % 10 === 1 && n % 100 !== 11
-                              ? 'деталь'
-                              : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100)
-                                ? 'детали'
-                                : 'деталей'}
-                          </span>
-                          <i />
-                          {tab === 2 ? (
-                            <span>{p.parts[0].round ? 'Круглая труба' : 'Квадратная труба'}</span>
-                          ) : (
-                            <span title={new Date(p.date).toLocaleString('ru')}>
-                              <Clock3 />
-                              {new Date(p.date)
-                                .toLocaleDateString('ru', { day: 'numeric', month: 'short', year: 'numeric' })
-                                .replace(' г.', '')}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                    {tab !== 2 && (
-                      <>
-                        <button
-                          className={'favorite icon ' + (p.star ? 'star' : '')}
-                          title={p.star ? 'Убрать из избранного' : 'В избранное'}
-                          onClick={() => patch(p.id, { star: !p.star })}
-                        >
-                          <Star fill={p.star ? 'currentColor' : 'none'} />
-                        </button>
-                        <button className="more icon" title="Меню проекта" onClick={(e) => toggle(e, p.id)}>
-                          <Ellipsis />
-                        </button>
-                        {menu === p.id && (
-                          <div className="pop card-menu">
-                            <button onClick={() => openReport(p)}>
-                              <FileText />
-                              Отчёт по материалу
-                            </button>
-                            <button onClick={() => show({ kind: 'rename', item: p })}>
-                              <Pencil />
-                              Переименовать
-                            </button>
-                            <button
-                              onClick={() => show({ kind: 'copy', item: { ...p, name: p.name + ' · копия' } })}
-                            >
-                              <Copy />
-                              Дублировать
-                            </button>
-                            <button onClick={() => backup(p, customObjects)}>
-                              <Download />
-                              Скачать JSON
-                            </button>
-                            <button className="danger" onClick={() => show({ kind: 'delete', item: p })}>
-                              <Trash2 />
-                              Удалить
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </article>
-                )
-              })}
+            {visible.map((p) => <ProjectCard key={p.id} p={p} template={tab === 2} menuOpen={menu === p.id}
+              toggle={(event) => toggle(event, p.id)} {...{ customObjects, patch, show, open, openReport, openPublish }} />)}
         </div>
           {!visible.length && (
             <div className="empty">

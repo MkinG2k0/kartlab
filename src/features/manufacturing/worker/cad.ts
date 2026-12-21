@@ -26,7 +26,7 @@ import { type Part, type Coord, type SceneObject, sideAxes, vec, xyz, segments, 
 import { cornerCutPlane } from '@/entities/project/geometry'
 import { chainPath, sprocketProfile, axleProfile, driveError } from '@/entities/project/catalog'
 import { lowerEye, steeringTip, wishboneKnuckleDims, wishboneStaticPose, type MovingGroup } from '@/entities/project/geometry'
-import { rearSwingarmTubeFrames, tubeFrameSpans } from '@/entities/project/catalog/assemblies/rearSwingarmTubeFrames'
+import { rearSwingarmTubeFrames, tubeFrameSpans } from '@/entities/project/catalog'
 import { armMountDepth, pivotBushingMateMetrics, pivotBushingMetrics, rearSwingarmLayout } from '@/entities/project/catalog'
 import { normalizeObjectParams } from '@/entities/project/catalog'
 import { customObjectJointRules, evaluateCustomObject } from '@/entities/project/catalog'

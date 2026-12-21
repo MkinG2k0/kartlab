@@ -12,6 +12,7 @@ import { CustomObjectAlreadyExistsError, planProjectImport, ProjectImportError }
 import { useAppNavigation } from './router'
 import { useProjectRepository } from './providers/useProjectRepository'
 
+const CommunityPage = lazy(() => import('@/pages/community'))
 const Editor = lazy(() => import('@/pages/editor'))
 const ReportPage = lazy(() => import('@/pages/report'))
 const PhotoPage = lazy(() => import('@/pages/photo'))
@@ -83,6 +84,8 @@ export function App() {
     if (targetTab !== undefined) setTab(targetTab)
     navigate({ id: '', view: 'editor' })
   }
+  const openCommunity = () => navigate({ id: '', view: 'community', mode: 'gallery' })
+  const openPublish = (id: string) => navigate({ id, view: 'community', mode: 'publish' })
   async function create(p: Project) {
     const { project, definitionsToCreate, restoredVersions, missingTemplates } = planProjectImport(p, getCustomObjectRegistry())
     try {
@@ -100,7 +103,7 @@ export function App() {
   }
   const mcp = useAppMcpBridge({
     getProjects: () => projects ?? [],
-    getActiveId: () => (route.view === 'customBuilder' ? '' : route.id),
+    getActiveId: () => (route.view === 'customBuilder' || route.view === 'community' ? '' : route.id),
     createProject: create,
     lastProjectWrite,
     openProject: open,
@@ -120,7 +123,7 @@ export function App() {
     }
   }, [])
   const current = useMemo(() => {
-    if (route.view === 'customBuilder') return
+    if (route.view === 'customBuilder' || route.view === 'community') return
     const project = projects?.find((p) => p.id === route.id)
     if (!project?.links?.length || !customObjects || !project.objects?.some((o) => o.type === 'custom')) return project
     const ids = new Set(project.objects.filter((o) => o.type === 'custom').map((o) => o.id))
@@ -130,6 +133,15 @@ export function App() {
     const parts = syncLinkedEndpoints(project.parts, project.objects, links)
     return parts.some((part, index) => part !== project.parts[index]) ? { ...project, parts } : project
   }, [projects, route, customObjects])
+  if (route.view === 'community' && (route.mode !== 'publish' || (projects && customObjects))) return (
+    <Suspense fallback={loading}>
+      <CommunityPage id={route.id} mode={route.mode} projects={projects ?? []} customObjects={customObjects ?? []}
+        home={() => goHome(0)} openPublish={openPublish} create={async (project) => {
+          if (!projects || !customObjects) throw new Error('Локальное хранилище ещё загружается.')
+          await create(project)
+        }} />
+    </Suspense>
+  )
   if (!projects || !customObjects) return upgradeBlocked
     ? <main className="grid min-h-dvh place-content-center p-6" role="status">Закройте старые вкладки KartLab. Обновление хранилища продолжится автоматически.</main>
     : loading
@@ -242,6 +254,7 @@ export function App() {
               onOpenMcp={() => setMcpOpen(true)}
               openReport={() => openReport(current)}
               openPhoto={() => openPhoto(current)}
+              openPublish={() => openPublish(current.id)}
               openInspectionWorkspace={() => openInspection(current)}
               registerMcpEditor={registerMcpEditor}
               back={() => goHome()}
@@ -264,7 +277,7 @@ export function App() {
       {...{
         projects, customObjects, failed, tab, setTab, list, setList, sort, setSort, search, setSearch,
         menu, setMenu, dialog, show, help, setHelp, error, setError,
-        create, patch, remove: (p: Project) => update(p, p, true), open, openReport, openCustomBuilder, saveCustomObject,
+        openCommunity, openPublish, create, patch, remove: (p: Project) => update(p, p, true), open, openReport, openCustomBuilder, saveCustomObject,
       }}
       mcpStatus={mcp.status}
       mcpLogCount={mcp.logs.length}
