@@ -39,7 +39,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
   const [importNotice, setImportNotice] = useState<{ projectId: string; messages: string[] }>()
   const [route, navigate] = useAppNavigation()
   const returnProjectIdRef = useRef('')
-  const repo = useWorkspaceRepository(owner, route.id, route.view === 'customBuilder' ? returnProjectIdRef.current : '')
+  const repo = useWorkspaceRepository(owner, route.id, route.view === 'customBuilder' ? route.projectId || returnProjectIdRef.current : '')
   const { projects, customObjects, failed, upgradeBlocked, update, patch, notice, dismissNotice, lastProjectWrite, saveCustomObject } = repo
   const [tab, setTab] = useState(0),
     [list, setList] = useState(false),
@@ -75,20 +75,21 @@ function WorkspaceApp({ owner }: { owner?: string }) {
   }
   function openCustomBuilder(customId?: string, newDef?: CustomObjectDef) {
     const activeProjId = route.view !== 'customBuilder' && route.id ? route.id : ''
+    const projectId = repo.profile ? activeProjId || (route.view === 'customBuilder' ? route.projectId : undefined) : undefined
     if (activeProjId) returnProjectIdRef.current = activeProjId
     setMenu('')
     if (newDef) {
       void saveCustomObject(newDef).catch(() => {})
-      navigate({ id: newDef.id, view: 'customBuilder' })
+      navigate({ id: newDef.id, view: 'customBuilder', projectId })
       return
     }
     if (customId && (customObjects ?? []).some((c) => c.id === customId)) {
-      navigate({ id: customId, view: 'customBuilder' })
+      navigate({ id: customId, view: 'customBuilder', projectId })
       return
     }
     const fresh = createEmptyCustomObjectDef('Новый объект ' + ((customObjects?.length ?? 0) + 1))
     void saveCustomObject(fresh).catch(() => {})
-    navigate({ id: fresh.id, view: 'customBuilder' })
+    navigate({ id: fresh.id, view: 'customBuilder', projectId })
   }
   function goHome(targetTab?: number) {
     returnProjectIdRef.current = ''
@@ -160,7 +161,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
     </main>
   )
   const currentCustom =
-    route.view === 'customBuilder' ? customObjects.find((c) => c.id === route.id) : undefined
+    route.view === 'customBuilder' && (!route.projectId || repo.hasCloudProject(route.projectId)) ? customObjects.find((c) => c.id === route.id) : undefined
   if (currentCustom) {
     return (
       <>
@@ -171,7 +172,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
             onSave={(next) => saveCustomObject(next, currentCustom.date)}
             onDuplicate={(copy) => openCustomBuilder(copy.id, copy)}
             onBack={() => {
-              const retId = returnProjectIdRef.current
+              const retId = (route.view === 'customBuilder' && route.projectId) || returnProjectIdRef.current
               const retProj = retId ? projects.find((p) => p.id === retId) : undefined
               if (retProj) open(retProj)
               else goHome(3)
@@ -180,9 +181,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
         </Suspense>
         {mcpOpen && (
           <McpDialog
-            status={mcp.status}
-            logs={mcp.logs}
-            clearLogs={mcp.clearLogs}
+            status={mcp.status} logs={mcp.logs} clearLogs={mcp.clearLogs}
             close={() => setMcpOpen(false)}
           />
         )}
@@ -209,7 +208,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
               renderScene={(mode, active) => (
                 <Suspense fallback={loading}>
                   <Editor
-                    project={current}
+                    project={current} profileOwner={repo.profile ? owner : undefined}
                     failed={failed}
                     customObjects={customObjects}
                     inspectionWorkspace={{ mode, active }}

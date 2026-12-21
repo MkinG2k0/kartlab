@@ -133,9 +133,13 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
 
     await pageA.goto(url, { waitUntil: 'domcontentloaded' })
     const original = JSON.parse(await readFile('docs/five-tubes.kart.json', 'utf8'))
+    const template = { id: 'private-template', name: 'Шаблон гостевого карта', date: 1, defaultColor: '#ffbe18',
+      items: [], parts: original.parts.slice(0, 1), paramDefs: [], bindings: [], snapPoints: [] }
+    const custom = { id: 'private-object', name: 'Деталь', category: 'custom', type: 'custom', customId: template.id,
+      pos: [0, 0, 0], rot: [0, 0, 0], color: '#ffbe18', params: {} }
     await pageA.getByLabel('Импорт проекта из JSON').setInputFiles({
       name: 'guest.kart.json', mimeType: 'application/json',
-      buffer: Buffer.from(JSON.stringify({ ...original, name: 'Гостевой исходник' })),
+      buffer: Buffer.from(JSON.stringify({ ...original, objects: [...(original.objects ?? []), custom], customDefs: [template], name: 'Гостевой исходник' })),
     })
     await pageA.getByTitle('Переименовать проект').waitFor()
     await goHome(pageA)
@@ -165,7 +169,6 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
     await scope(pageA, 'В профиле').click()
     await createProject(pageA, 'Проект из профиля')
     const created = await waitForCloud(userA.id, 'Проект из профиля')
-    const editorUrl = pageA.url()
     const unauthorizedRead = await fetch(origin + '/api/profile/projects?id=' + created.id)
     assert.equal(unauthorizedRead.status, 401)
 
@@ -174,13 +177,21 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
     await card(pageSecond, 'Проект из профиля').waitFor()
     assert.equal(await pageSecond.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     await card(pageSecond, 'Проект из профиля').locator('.card-body').click()
-    await pageSecond.getByTitle('Переименовать проект').waitFor()
+    await pageSecond.locator('.profile-save-status').getByText('Сохранено в профиле').waitFor()
     console.log('Fresh mobile session: private profile project loaded and opened from PostgreSQL')
+    // The existing title/rename control is desktop-only; use the same second
+    // session at desktop width for conflict edits, without reloading its model.
+    await pageSecond.setViewportSize({ width: 1440, height: 900 })
+    await pageSecond.getByTitle('Переименовать проект').waitFor()
 
+    // Freeze the second device at the revision it actually opened, even if a
+    // headless window focus change would normally trigger a refresh.
+    await ctxSecond.setOffline(true)
     await renameInEditor(pageA, 'Версия первого устройства')
     const advanced = await waitForCloud(userA.id, 'Версия первого устройства')
     assert(advanced.revision > created.revision)
     await renameInEditor(pageSecond, 'Правки второго устройства')
+    await ctxSecond.setOffline(false)
     await pageSecond.getByText(/конфликт|другом устройстве/i).first().waitFor()
     assert.equal((await waitForCloud(userA.id, 'Версия первого устройства')).revision, advanced.revision)
     await goHome(pageSecond)
@@ -221,11 +232,31 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
     })
     assert.equal(revoked, null)
     await authenticate(ctxA, origin, userB.token)
-    await pageA.goto(editorUrl, { waitUntil: 'domcontentloaded' })
+    await pageA.goto(url + '&account-check=1#' + copied.id, { waitUntil: 'domcontentloaded' })
     await scope(pageA, 'В профиле').waitFor()
     await assertAbsent(pageA, 'Гостевой исходник')
     await assertAbsent(pageA, 'Правка без сети')
     await assertAbsent(pageA, 'Правки второго устройства (конфликтная копия)')
+    // The second account shares device A's *local* definition ID. A private editor URL
+    // must not open that local definition instead of the inaccessible private one.
+    const builderUrl = origin + '/?mcpPort=0#profile-object/' + copied.id + '/' + template.id
+    await pageA.goto(builderUrl, { waitUntil: 'domcontentloaded' })
+    await scope(pageA, 'В профиле').waitFor()
+    assert.equal(await pageA.getByLabel('Название пользовательского объекта').count(), 0)
+    await pageSecond.goto(builderUrl, { waitUntil: 'domcontentloaded' })
+    const privateName = pageSecond.getByLabel('Название пользовательского объекта')
+    await privateName.waitFor()
+    assert.equal(await privateName.inputValue(), template.name)
+    await privateName.fill('Приватная версия шаблона')
+    await byName(pageSecond, 'Сохранить шаблон').click()
+    await eventually(async () => {
+      const row = await db().profileProject.findUnique({ where: { ownerId_id: { ownerId: userA.id, id: copied.id } } })
+      return (row?.snapshot as { customObjects?: { name: string }[] })?.customObjects?.[0]?.name === 'Приватная версия шаблона'
+    }, 'Private custom definition failed to persist')
+    await pageSecond.reload({ waitUntil: 'domcontentloaded' })
+    await privateName.waitFor()
+    assert.equal(await privateName.inputValue(), 'Приватная версия шаблона')
+    console.log('Private project dependency: custom geometry edited on another device and restored on reload')
     const isolatedRead = await ctxA.request.get(origin + '/api/profile/projects?id=' + copied.id)
     assert.equal(isolatedRead.status(), 404)
     const community = await ctxA.request.get(origin + '/api/community?sort=latest')
@@ -234,11 +265,13 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
     // Static frontend remains reachable while authentication/backend is unavailable.
     // A cold load must not trust the old owner's browser cache as authentication.
     await ctxA.clearCookies()
-    await ctxA.route('**/api/auth?*', route => route.abort('failed'))
-    await pageA.goto(url, { waitUntil: 'domcontentloaded' })
+    let interrupted = false
+    await ctxA.route('**/api/auth?*', route => { interrupted = true; return route.abort('failed') })
+    await pageA.goto(url + '&guest-check=1', { waitUntil: 'domcontentloaded' })
     await card(pageA, 'Локальный проект в аккаунте').waitFor()
     await assertAbsent(pageA, 'Правки второго устройства (конфликтная копия)')
     assert.equal(await scope(pageA, 'В профиле').count(), 0)
+    assert.equal(interrupted, true)
     console.log('Cold guest reload: local editor works without the auth API; profile cache is not displayed')
     assert.deepEqual(pageErrors, [])
   } finally {

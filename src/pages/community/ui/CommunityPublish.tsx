@@ -15,7 +15,7 @@ export function CommunityPublish({ project, definitions, session, loading, onPub
     <a className="community-return" href={project ? `#${encodeURIComponent(project.id)}` : '#'}><ArrowLeft size={16} aria-hidden="true" /> К проекту</a>
     <div className="community-panel">
       <h1>Публикация сборки</h1>
-      {!project ? <p className="community-muted mt-4">Проект не найден в этом браузере. Откройте его на странице локальных проектов.</p>
+      {!project ? <p className="community-muted mt-4">Проект не найден. Откройте «Мои проекты» и выберите нужное хранилище: профиль или этот браузер.</p>
         : loading ? <p role="status">Проверяем вход…</p>
         : <AuthorWorkspace key={JSON.stringify([project.id, session?.user?.id ?? null])}
             project={project} definitions={definitions} session={session} onPublished={onPublished} />}
