@@ -12,3 +12,14 @@
   .home .top nav button { font-size: .78rem; min-height: 44px; }
   .home .top nav svg { display: none; }
 }
+@media (max-width: 350px) {
+  .home .top .wrap { width: 96%; }
+  .home .top .logo { font-size: 23px; }
+  .home .top .logo img { width: 29px; }
+  .home .top .ml-auto { gap: .25rem; }
+  .home .top nav { gap: .15rem; }
+  .home .top nav button { font-size: .73rem; }
+}
+/* Secondary actions remain legible even when the decorative kart extends behind them. */
+.home .hero-content .btn:not(.primary) { background: #22252b; }
+.home .hero-content .btn:not(.primary):hover { background: #343840; }
