@@ -105,7 +105,7 @@ function BuildContent({ build, session, clone, edit, reload, titleRef }: {
         {!preview && <p className="community-muted mt-3">Модель не удалось прочитать. Описание и обсуждение доступны ниже.</p>}
         {build.isOwner && session?.user && <div className="mt-4 flex flex-wrap gap-2">
           {build.localProjectId && <button className="btn" disabled={busy} onClick={() => {
-            if (!edit(build.localProjectId!)) setError('Локальный исходник не найден в этом браузере.')
+            if (!edit(build.localProjectId!)) setError('Исходный проект не найден ни в профиле, ни в этом браузере.')
           }}><Wrench size={17} aria-hidden="true" /> Изменить публикацию</button>}
           <button className="btn danger" disabled={busy} onClick={() => {
             if (!window.confirm('Снять сборку с публикации? Лайки и комментарии будут удалены. Локальный проект и скачанные другими копии останутся.')) return

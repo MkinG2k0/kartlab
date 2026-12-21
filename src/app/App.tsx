@@ -141,7 +141,7 @@ function WorkspaceApp({ owner }: { owner?: string }) {
   if (route.view === 'community' && (route.mode !== 'publish' || (projects && customObjects))) return (
     <Suspense fallback={loading}>
       <CommunityPage id={route.id} mode={route.mode} projects={projects ?? []} customObjects={customObjects ?? []}
-        home={() => goHome(0)} openPublish={openPublish} create={async (project) => {
+        home={() => goHome(0)} openPublish={openPublish} hasProjectSource={repo.hasProjectSource} create={async (project) => {
           if (!projects || !customObjects) throw new Error('Локальное хранилище ещё загружается.')
           await create(project)
         }} />
