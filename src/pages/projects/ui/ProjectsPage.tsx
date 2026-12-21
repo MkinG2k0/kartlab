@@ -7,12 +7,15 @@ import {
   CircleHelp,
   Folder,
   HardDrive,
+  Radio,
   Keyboard,
   Layers,
   Star,
 } from 'lucide-react'
 import { empty, parseProject, uid, type CustomObjectDef, type Project } from '@/entities/project'
 import { ProjectImportError, type ProjectPatch } from '@/entities/project/repository'
+import { HomeAccount } from '@/features/community-account'
+import './home-navigation.css'
 import { Help } from '@/features/project-help'
 import { Logo, Modal, NameForm } from '@/shared/ui'
 import { templates } from '@/entities/project/repository'
@@ -105,8 +108,10 @@ export function ProjectsPage({
                 {i === 3 ? 'Объекты' : tabs[i]}
               </button>
             ))}
+            <button type="button" onClick={openCommunity} aria-label="Сборки сообщества"><Radio aria-hidden="true" /> Сборки</button>
           </nav>
           <div className="ml-auto flex items-center gap-2">
+            <HomeAccount />
             {mcpStatus.port !== null && (
               <button
                 type="button"
@@ -136,7 +141,6 @@ export function ProjectsPage({
           create={() => show({ kind: 'new', item: empty('Новый карт ' + (projects.length + 1)) })}
           importProject={() => input.current?.click()}
           showObjects={() => changeTab(3)}
-          showCommunity={openCommunity}
         />}
         <input
           type="file"

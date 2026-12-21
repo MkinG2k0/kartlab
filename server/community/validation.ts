@@ -106,13 +106,31 @@ function snapshotOf(input: unknown, localProjectId: string): Prisma.InputJsonObj
   return snapshot as Prisma.InputJsonObject
 }
 
-export function publication(input: unknown): { localProjectId: string; kind: BuildKind; title: string; description: string; snapshot: Prisma.InputJsonObject } {
+type Expected = { owner: string; build: { id: string; updatedAt: Date } | null }
+function expectedTarget(input: unknown): Expected | undefined {
+  if (input === undefined) return undefined // Existing clients use the original upsert API.
+  const target = record(input)
+  const owner = idOf(target.owner)
+  if (target.build === null) return { owner, build: null }
+  const build = record(target.build)
+  if (typeof build.updatedAt !== 'string' || build.updatedAt.length !== 24) {
+    throw new CommunityError(400, 'Неверная версия публикации.')
+  }
+  const updatedAt = new Date(build.updatedAt)
+  if (!Number.isFinite(updatedAt.getTime()) || updatedAt.toISOString() !== build.updatedAt) {
+    throw new CommunityError(400, 'Неверная версия публикации.')
+  }
+  return { owner, build: { id: idOf(build.id), updatedAt } }
+}
+
+export function publication(input: unknown): { expected?: Expected; localProjectId: string; kind: BuildKind; title: string; description: string; snapshot: Prisma.InputJsonObject } {
   const object = record(input)
   const localProjectId = idOf(object.localProjectId)
   const { kind } = object
   if (kind !== 'kart' && kind !== 'buggy') throw new CommunityError(400, 'Выберите тип сборки.')
   return {
     localProjectId,
+    expected: expectedTarget(object.expected),
     kind,
     title: cleanText(object.title, 100, 'Название'),
     description: cleanText(object.description, 16_000, 'Описание'),

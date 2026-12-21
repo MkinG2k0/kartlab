@@ -100,19 +100,31 @@ export async function getBuild(id: string, commentPage: number, viewer?: string)
 const NOT_FOUND = 'Сборка не найдена или уже снята с публикации.'
 
 export async function publishBuild(authorId: string, data: ReturnType<typeof publication>) {
-  const { localProjectId, ...fields } = data
-  // The simple return selection lets Prisma use a native SQL upsert rather than
-  // doing a read-before-insert across two simultaneous publishes.
-  const key = await db().build.upsert({
+  const { localProjectId, expected, ...fields } = data
+  const select = summaryFields(authorId)
+  const client = db()
+  const conflict = () => new CommunityError(409, 'Публикация или аккаунт изменились. Обновите страницу.')
+  if (expected) {
+    if (expected.owner !== authorId) throw conflict()
+    try {
+      const row = expected.build
+        ? await client.build.update({
+            where: { id: expected.build.id, authorId, localProjectId, updatedAt: expected.build.updatedAt },
+            data: { ...fields, updatedAt: new Date(Math.max(Date.now(), expected.build.updatedAt.getTime() + 1)) }, select,
+          })
+        : await client.build.create({ data: { authorId, localProjectId, ...fields }, select })
+      return { build: presentSummary(row, authorId) }
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2025', 'P2002'].includes(error.code)) throw conflict()
+      throw error
+    }
+  }
+  // Old clients still get one publication per author and project via native SQL upsert.
+  const key = await client.build.upsert({
     where: { authorId_localProjectId: { authorId, localProjectId } },
-    create: { authorId, ...data },
-    update: fields,
-    select: { id: true },
+    create: { authorId, localProjectId, ...fields }, update: fields, select: { id: true },
   })
-  return { build: presentSummary(await db().build.findUniqueOrThrow({
-    where: key,
-    select: summaryFields(authorId),
-  }), authorId) }
+  return { build: presentSummary(await client.build.findUniqueOrThrow({ where: key, select }), authorId) }
 }
 
 export async function unpublishBuild(id: string, authorId: string) {

@@ -5,6 +5,7 @@ import type { CustomObjectDef, Project } from '@/entities/project'
 import { useCommunityQuery } from '../model/useCommunityQuery'
 import { CommunityAccount } from './CommunityAccount'
 import { CommunityGallery } from './CommunityGallery'
+import { ProjectPicker } from './ProjectPicker'
 import './community.css'
 
 const CommunityDetail = lazy(() => import('./CommunityDetail').then((module) => ({ default: module.CommunityDetail })))
@@ -21,6 +22,9 @@ type Props = {
 }
 
 export default function CommunityPage({ id, mode, projects, customObjects, create, home, openPublish }: Props) {
+  const [picking, setPicking] = useState(false)
+  const [receipt, setReceipt] = useState<{ id: string; updated: boolean }>()
+  useEffect(() => { if (mode !== 'detail') setReceipt(undefined) }, [mode])
   const [attempt, setAttempt] = useState(0)
   const [logoutBusy, setLogoutBusy] = useState(false)
   const [logoutError, setLogoutError] = useState('')
@@ -52,14 +56,23 @@ export default function CommunityPage({ id, mode, projects, customObjects, creat
         <span>Не удалось проверить вход. Можете продолжить без аккаунта.</span>
         <button className="btn" onClick={() => setAttempt((n) => n + 1)}>Повторить</button>
       </div>}
+      {mode === 'detail' && receipt?.id === id && <p className="community-state mb-4" role="status">
+        {receipt.updated ? 'Публикация обновлена.' : 'Сборка опубликована.'} Эту страницу уже можно отправить другим.
+      </p>}
+      {picking && mode === 'gallery' && <ProjectPicker projects={projects} close={() => setPicking(false)} home={home}
+        choose={id => { setPicking(false); openPublish(id) }} />}
       <Suspense fallback={<p className="community-state" role="status">Открываем страницу…</p>}>
-        {mode === 'gallery' ? <CommunityGallery session={session.data} publish={home} />
+        {mode === 'gallery' ? <CommunityGallery session={session.data} publish={() => setPicking(true)} />
         : mode === 'detail' ? <CommunityDetail key={id} id={id} session={session.data} clone={create} edit={(localId) => {
             if (!projects.some((project) => project.id === localId)) return false
             openPublish(localId)
             return true
           }} />
-        : <CommunityPublish key={id} project={projects.find((project) => project.id === id)} definitions={customObjects} session={session.data} />}
+        : <CommunityPublish key={id} project={projects.find((project) => project.id === id)} definitions={customObjects} session={session.data}
+            loading={session.loading} onPublished={(buildId, updated) => {
+              if (location.hash !== '#community/publish/' + encodeURIComponent(id)) return
+              setReceipt({ id: buildId, updated }); window.location.hash = 'community/' + encodeURIComponent(buildId)
+            }} />}
       </Suspense>
     </main>
   )

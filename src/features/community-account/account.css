@@ -1,0 +1,11 @@
+.account-links { display: flex; flex-wrap: wrap; gap: .6rem; }
+.account-panel { display: grid; gap: 1rem; padding: 1rem 0 .4rem; overflow-wrap: anywhere; }
+.account-panel .btn { justify-self: start; }
+.account-note { color: #b6bac3; font-size: .9rem; }
+.top .account-trigger { background: #ffca35; color: #181817; border-color: #efb723; }
+.top .account-trigger:hover { background: #ffdb71; }
+.account-trigger span { max-width: 9ch; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 880px) {
+  .top .account-trigger { padding-inline: .65rem; }
+  .top .account-trigger span { max-width: 7ch; }
+}

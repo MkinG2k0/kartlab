@@ -76,6 +76,17 @@ test('PostgreSQL: idempotent publish/like, owner permissions, quota, feeds and c
     assert.equal(first.id, second.id)
     assert.equal(first.localProjectId, payload.localProjectId)
 
+    const original = (await store.getBuild(first.id, 1, author.id)).build
+    const expected = { owner: author.id, build: { id: first.id, updatedAt: original.updatedAt } }
+    await assert.rejects(() => store.publishBuild(reader.id, { ...input, expected }), { status: 409 })
+    await assert.rejects(() => store.publishBuild(author.id, { ...input, expected: { owner: author.id, build: null } }), { status: 409 })
+    const writes = await Promise.allSettled(Array.from({ length: 2 }, () =>
+      store.publishBuild(author.id, { ...input, expected, description: 'Проверенная инструкция' })))
+    assert.equal(writes.filter(w => w.status === 'fulfilled').length, 1)
+    assert.equal(writes.find(w => w.status === 'rejected')?.reason.status, 409)
+    await assert.rejects(() => store.publishBuild(author.id, { ...input, expected }), { status: 409 })
+    assert.equal((await store.getBuild(first.id, 1)).build.description, 'Проверенная инструкция')
+
     const publicFeed = await store.listBuilds('latest', 1)
     const published = publicFeed.builds.find((build) => build.id === first.id)!
     assert.equal(published.localProjectId, null)
