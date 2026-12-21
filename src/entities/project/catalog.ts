@@ -68,3 +68,5 @@ export {
 export { plateHoleSlots, readPlateHoles } from './catalog/plateHoles'
 
 export { createAssemblyPresets } from './catalog/assemblyPresets'
+
+export { rearSwingarmTubeFrames, tubeFrameSpans } from './catalog/assemblies/rearSwingarmTubeFrames'

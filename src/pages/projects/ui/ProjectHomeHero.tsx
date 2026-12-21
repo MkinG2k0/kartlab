@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Blocks, ExternalLink, FolderOpen, Plug, Plus } from 'lucide-react'
+import { Blocks, ExternalLink, FolderOpen, Plug, Plus, Radio } from 'lucide-react'
 import { Modal } from '@/shared/ui'
 
 const github = 'https://github.com/MkinG2k0/kartlab'
@@ -52,10 +52,12 @@ export function ProjectHomeHero({
   create,
   importProject,
   showObjects,
+  showCommunity,
 }: {
   create: () => void
   importProject: () => void
   showObjects: () => void
+  showCommunity: () => void
 }) {
   return (
     <>
@@ -71,6 +73,7 @@ export function ProjectHomeHero({
             <button type="button" className="btn primary" onClick={create}><Plus />Создать карт</button>
             <button type="button" className="btn" onClick={importProject}><FolderOpen />Импорт</button>
             <button type="button" className="btn" onClick={showObjects}><Blocks />Конструктор объектов</button>
+            <button type="button" className="btn" onClick={showCommunity}><Radio /> Сборки сообщества</button>
           </div>
           <div className="mt-4"><ProjectHomeResources /></div>
         </div>

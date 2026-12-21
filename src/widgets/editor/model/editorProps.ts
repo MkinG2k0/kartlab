@@ -10,6 +10,7 @@ export type EditorProps = {
   back: () => void
   openReport?: () => void
   openPhoto?: () => void
+  openPublish?: () => void
   openInspectionWorkspace?: () => void
   inspectionWorkspace?: { mode: 'section' | 'kinematics'; active: boolean }
   customObjects: CustomObjectDef[]

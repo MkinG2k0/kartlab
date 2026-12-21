@@ -15,6 +15,7 @@ export function EditorWorkspaceContent(context: EditorViewContext) {
     template,
     openReport,
     openPhoto,
+    openPublish,
     mcpStatus,
     mcpLogCount = 0,
     onOpenMcp,
@@ -77,6 +78,7 @@ export function EditorWorkspaceContent(context: EditorViewContext) {
             openReport,
             template: template ? { show: template.showInspector, toggle: template.toggleInspector } : undefined,
             openPhoto: openPhoto && (() => openInspectionPage(openPhoto)),
+            openPublish: openPublish && (() => openInspectionPage(openPublish)),
           }}
           mcp={{ mcpStatus, mcpLogCount, onOpenMcp }}
           panels={{ left, right, toggleLeft, toggleRight }}

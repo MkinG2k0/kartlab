@@ -1,4 +1,5 @@
 import {
+  Send,
   ArrowLeft, Camera, Check, CircleHelp, Download, FileText, Keyboard, ListChecks, PanelLeft,
   Pencil, Redo2, Ruler, ScanEye, Undo2,
 } from 'lucide-react'
@@ -37,13 +38,14 @@ type Props = {
   showHelp: () => void
   openReport?: () => void
   openPhoto?: () => void
+  openPublish?: () => void
   openExport: () => void
 }
 
 export function EditorHeader({
   projectName, iconsOnly, template, failed, back, rename, mcpStatus, mcpLogCount, onOpenMcp, left,
   toggleList, history, measureMode, toggleMeasurements, assemblyOpen, assemblySummary,
-  openAssembly, inspectOpen, openInspect, showKeys, showHelp, openReport, openPhoto, openExport,
+  openAssembly, inspectOpen, openInspect, showKeys, showHelp, openReport, openPhoto, openPublish, openExport,
 }: Props) {
   return (
     <header className="ed-head flex items-center">
@@ -167,6 +169,11 @@ export function EditorHeader({
           <ScanEye />
           {!iconsOnly && <span>Инспекция</span>}
         </button>
+        {!template && openPublish && (
+          <button type="button" className="btn" aria-label="Опубликовать сборку" title="Опубликовать сборку" onClick={openPublish}>
+            <Send />
+          </button>
+        )}
         {!template && openPhoto && (
           <button type="button" className="btn" aria-label="Фоторежим" title="Фоторежим" onClick={openPhoto}>
             <Camera aria-hidden="true" />

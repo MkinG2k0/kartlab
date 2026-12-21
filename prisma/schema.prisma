@@ -1,0 +1,100 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String        @id @default(cuid())
+  name      String
+  email     String?
+  createdAt DateTime      @default(now())
+  accounts  AuthAccount[]
+  sessions  AuthSession[]
+  builds    Build[]
+  likes     BuildLike[]
+  comments  BuildComment[]
+  quotas    WriteQuota[]
+}
+
+model AuthAccount {
+  provider String
+  subject  String
+  userId   String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, subject])
+  @@index([userId])
+}
+
+model AuthSession {
+  tokenHash String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+enum BuildKind {
+  kart
+  buggy
+}
+
+model Build {
+  id             String         @id @default(cuid())
+  authorId       String
+  author         User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  localProjectId String
+  title          String
+  description    String
+  kind           BuildKind
+  snapshot       Json
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  likes          BuildLike[]
+  comments       BuildComment[]
+
+  @@unique([authorId, localProjectId])
+  @@index([createdAt, id])
+  @@index([authorId, updatedAt, id])
+}
+
+model BuildLike {
+  buildId   String
+  build     Build    @relation(fields: [buildId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([buildId, userId])
+  @@index([userId])
+}
+
+model BuildComment {
+  id        String   @id @default(cuid())
+  buildId   String
+  build     Build    @relation(fields: [buildId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([buildId, createdAt, id])
+  @@index([authorId])
+}
+
+model WriteQuota {
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  action String
+  minute Int
+  count  Int
+
+  @@id([userId, action])
+}

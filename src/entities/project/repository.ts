@@ -1,4 +1,4 @@
-export { backup } from './repository/backup'
+export { backup, portableProject } from './repository/backup'
 export { planProjectImport, ProjectImportError } from './repository/projectImport'
 export {
   CustomObjectAlreadyExistsError,

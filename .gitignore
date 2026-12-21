@@ -3,3 +3,10 @@ dist/
 *.log
 .test-output/
 .vercel/
+
+.env
+.env.*
+!.env.example
+
+server/generated/project-validation.mjs
+server/generated/project-validation-*.tmp
