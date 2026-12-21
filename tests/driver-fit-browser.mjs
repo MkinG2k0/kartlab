@@ -14,16 +14,29 @@ try {
   const wheel = project.objects.find(({ type }) => type === 'steering')
   assert.ok(seat && pedals.length && wheel, 'fixture has cockpit')
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined,
-    args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] })
+    args: process.env.DRIVER_FIT_NO_WEBGL ? ['--disable-webgl'] : ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader'] })
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 } })
-  page.setDefaultTimeout(45000)
+  page.setDefaultTimeout(90000)
   const errors = []
   page.on('pageerror', error => errors.push(String(error)))
   await page.route(/\/api\/auth(?:[/?]|$)/, req => req.fulfill({ json: { user: null, providers: [] } }))
-  await page.goto(server.resolvedUrls.local[0] + '?mcpPort=0')
-  await page.getByLabel('Импорт проекта из JSON').setInputFiles({
-    name: 'driver.kart.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(project)),
-  })
+  const base = server.resolvedUrls.local[0]
+  // Use real Arachnid cockpit geometry, without rendering the entire frame on
+  // software WebGL. Seed a fresh isolated browser, never a user's workspace.
+  const seed = new URL('driver-fit-fixture', base).href
+  await page.route(seed, req => req.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Fixture</title>' }))
+  await page.goto(seed)
+  await page.evaluate(fixture => new Promise((resolve, reject) => {
+    const req = indexedDB.open('kartlab', 5)
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('projects', { keyPath: 'id' }).add(fixture)
+      req.result.createObjectStore('custom_objects', { keyPath: 'id' })
+      req.result.createObjectStore('deleted_projects')
+    }
+    req.onerror = () => reject(req.error)
+    req.onsuccess = () => { req.result.close(); resolve(true) }
+  }), { id: project.id, name: project.name, date: project.date, parts: [], objects: [seat, wheel, ...pedals], groups: {} })
+  await page.goto(base + '?mcpPort=0#' + project.id)
   await page.getByRole('button', { name: 'Инспекция', exact: true }).click()
   await page.getByRole('button', { name: 'Посадка', exact: true }).click()
   await page.getByRole('heading', { name: 'Примерка водителя', exact: true }).waitFor()
@@ -36,9 +49,15 @@ try {
   await page.getByLabel('От таза до колена', { exact: true }).fill('470')
   await page.getByRole('button', { name: 'До упора' }).click()
   assert.equal(await page.getByRole('button', { name: 'До упора' }).getAttribute('aria-pressed'), 'true')
-  await page.getByRole('button', { name: '3D', exact: true }).click()
-  await page.getByRole('button', { name: 'Сбоку', exact: true }).click()
-  await page.locator('canvas[aria-label="3D-примерка водителя"]').waitFor()
+  if (process.env.DRIVER_FIT_NO_WEBGL) {
+    await page.getByText('3D-вид недоступен.', { exact: false }).waitFor()
+  } else {
+    await page.getByRole('button', { name: '3D', exact: true }).click()
+    await page.getByRole('button', { name: 'Сбоку', exact: true }).click()
+    await page.locator('canvas[aria-label="3D-примерка водителя"]').waitFor()
+    assert.equal(await page.getByText('3D-вид недоступен.', { exact: false }).count(), 0)
+  }
+  if (process.env.DRIVER_FIT_SCREENSHOT) await page.screenshot({ path: process.env.DRIVER_FIT_SCREENSHOT })
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await page.getByText('Настройки примерки записаны в проект.').waitFor()
   await page.reload()
@@ -51,7 +70,8 @@ try {
   await page.getByRole('button', { name: 'В редактор', exact: true }).click()
   await page.getByRole('button', { name: 'Инспекция', exact: true }).waitFor()
   assert.deepEqual(errors, [])
-  console.log('Driver fit: actual editor entry, 3D views, pedal travel, save/reload and mobile width')
+  console.log('Driver fit: editor entry, pedal travel, save/reload and mobile width;',
+    process.env.DRIVER_FIT_NO_WEBGL ? 'numeric fallback' : 'interactive 3D views')
 } finally {
   await browser?.close()
   await new Promise(resolve => server.httpServer.close(resolve))

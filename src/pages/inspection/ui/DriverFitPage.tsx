@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useId, useMemo, useState, type FormEvent } from 'react'
 import type { Project } from '@/entities/project'
 import { useProjectWorkspace } from '@/entities/project/workspace'
 import { dimensions, findPedals, fitDriver, initialSettings, readFitSettings, type DriverPose, type FitSettings, type Foot } from '@/features/driver-fit'
@@ -15,13 +15,15 @@ const toValues = (settings: FitSettings) => Object.fromEntries(dimensions.map(([
 function PartChoice({ title, choices, value, missing, onChange }: {
   title: string; choices: { id: string; name: string }[]; value: string; missing: boolean; onChange: (id: string) => void
 }) {
-  return <label className="block text-xs text-neutral-300">{title}
-    <select value={value} onChange={(e) => onChange(e.target.value)} className={inputClass}>
+  const id = useId()
+  return <div>
+    <label htmlFor={id} className="block text-xs text-neutral-300">{title}</label>
+    <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={inputClass}>
       <option value="">{choices.length ? 'Выбрать деталь' : 'Нет в видимой части модели'}</option>
       {missing && <option value={value} disabled>Деталь больше не видна или удалена</option>}
       {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
     </select>
-  </label>
+  </div>
 }
 
 function Observation({ label, pose }: { label: string; pose?: DriverPose }) {

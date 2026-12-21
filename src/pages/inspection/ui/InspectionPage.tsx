@@ -50,7 +50,7 @@ export function InspectionPage({ project, mode, onModeChange, onBack, renderScen
           ))}
         </nav>
       </header>
-      {sceneMode !== null && (
+      {mode !== 'driver' && sceneMode !== null && (
         <div hidden={!sceneActive} className="min-h-0 flex-1">
           {renderScene(sceneMode, sceneActive)}
         </div>
