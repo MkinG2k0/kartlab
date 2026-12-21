@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Project, SceneObject } from '@/entities/project'
+import { useProjectWorkspace, type Project, type SceneObject } from '@/entities/project'
 import {
   buildAssemblyPlan, findNextPendingStepId, loadAssemblyProgress, resolveCurrentStepId,
   saveAssemblyProgress, type AssemblyProgress, type AssemblyStep,
@@ -15,9 +15,10 @@ interface AssemblyIntegration {
 }
 
 export function useAssemblyWalkthrough({ project: p, objects, showTree, revealStep, message }: AssemblyIntegration) {
+  const workspace = useProjectWorkspace()
   const [assemblyOpen, setAssemblyOpen] = useState(false)
   const [assemblyProgress, setAssemblyProgress] = useState<AssemblyProgress>(() =>
-    loadAssemblyProgress(p.id),
+    loadAssemblyProgress(p.id, workspace),
   )
   const assemblyPlan = useMemo(
     () => buildAssemblyPlan({ ...p, objects }),
@@ -57,7 +58,7 @@ export function useAssemblyWalkthrough({ project: p, objects, showTree, revealSt
     [assemblyOpen, currentAssemblyStep?.id, assemblyDoneSet, assemblyProgress.ghostFuture],
   )
   useEffect(() => {
-    saveAssemblyProgress(p.id, assemblyProgress)
+    saveAssemblyProgress(p.id, assemblyProgress, workspace)
   }, [p.id, assemblyProgress])
   const jumpToAssemblyStep = (id: string, focusCamera = assemblyProgress.autoFocus) => {
     const step = assemblyPlan.byId.get(id)

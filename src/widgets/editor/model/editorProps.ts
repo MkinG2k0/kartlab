@@ -7,6 +7,8 @@ export type EditorProps = {
   project: Project
   save: (p: Project) => void | Promise<void>
   failed: boolean
+  profileOwner?: string
+  profileStatus?: string
   back: () => void
   openReport?: () => void
   openPhoto?: () => void

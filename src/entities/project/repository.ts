@@ -16,3 +16,6 @@ export {
 export type { History } from './repository/storage'
 export { templates } from './repository/templates'
 export { projectRevision, type ProjectPatch, type WriteOutcome } from './repository/projectWrites'
+
+export { useProfileProjects } from './profile/useProfileProjects'
+export type { ProfileStatus } from './profile/contracts'

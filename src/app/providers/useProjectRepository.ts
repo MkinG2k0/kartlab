@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { type Project, type CustomObjectDef } from '@/entities/project'
 import { initialize, initializeCustomObjects, writeCustomObject } from '@/entities/project/repository'
-import { getCustomObjectRegistry, setCustomObjectRegistry } from '@/entities/project/catalog'
+
 
 import { useProjectWrites } from './useProjectWrites'
 
@@ -12,12 +12,13 @@ export function useProjectRepository(home: boolean) {
   const [failed, setFailed] = useState(false)
   const libraryChannel = useRef<BroadcastChannel | null>(null)
   const writes = useProjectWrites(setProjects, setFailed, home, projects !== null)
+  const deviceLibrary = useRef<CustomObjectDef[]>([])
   function applyLibraryChange(def: CustomObjectDef, remove: boolean) {
-    const library = getCustomObjectRegistry()
+    const library = deviceLibrary.current
     if (library.some((current) => current.id === def.id && current.date > def.date)) return
     const rest = library.filter((x) => x.id !== def.id)
     const next = remove ? rest : [def, ...rest]
-    setCustomObjectRegistry(next)
+    deviceLibrary.current = next
     setCustomObjects(next)
   }
   async function saveCustomObject(def: CustomObjectDef, expectedDate?: number | null, remove = false) {
@@ -40,14 +41,14 @@ export function useProjectRepository(home: boolean) {
       .then(async (projs) => [projs, await initializeCustomObjects()] as const)
       .then(([projs, customs]) => {
         setUpgradeBlocked(false)
-        setCustomObjectRegistry(customs)
+        deviceLibrary.current = customs
         setCustomObjects(customs)
         setProjects(projs)
       })
       .catch(() => {
         setUpgradeBlocked(false)
         setFailed(true)
-        setCustomObjectRegistry([])
+        deviceLibrary.current = []
         setCustomObjects([])
         setProjects([])
       })

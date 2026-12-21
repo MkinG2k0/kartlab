@@ -67,12 +67,16 @@ export function NameForm({
   save,
   title,
   action,
+  busy = false,
+  error,
 }: {
   initial: string
   close: () => void
   save: (n: string) => void
   title: string
   action: string
+  busy?: boolean
+  error?: string
 }) {
   return (
     <Modal title={title} close={close}>
@@ -80,7 +84,7 @@ export function NameForm({
         onSubmit={(e) => {
           e.preventDefault()
           const n = String(new FormData(e.currentTarget).get('name')).trim()
-          if (n) save(n)
+          if (n && !busy) save(n)
         }}
       >
         <input
@@ -93,11 +97,12 @@ export function NameForm({
           onFocus={(e) => e.target.select()}
           defaultValue={initial}
         />
+        {error && <p role="alert">{error}</p>}
         <div className="actions">
-          <button type="button" className="btn" onClick={close}>
+          <button type="button" className="btn" disabled={busy} onClick={close}>
             Отмена
           </button>
-          <button className="btn primary">{action}</button>
+          <button className="btn primary" disabled={busy}>{action}</button>
         </div>
       </form>
     </Modal>

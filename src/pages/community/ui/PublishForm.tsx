@@ -41,7 +41,7 @@ export function PublishForm({ project, definitions, existing, session, onPublish
     setBusy(true)
     setError('')
     try {
-      const { star: _star, ...snapshot } = portableProject(project, definitions)
+      const { star: _star, workspaceState: _workspaceState, ...snapshot } = portableProject(project, definitions)
       if (new Blob([JSON.stringify(snapshot)]).size > 1_000_000) {
         throw new Error('Модель превышает лимит публикации в 1 МБ. Локальный оригинал не изменён.')
       }

@@ -1,11 +1,13 @@
 import type { MouseEvent } from 'react'
-import { Box, Clock3, Copy, Download, Ellipsis, FileText, Pencil, Star, Trash2, Upload } from 'lucide-react'
+import { Box, Clock3, CloudDownload, Copy, Download, Ellipsis, FileText, Pencil, Star, Trash2, Upload } from 'lucide-react'
 import type { CustomObjectDef, Project } from '@/entities/project'
-import { backup, type ProjectPatch } from '@/entities/project/repository'
+import { backup, portableProject, type ProjectPatch } from '@/entities/project/repository'
 import { Thumbnail } from '@/widgets/project-preview'
 import type { ProjectsDialog } from './ProjectsPage'
 
 type Props = {
+  transferLabel?: string
+  status?: string
   p: Project
   template: boolean
   menuOpen: boolean
@@ -17,14 +19,14 @@ type Props = {
   openReport: (project: Project) => void
   openPublish: (id: string) => void
 }
-export function ProjectCard({ p, template, menuOpen, toggle, customObjects, patch, show, open, openReport, openPublish }: Props) {
-  const start = () =>
-    template ? show({ kind: 'copy', item: { ...p, name: p.name + ' · копия' } }) : open(p)
+export function ProjectCard({ p, template, menuOpen, toggle, customObjects, transferLabel, status, patch, show, open, openReport, openPublish }: Props) {
+  const duplicate = () => show({ kind: 'copy', item: { ...portableProject(p, customObjects), name: p.name + ' · копия' } })
+  const start = () => template ? duplicate() : open(p)
   const n = p.parts.length + (p.objects?.length ?? 0)
   return (
     <article className="card">
       <button className="card-body" onClick={start}>
-        <Thumbnail p={p} />
+        <Thumbnail p={p} customObjects={customObjects} />
         <div className="info">
           <h3>{p.name}</h3>
           <div className="meta flex items-center">
@@ -49,6 +51,7 @@ export function ProjectCard({ p, template, menuOpen, toggle, customObjects, patc
               </span>
             )}
           </div>
+          {status && !template && <p className="project-card-status">{status}</p>}
         </div>
       </button>
       {!template && (
@@ -78,7 +81,7 @@ export function ProjectCard({ p, template, menuOpen, toggle, customObjects, patc
                 Переименовать
               </button>
               <button
-                onClick={() => show({ kind: 'copy', item: { ...p, name: p.name + ' · копия' } })}
+                onClick={duplicate}
               >
                 <Copy />
                 Дублировать
@@ -87,6 +90,10 @@ export function ProjectCard({ p, template, menuOpen, toggle, customObjects, patc
                 <Download />
                 Скачать JSON
               </button>
+              {transferLabel && <button onClick={() => show({ kind: 'transfer', item: p })}>
+                <CloudDownload />
+                {transferLabel}
+              </button>}
               <button className="danger" onClick={() => show({ kind: 'delete', item: p })}>
                 <Trash2 />
                 Удалить

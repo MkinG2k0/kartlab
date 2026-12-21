@@ -11,6 +11,7 @@ type Props = {
   iconsOnly: boolean
   template?: { show: boolean; toggle: () => void }
   failed: boolean
+  profileOwner?: string
   back: () => void
   rename: () => void
   mcpStatus?: McpStatusInfo
@@ -43,7 +44,7 @@ type Props = {
 }
 
 export function EditorHeader({
-  projectName, iconsOnly, template, failed, back, rename, mcpStatus, mcpLogCount, onOpenMcp, left,
+  projectName, iconsOnly, template, failed, profileOwner, back, rename, mcpStatus, mcpLogCount, onOpenMcp, left,
   toggleList, history, measureMode, toggleMeasurements, assemblyOpen, assemblySummary,
   openAssembly, inspectOpen, openInspect, showKeys, showHelp, openReport, openPhoto, openPublish, openExport,
 }: Props) {
@@ -59,10 +60,10 @@ export function EditorHeader({
             <span>{projectName}</span>
             <Pencil />
           </button>
-          <span className={'save-status ' + (failed ? 'warning' : '')}>
+          {!profileOwner && <span className={'save-status ' + (failed ? 'warning' : '')}>
             {!failed && <Check />}
             {failed ? 'Ошибка сохранения' : 'Локально'}
-          </span>
+          </span>}
         </>
       )}
       {template && (

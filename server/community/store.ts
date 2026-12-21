@@ -156,7 +156,7 @@ export async function deleteComment(id: string, commentId: string, viewer: strin
   if (!result.count) throw new CommunityError(404, 'Комментарий не найден.')
 }
 
-const allowances = { publish: 5, comment: 8, write: 60 } as const
+const allowances = { publish: 5, comment: 8, write: 60, 'profile-project': 180 } as const
 
 export async function consumeAllowance(userId: string, action: keyof typeof allowances) {
   const minute = Math.floor(Date.now() / 60_000)

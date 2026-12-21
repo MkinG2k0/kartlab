@@ -76,3 +76,19 @@
   color: #71d4a0;
   width: 15px;
 }
+
+.profile-save-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 6px 12px;
+  background: #191b20;
+  color: #d6dae0;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.profile-save-status svg {
+  flex: 0 0 auto;
+}

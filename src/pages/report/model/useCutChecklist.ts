@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
+import { deviceWorkspaceStorage, useProjectWorkspace, type ProjectWorkspaceStorage } from '@/entities/project'
 import { cutProgressPrefix, type CutPlanningMode } from '@/features/manufacturing'
 
 const storageVersion = 2
-const storageKey = (projectId: string) => 'kartlab.reportTodo.' + projectId
 type SavedChecklist = { version: number; enabled: boolean; done: string[] }
 
-function loadChecklist(projectId: string) {
+function loadChecklist(projectId: string, storage: ProjectWorkspaceStorage) {
   try {
-    const raw = localStorage.getItem(storageKey(projectId))
+    const raw = storage.read('cut', projectId)
     if (raw) {
       const state = JSON.parse(raw) as Partial<SavedChecklist> | null
       const marks = Array.isArray(state?.done) ? state.done.filter((item) => typeof item === 'string') : []
@@ -27,16 +27,14 @@ function loadChecklist(projectId: string) {
 
 // ReportPage is mounted with the project ID as its React key.
 export function useCutChecklist(projectId: string) {
-  const [checklist, setChecklist] = useState(() => loadChecklist(projectId))
+  const storage = useProjectWorkspace()
+  const [checklist, setChecklist] = useState(() => loadChecklist(projectId, storage))
   const { enabled, done, resetLegacy } = checklist
 
   useEffect(() => {
-    try {
-      const state: SavedChecklist = { version: storageVersion, enabled, done: [...done] }
-      localStorage.setItem(storageKey(projectId), JSON.stringify(state))
-    } catch {
-      /* Ignore storage quota/privacy errors. */
-    }
+    if (storage !== deviceWorkspaceStorage && !enabled && !done.size && !storage.read('cut', projectId)) return
+    const state: SavedChecklist = { version: storageVersion, enabled, done: [...done] }
+    storage.write('cut', projectId, JSON.stringify(state))
   }, [projectId, enabled, done])
 
   return {

@@ -176,9 +176,12 @@ function migrateSnapHistory(definitions: Map<string, CustomObjectDef>) {
   }
 }
 
-export function loadHistory(id: string, head?: string): History {
+function historyKey(id: string, owner?: string) {
+  return owner ? 'kartlab.profile_history.' + JSON.stringify([owner, id]) : histPrefix + id
+}
+export function loadHistory(id: string, head?: string, owner?: string): History {
   try {
-    const raw = localStorage.getItem(histPrefix + id)
+    const raw = localStorage.getItem(historyKey(id, owner))
     if (!raw) return { undo: [], redo: [] }
     const parsed = JSON.parse(raw) as Partial<History>
     if (parsed.head !== head && (parsed.head || head)) return { undo: [], redo: [] }
@@ -202,12 +205,12 @@ export function loadHistory(id: string, head?: string): History {
     return { undo: [], redo: [] }
   }
 }
-export function saveHistory(id: string, hist: History) {
+export function saveHistory(id: string, hist: History, owner?: string) {
   let undo = hist.undo.slice(-MAX_HISTORY)
   let redo = hist.redo.slice(-MAX_HISTORY)
   for (;;) {
     try {
-      localStorage.setItem(histPrefix + id, JSON.stringify({ undo, redo, head: hist.head }))
+      localStorage.setItem(historyKey(id, owner), JSON.stringify({ undo, redo, head: hist.head }))
       return
     } catch {
       if (undo.length > 1) undo = undo.slice(1)

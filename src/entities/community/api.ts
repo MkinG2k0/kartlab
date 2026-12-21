@@ -35,7 +35,13 @@ function json(method: string, body: unknown): RequestInit {
 
 export const community = {
   session: (signal?: AbortSignal) => request<Session>(url('auth', { action: 'session' }), { signal }),
-  logout: () => request<void>(url('auth', { action: 'logout' }), { method: 'POST' }),
+  async logout() {
+    await request<void>(url('auth', { action: 'logout' }), { method: 'POST' })
+    window.dispatchEvent(new Event('kartlab-session-changed'))
+    const channel = new BroadcastChannel('kartlab-session')
+    channel.postMessage('logout')
+    channel.close()
+  },
   signIn(provider: Provider) {
     return url(`auth/${provider}`, { returnTo: '/' + window.location.hash })
   },

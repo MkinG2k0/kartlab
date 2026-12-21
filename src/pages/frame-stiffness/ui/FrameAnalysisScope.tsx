@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { Project } from '@/entities/project'
+import { useProjectWorkspace, type Project } from '@/entities/project'
 import { extractSwingarmFrame } from '@/features/frame-stiffness'
 import { loadFixtureScope, saveFixtureScope } from '../model/scopeStorage'
 
@@ -7,7 +7,8 @@ const assembledId = (id: string) => `assembled:${id}`
 
 export function useFrameAnalysisScope(project: Project) {
   const arms = useMemo(() => (project.objects ?? []).filter((object) => object.type === 'rear_swingarm'), [project.objects])
-  const [saved, setSaved] = useState(() => loadFixtureScope(project.id))
+  const workspace = useProjectWorkspace()
+  const [saved, setSaved] = useState(() => loadFixtureScope(project.id, workspace))
   const [wallDraft, setWallDraft] = useState<{ id: string; value: string }>()
   const scopeId = saved.id
   const wall = wallDraft?.id === scopeId ? wallDraft.value : saved.walls[scopeId] ?? '2'
@@ -37,7 +38,7 @@ export function useFrameAnalysisScope(project: Project) {
       setSaved((prev) => ({ ...prev, walls: { ...prev.walls, [scopeId]: value } }))
     }
   }, [arm, frame, wallDraft, scopeId, saved.walls])
-  useEffect(() => saveFixtureScope(project.id, saved), [project.id, saved])
+  useEffect(() => saveFixtureScope(project.id, saved, workspace), [project.id, saved])
   const isolated = useMemo((): Project | undefined => arm && frame?.geometry ? {
     id: project.id + ':rear-swingarm:' + arm.id, name: arm.name, date: project.date,
     parts: frame.geometry.parts, pins: frame.geometry.pins, groups: {},

@@ -28,8 +28,9 @@ export function useEditorSession({
   project: committedProject,
   save,
   template,
+  profileOwner,
   customObjects,
-}: Pick<EditorProps, 'project' | 'save' | 'template' | 'customObjects'>) {
+}: Pick<EditorProps, 'project' | 'save' | 'template' | 'customObjects' | 'profileOwner'>) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const viewport = useRef<View | null>(null)
   const [rotation, setRotation] = useState<Rotation>()
@@ -59,7 +60,7 @@ export function useEditorSession({
   const [note, warn] = useState('')
   const [coords, setCoords] = useState<Coord>([0, 0, 0])
   const timeout = useRef<number>(0)
-  const tx = useProjectTransactions(committedProject, save, !template)
+  const tx = useProjectTransactions(committedProject, save, !template, profileOwner)
   const p = tx.visible
   const [noGL, setNoGL] = useState(false)
   const cad = useJoints(p)

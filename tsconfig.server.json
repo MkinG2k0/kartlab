@@ -26,6 +26,7 @@
     "server",
     "scripts/*.mts",
     "tests/community-auth.mts",
-    "tests/community-backend.ts"
+    "tests/community-backend.ts",
+    "tests/profile-projects-backend.ts"
   ]
 }

@@ -1,11 +1,11 @@
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project'
 type SavedScope = { id: string; walls: Record<string, string>; springs: Record<string, string>; approximate: boolean }
-const key = (projectId: string) => 'kartlab.stiffness.scope.v1:' + projectId
 const strings = (value: unknown) => Object.fromEntries(Object.entries(value ?? {})
   .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length < 30))
 
-export function loadFixtureScope(projectId: string): SavedScope {
+export function loadFixtureScope(projectId: string, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage): SavedScope {
   try {
-    const raw = localStorage.getItem(key(projectId))
+    const raw = storage.read('fixture', projectId)
     if (raw && raw.length < 20_000) {
       const value = JSON.parse(raw)
       return { id: typeof value?.id === 'string' ? value.id : '', walls: strings(value?.walls),
@@ -15,6 +15,8 @@ export function loadFixtureScope(projectId: string): SavedScope {
   return { id: '', walls: {}, springs: {}, approximate: false }
 }
 
-export function saveFixtureScope(projectId: string, value: SavedScope) {
-  try { localStorage.setItem(key(projectId), JSON.stringify(value)) } catch { /* Keep in-session controls working. */ }
+export function saveFixtureScope(projectId: string, value: SavedScope, storage: ProjectWorkspaceStorage = deviceWorkspaceStorage) {
+  if (storage !== deviceWorkspaceStorage && !storage.read('fixture', projectId) &&
+      !value.id && !value.approximate && !Object.keys(value.walls).length && !Object.keys(value.springs).length) return
+  storage.write('fixture', projectId, JSON.stringify(value))
 }

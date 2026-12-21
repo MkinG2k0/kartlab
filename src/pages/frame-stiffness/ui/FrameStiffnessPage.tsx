@@ -1,6 +1,6 @@
 import { Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import type { Project } from '@/entities/project'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useProjectWorkspace, type Project } from '@/entities/project'
 import { buildFrameModel, buildCombinedFrameModel, combinedAxleIds, type CombinedInputs, type CombinedModel, type FrameNode, type SwingarmFrame } from '@/features/frame-stiffness'
 import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
 import { useStiffnessRun, validTestLoad } from '../model/useStiffnessRun'
@@ -15,7 +15,6 @@ import { StiffnessViewport } from './StiffnessViewport'
 
 type Props = { project: Project }
 type Picks = [string, string, string, string]
-
 const chassisPickNames = ['Задняя опора 1', 'Задняя опора 2', 'Передняя нагрузка ↑', 'Передняя нагрузка ↓']
 const initialPicks: Picks = ['', '', '', '']
 const inputClass = 'min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm text-neutral-50 focus-visible:outline-2 focus-visible:outline-yellow-300 disabled:opacity-50'
@@ -48,8 +47,10 @@ export default function FrameStiffnessPage({ project }: Props) {
 function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm, suspensionGuide, combined, wall }: Props & {
   combined?: CombinedInputs; wall: string; demo: boolean; toggleDemo: () => void; swingarm?: SwingarmFrame; suspensionGuide?: SuspensionGuideSpan[]
 }) {
+  const workspace = useProjectWorkspace()
+  const lastRig = useRef<string>(undefined)
   const rigId = combined ? project.id + ':assembled:' + combined.arm.id : project.id
-  const [saved] = useState(() => demo ? {} as ReturnType<typeof loadRig> : loadRig(rigId))
+  const [saved] = useState(() => demo ? {} as ReturnType<typeof loadRig> : loadRig(rigId, workspace))
   const [autoJoin, setAutoJoin] = useState(saved.autoJoin ?? true)
   const model = useMemo<CombinedModel>(() => demo ? demoFrame : combined
     ? buildCombinedFrameModel(project, autoJoin, combined) : buildFrameModel(project, !swingarm && autoJoin),
@@ -57,12 +58,12 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm, suspensionG
   const guides = model.rig ? model.rig.connectors.flatMap((link,i): SuspensionGuideSpan[] => link.kind === 'spring'
     ? [{ id:'spring-'+i,from:link.atFrom,to:link.atTo,kind:'spring' }] : []) : suspensionGuide
   const pickNames = swingarm ? ['Опора у втулки 1', 'Опора у втулки 2', 'Нагрузка у вала ↑', 'Нагрузка у вала ↓'] : combined ? ['Опора на валу 1', 'Опора на валу 2', ...chassisPickNames.slice(2)] : chassisPickNames
-  const [reference, setReference] = useState<Reference | null>(() => demo ? null : loadReference(rigId))
+  const [reference, setReference] = useState<Reference | null>(() => demo ? null : loadReference(rigId, workspace))
   const [picks, setPicks] = useState<Picks>(() => {
     if (demo) return ['rl', 'rr', 'fl', 'fr']
     if (combined) {
       const axle = combinedAxleIds(combined.arm.id)
-      const sites = saved.sites ?? loadRig(project.id).sites
+      const sites = saved.sites ?? loadRig(project.id, workspace).sites
       const old = model.ok && sites ? restoreRigPicks(sites, model.nodes) : sites?.map((site) => site?.id ?? '') ?? initialPicks
       return [...(old[0] === axle[1] && old[1] === axle[0] ? [axle[1], axle[0]] as const : axle), old[2], old[3]]
     }
@@ -86,7 +87,10 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm, suspensionG
   const [storageFailed, setStorageFailed] = useState(false)
   const [scale, setScale] = useState(saved.scale ?? 50)
   useEffect(() => {
-    if (!demo && model.ok) saveRig(rigId, { autoJoin, force, elastic, shear, scale }, picks, model.nodes)
+    if (demo || !model.ok) return
+    const settings = { autoJoin, force, elastic, shear, scale }, signature = JSON.stringify([settings, picks])
+    if (lastRig.current !== undefined && lastRig.current !== signature) saveRig(rigId, settings, picks, model.nodes, workspace)
+    lastRig.current = signature
   }, [demo, model, rigId, autoJoin, force, elastic, shear, scale, picks])
   const [selectedProblem, setSelectedProblem] = useState<string>()
   const disconnectedParts = model.ok ? model.disconnectedParts : []
@@ -139,7 +143,7 @@ function FrameStiffnessScreen({ project, demo, toggleDemo, swingarm, suspensionG
 
   function setBaseline(value: Reference | null) {
     setReference(value)
-    setStorageFailed(!storeReference(rigId, value))
+    setStorageFailed(!storeReference(rigId, value, workspace))
   }
 
   return (
