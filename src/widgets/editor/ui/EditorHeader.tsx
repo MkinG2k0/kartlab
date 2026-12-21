@@ -162,7 +162,7 @@ export function EditorHeader({
         <button
           type="button"
           className={'btn' + (inspectOpen ? ' primary' : '')}
-          title="Режим инспекции: сечение и ход подвески"
+          title="Инспекция: сечение, кинематика, жёсткость и посадка"
           aria-label="Инспекция"
           aria-pressed={inspectOpen}
           onClick={openInspect}

@@ -19,9 +19,10 @@ type Props = {
   create: (project: Project) => Promise<void>
   home: () => void
   openPublish: (id: string) => void
+  hasProjectSource: (id: string) => boolean
 }
 
-export default function CommunityPage({ id, mode, projects, customObjects, create, home, openPublish }: Props) {
+export default function CommunityPage({ id, mode, projects, customObjects, create, home, openPublish, hasProjectSource }: Props) {
   const [picking, setPicking] = useState(false)
   const [receipt, setReceipt] = useState<{ id: string; updated: boolean }>()
   useEffect(() => { if (mode !== 'detail') setReceipt(undefined) }, [mode])
@@ -64,7 +65,7 @@ export default function CommunityPage({ id, mode, projects, customObjects, creat
       <Suspense fallback={<p className="community-state" role="status">Открываем страницу…</p>}>
         {mode === 'gallery' ? <CommunityGallery session={session.data} publish={() => setPicking(true)} />
         : mode === 'detail' ? <CommunityDetail key={id} id={id} session={session.data} clone={create} edit={(localId) => {
-            if (!projects.some((project) => project.id === localId)) return false
+            if (!hasProjectSource(localId)) return false
             openPublish(localId)
             return true
           }} />

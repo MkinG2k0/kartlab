@@ -105,6 +105,7 @@ export function useWorkspaceRepository(owner: string | undefined, routeId: strin
   } : undefined
   return {
     projects, customObjects: device.customObjects ? customObjects : null, workspace, profile, definitionsFor, create,
+    hasProjectSource: (id: string) => Boolean(device.projects?.some(p => p.id === id) || owner && cloud.projects.some(p => p.id === id)),
     hasCloudProject: (id: string) => cloud.projects.some(p => p.id === id),
     saveWorkspaceSlot(id: string, slot: WorkspaceSlot, value: string | null) {
       void track(cloud.setWorkspaceSlot(id, slot, value))
