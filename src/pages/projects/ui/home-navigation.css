@@ -1,0 +1,25 @@
+.home .top nav { margin-left: clamp(12px, 2.7vw, 48px); gap: clamp(8px, 1.65vw, 28px); }
+@media (min-width: 731px) and (max-width: 1160px) {
+  .home .top .local { display: none; }
+  .home .top nav { gap: .7rem; }
+  .home .top nav button { gap: .25rem; }
+}
+@media (min-width: 731px) and (max-width: 880px) {
+  .home .top nav svg { display: none; }
+}
+@media (max-width: 730px) {
+  .home .top nav { margin: .45rem 0 0; gap: .4rem; overflow-x: auto; }
+  .home .top nav button { font-size: .78rem; min-height: 44px; }
+  .home .top nav svg { display: none; }
+}
+@media (max-width: 350px) {
+  .home .top .wrap { width: 96%; }
+  .home .top .logo { font-size: 23px; }
+  .home .top .logo img { width: 29px; }
+  .home .top .ml-auto { gap: .25rem; }
+  .home .top nav { gap: .15rem; }
+  .home .top nav button { font-size: .73rem; }
+}
+/* Secondary actions remain legible even when the decorative kart extends behind them. */
+.home .hero-content .btn:not(.primary) { background: #22252b; }
+.home .hero-content .btn:not(.primary):hover { background: #343840; }

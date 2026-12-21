@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { MessageSquare, Trash2 } from 'lucide-react'
 import { community, communityError, formatBuildDate, type BuildComment, type Session } from '@/entities/community'
-import { SignInLinks } from './CommunityAccount'
+import { SignInLinks } from '@/features/community-account'
 
 const limit = 2_000
 

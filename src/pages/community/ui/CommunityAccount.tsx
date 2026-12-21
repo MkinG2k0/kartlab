@@ -1,19 +1,5 @@
-import { KeyRound } from 'lucide-react'
-import { community, type Session, type Provider } from '@/entities/community'
-
-const titles: Record<Provider, string> = { google: 'Google', telegram: 'Telegram' }
-
-export function SignInLinks({ session }: { session?: Session }) {
-  return session?.providers.length ? (
-    <div className="flex flex-wrap gap-2">
-      {session.providers.map((provider) => (
-        <a className="btn" key={provider} href={community.signIn(provider)}>
-          <KeyRound aria-hidden="true" /> Войти через {titles[provider]}
-        </a>
-      ))}
-    </div>
-  ) : <p className="community-muted text-sm">Вход пока недоступен. Локальный редактор работает без аккаунта.</p>
-}
+import type { Session } from '@/entities/community'
+import { SignInLinks } from '@/features/community-account'
 
 export function CommunityAccount({ session, busy, onLogout }: { session?: Session; busy: boolean; onLogout: () => void }) {
   if (!session) return null

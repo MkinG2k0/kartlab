@@ -28,6 +28,7 @@ export type BuildComment = {
 }
 export type Build = BuildSummary & { snapshot: unknown; comments: BuildComment[]; commentPage: number; hasMoreComments: boolean }
 export type BuildInput = {
+  expected?: { owner: string; build: { id: string; updatedAt: string } | null }
   title: string
   description: string
   kind: BuildKind
