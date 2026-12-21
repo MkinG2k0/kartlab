@@ -11,7 +11,7 @@ import { spiderCartsArachnidV1 } from '../src/entities/project/repository/preset
 
 const projectId = spiderCartsArachnidV1.id
 const snapshot = {
-  project: { ...spiderCartsArachnidV1, star: true, storageRevision: 'not-for-server' },
+  project: { ...spiderCartsArachnidV1, star: true, storageRevision: 'not-for-server', workspaceState: { assembly: '{"doneIds":["private-mark"]}' } },
   customObjects: [],
   thumbnail: 'data:image/png;base64,AAAA',
 }
@@ -30,6 +30,9 @@ test('repository validates native private snapshots, keeps metadata and rejects 
   }), { status: 400 })
   assert.throws(() => saveInput('owner', projectId, {
     ...write, snapshot: { ...snapshot, project: { ...snapshot.project, groups: JSON.parse('{"__proto__":"bad"}') } },
+  }), { status: 400 })
+  assert.throws(() => saveInput('owner', projectId, {
+    ...write, snapshot: { ...snapshot, project: { ...snapshot.project, workspaceState: { unrelated: '{}' } } },
   }), { status: 400 })
 })
 
@@ -84,6 +87,7 @@ test('PostgreSQL HTTP: private snapshots, CAS, retry, pagination, delete and sep
     const { project: first } = await created.json()
     assert.equal(first.revision, 1)
     assert.equal(first.snapshot.project.star, true)
+    assert.deepEqual(first.snapshot.project.workspaceState, snapshot.project.workspaceState)
     assert.equal(first.snapshot.project.storageRevision, undefined)
     assert.equal((await write('PUT', owner, projectId, creation)).status, 200)
     assert.equal((await write('PUT', owner, projectId, {

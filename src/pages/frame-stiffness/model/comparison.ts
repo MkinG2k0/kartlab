@@ -1,4 +1,4 @@
-import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project'
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 import type { Vec3 } from '@/features/frame-stiffness'
 
 export type Conditions = {

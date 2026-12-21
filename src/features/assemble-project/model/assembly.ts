@@ -1,4 +1,5 @@
-import { deviceWorkspaceStorage, type Part, type Project, type ProjectWorkspaceStorage, type SceneObject } from '@/entities/project'
+import type { Part, Project, SceneObject } from '@/entities/project'
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 
 export type AssemblyItemKind = 'part' | 'object'
 

@@ -1,4 +1,4 @@
-import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project'
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 import type { FrameNode } from '@/features/frame-stiffness'
 
 export type RigPicks = [string, string, string, string]

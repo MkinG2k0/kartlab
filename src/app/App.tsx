@@ -26,9 +26,11 @@ const loading = (
   </div>
 )
 export function App() {
-  const { ready, owner } = useWorkspaceIdentity()
-  if (!ready) return loading
-  // Discard all UI state, held template definitions and editor drafts across account changes.
+  const { ready, owner, useLocalNow } = useWorkspaceIdentity()
+  if (!ready) return <main className="grid min-h-dvh place-content-center gap-3 p-6">
+    <p role="status">Проверяем вход в профиль…</p>
+    <button className="btn" onClick={useLocalNow}>Открыть локальные проекты без ожидания</button>
+  </main>
   return <WorkspaceApp key={owner ? 'account:' + owner : 'guest'} owner={owner} />
 }
 

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
-import { deviceProjectWorkspaceState, restoreDeviceProjectWorkspaceState, uid, type CustomObjectDef, type Project, type WorkspaceSlot } from '@/entities/project'
+import { uid, type CustomObjectDef, type Project } from '@/entities/project'
+import { deviceProjectWorkspaceState, restoreDeviceProjectWorkspaceState, type WorkspaceSlot } from '@/entities/project/workspace'
 import { setCustomObjectRegistry } from '@/entities/project/catalog'
 import {
   CustomObjectAlreadyExistsError, planProjectImport, portableProject, ProjectImportError,
@@ -99,7 +100,7 @@ export function useWorkspaceRepository(owner: string | undefined, routeId: strin
   }
   const workspace = owner ? {
     scope, select, status: cloud.status, label: labels[cloud.status], retry: () => { void cloud.retry() },
-    statusProject: (id: string) => labels[cloud.statusFor(id)], transfer,
+    statusProject: (id: string) => (cloud.errorFor(id) ?? labels[cloud.statusFor(id)]), transfer,
     conflicts: cloud.conflicts, conflictFor: cloud.conflictFor, resolve: cloud.resolve,
   } : undefined
   return {

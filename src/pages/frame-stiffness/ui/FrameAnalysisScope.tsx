@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useProjectWorkspace, type Project } from '@/entities/project'
+import { useProjectWorkspace } from '@/entities/project/workspace'
+import type { Project } from '@/entities/project'
 import { extractSwingarmFrame } from '@/features/frame-stiffness'
 import { loadFixtureScope, saveFixtureScope } from '../model/scopeStorage'
 

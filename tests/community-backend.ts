@@ -18,13 +18,14 @@ const payload = {
 test('publishes the shipped Arachnid model and excludes local state and unknown fields', () => {
   const validated = publication({
     ...payload,
-    snapshot: { ...payload.snapshot, storageRevision: 'mine', star: true, localPrivateNotes: 'private' },
+    snapshot: { ...payload.snapshot, storageRevision: 'mine', star: true, localPrivateNotes: 'private', workspaceState: { assembly: '{"doneIds":["private-mark"]}' } },
   })
   assert.equal(validated.kind, 'buggy')
   assert.equal(validated.description, payload.description)
   assert.deepEqual(validated.snapshot.parts, payload.snapshot.parts)
   assert.equal(validated.snapshot.storageRevision, undefined)
   assert.equal(validated.snapshot.star, undefined)
+  assert.equal(validated.snapshot.workspaceState, undefined)
   assert.equal(validated.snapshot.localPrivateNotes, undefined)
 })
 

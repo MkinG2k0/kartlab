@@ -3,12 +3,13 @@ import { community } from '@/entities/community'
 
 /** Never unlock cached private projects on a new page solely from browser storage. */
 export function useWorkspaceIdentity() {
-  const [identity, setIdentity] = useState<{ ready: boolean; owner?: string }>({ ready: false })
+  const [identity, setIdentity] = useState<{ ready: boolean; owner?: string }>(() => ({ ready: !navigator.onLine }))
   useEffect(() => {
     let disposed = false
     let generation = 0
     let inFlight: AbortController | undefined
     const refresh = async () => {
+      if (!navigator.onLine) { setIdentity(last => ({ ...last, ready: true })); return }
       const current = ++generation
       inFlight?.abort()
       const controller = new AbortController()
@@ -50,5 +51,5 @@ export function useWorkspaceIdentity() {
       document.removeEventListener('visibilitychange', visible)
     }
   }, [])
-  return identity
+  return { ...identity, useLocalNow: () => setIdentity({ ready: true }) }
 }

@@ -99,6 +99,3 @@ export {
 } from './model/objectLinks'
 export { inheritObjectLinkSnapIds, objectLinkNodeLabel, projectWithStableSnapLinks, stabilizeObjectLinkNode } from './model/objectSnapIdentity'
 export type { MagneticSnapMatch } from './model/objectLinks'
-
-export { ProjectWorkspaceProvider, useProjectWorkspace } from './model/ProjectWorkspaceProvider'
-export { deviceProjectWorkspaceState, restoreDeviceProjectWorkspaceState, deviceWorkspaceStorage, validWorkspaceState, type ProjectWorkspaceStorage, type WorkspaceSlot, type WorkspaceState } from './model/workspaceState'

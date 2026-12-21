@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { deviceWorkspaceStorage, useProjectWorkspace, type ProjectWorkspaceStorage } from '@/entities/project'
+import { deviceWorkspaceStorage, useProjectWorkspace, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 import { cutProgressPrefix, type CutPlanningMode } from '@/features/manufacturing'
 
 const storageVersion = 2

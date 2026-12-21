@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
-import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { once } from 'node:events'
-import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
+import { preview } from 'vite'
+import community from '../api/community.js'
+import projects from '../api/profile/projects.js'
+import { authRequest } from '../server/auth/http.js'
 import { db } from '../server/db.js'
 
 const testDatabase = process.env.KARTLAB_TEST_DATABASE_URL
@@ -17,13 +18,34 @@ assert(!process.env.DATABASE_URL || process.env.DATABASE_URL === testDatabase,
   'DATABASE_URL must not point at another database during this test.')
 process.env.DATABASE_URL = testDatabase
 
-async function reservePort() {
-  const server = createServer().listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
+async function startTestServer() {
+  // Exercise the production frontend bundle, but route real API handlers to an
+  // isolated database. No watch process, hosted endpoint or test-only app route.
+  const instance = await preview({
+    build: { outDir: process.env.KARTLAB_TEST_DIST_DIR ?? 'dist' },
+    preview: { host: '127.0.0.1', port: 0, open: false },
+    plugins: [{
+      name: 'local-profile-test-api',
+      configurePreviewServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const path = new URL(req.url ?? '/', 'http://127.0.0.1').pathname
+          const handler = path === '/api/auth' ? authRequest
+            : path === '/api/profile/projects' ? projects
+              : path === '/api/community' ? community : undefined
+          if (!handler) return next()
+          void Promise.resolve(handler(req, res)).catch(() => {
+            if (!res.headersSent) res.writeHead(500).end()
+            else res.destroy()
+          })
+        })
+      },
+    }],
+  })
+  const address = instance.httpServer.address()
   assert(address && typeof address !== 'string')
-  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-  return address.port
+  const origin = 'http://127.0.0.1:' + address.port
+  process.env.KARTLAB_ORIGIN = origin
+  return { instance, origin }
 }
 
 async function eventually<T>(probe: () => T | false | Promise<T | false>, message: string, timeout = 15_000): Promise<T> {
@@ -93,23 +115,11 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
   const userA = await seedSession()
   const secondSession = await seedSession(userA.id)
   const userB = await seedSession()
-  const port = await reservePort()
-  const origin = 'http://127.0.0.1:' + port
+  const { instance, origin } = await startTestServer()
   const url = origin + '/?mcpPort=0'
-  let child: ChildProcess | undefined
   let browser: Browser | undefined
-  const logs: string[] = []
   const pageErrors: string[] = []
   try {
-    child = spawn(process.execPath, ['--import', 'tsx', 'scripts/community-dev.mts'], {
-      env: { ...process.env, PORT: String(port), KARTLAB_ORIGIN: origin },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    for (const stream of [child.stdout, child.stderr]) {
-      stream?.on('data', chunk => logs.push(String(chunk)))
-    }
-    await eventually(async () => fetch(origin + '/api/auth?action=session')
-      .then(reply => reply.ok, () => false), 'KartLab dev server did not start')
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined,
       args: ['--disable-webgl'] })
     const ctxA = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -220,16 +230,20 @@ test('KartLab private projects: registered and guest workspaces, multi-device re
     assert.equal(isolatedRead.status(), 404)
     const community = await ctxA.request.get(origin + '/api/community?sort=latest')
     assert.equal((await community.json()).builds.length, 0)
+
+    // Static frontend remains reachable while authentication/backend is unavailable.
+    // A cold load must not trust the old owner's browser cache as authentication.
+    await ctxA.clearCookies()
+    await ctxA.route('**/api/auth?*', route => route.abort('failed'))
+    await pageA.goto(url, { waitUntil: 'domcontentloaded' })
+    await card(pageA, 'Локальный проект в аккаунте').waitFor()
+    await assertAbsent(pageA, 'Правки второго устройства (конфликтная копия)')
+    assert.equal(await scope(pageA, 'В профиле').count(), 0)
+    console.log('Cold guest reload: local editor works without the auth API; profile cache is not displayed')
     assert.deepEqual(pageErrors, [])
-  } catch (error) {
-    console.error(logs.join('').slice(-6000))
-    throw error
   } finally {
     await browser?.close()
-    if (child && child.exitCode === null) {
-      child.kill()
-      await once(child, 'exit').catch(() => undefined)
-    }
+    await new Promise<void>(resolve => instance.httpServer.close(() => resolve()))
     await db().$disconnect()
   }
 })

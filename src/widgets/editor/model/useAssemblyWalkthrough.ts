@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useProjectWorkspace, type Project, type SceneObject } from '@/entities/project'
+import { useProjectWorkspace } from '@/entities/project/workspace'
+import type { Project, SceneObject } from '@/entities/project'
 import {
   buildAssemblyPlan, findNextPendingStepId, loadAssemblyProgress, resolveCurrentStepId,
   saveAssemblyProgress, type AssemblyProgress, type AssemblyStep,

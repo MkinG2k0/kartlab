@@ -1,10 +1,11 @@
 import { Bookmark, Calculator, CircleAlert, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { useProjectWorkspace, type Project } from '@/entities/project'
+import { useProjectWorkspace } from '@/entities/project/workspace'
+import type { Project } from '@/entities/project'
 import { buildFrameModel, buildCombinedFrameModel, combinedAxleIds, type CombinedInputs, type CombinedModel, type FrameNode, type SwingarmFrame } from '@/features/frame-stiffness'
 import { loadReference, sameConditions, storeReference, type Conditions, type Reference } from '../model/comparison'
 import { useStiffnessRun, validTestLoad } from '../model/useStiffnessRun'
-import { loadRig, restoreRigPicks, saveRig } from '../model/rigMemory'
+import { loadRig, restoreRigPicks, saveRig, type RigPicks as Picks } from '../model/rigMemory'
 import { ForceControl } from './ForceControl'
 import { rearSuspensionContext, type SuspensionGuideSpan } from '../model/rearSuspensionContext'
 import { demoFrame } from '../model/demo'
@@ -14,7 +15,6 @@ import { StiffnessResult } from './StiffnessResult'
 import { StiffnessViewport } from './StiffnessViewport'
 
 type Props = { project: Project }
-type Picks = [string, string, string, string]
 const chassisPickNames = ['Задняя опора 1', 'Задняя опора 2', 'Передняя нагрузка ↑', 'Передняя нагрузка ↓']
 const initialPicks: Picks = ['', '', '', '']
 const inputClass = 'min-w-0 w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm text-neutral-50 focus-visible:outline-2 focus-visible:outline-yellow-300 disabled:opacity-50'

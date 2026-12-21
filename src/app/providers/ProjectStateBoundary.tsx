@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react'
-import { ProjectWorkspaceProvider, type Project, type WorkspaceSlot } from '@/entities/project'
+import type { Project } from '@/entities/project'
+import { ProjectWorkspaceProvider, type WorkspaceSlot } from '@/entities/project/workspace'
 
 export function ProjectStateBoundary({ project, profile, save, children }: {
   project: Project; profile: boolean; children: ReactNode

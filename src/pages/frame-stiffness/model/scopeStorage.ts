@@ -1,4 +1,4 @@
-import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project'
+import { deviceWorkspaceStorage, type ProjectWorkspaceStorage } from '@/entities/project/workspace'
 type SavedScope = { id: string; walls: Record<string, string>; springs: Record<string, string>; approximate: boolean }
 const strings = (value: unknown) => Object.fromEntries(Object.entries(value ?? {})
   .filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length < 30))
