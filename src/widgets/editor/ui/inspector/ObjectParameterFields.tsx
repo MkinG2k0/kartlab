@@ -1,4 +1,4 @@
-import { type CSSProperties } from 'react'
+import { useContext, type CSSProperties } from 'react'
 import { type SceneObject } from '@/entities/project'
 import {
   getCatalogEntry,
@@ -9,6 +9,7 @@ import {
 import { ParameterGroups } from '../parameters/ParameterGroups'
 import { Num } from '../EditorFields'
 import type { SliderEvents } from './sliderEvents'
+import { ObjectInspectorMemoryContext } from './objectInspectorMemory'
 
 type Props = {
   singleObj: SceneObject
@@ -29,6 +30,7 @@ export function ObjectParameterFields({
   message,
   sliderEvents,
 }: Props) {
+  const memory = useContext(ObjectInspectorMemoryContext)
   const entry = getCatalogEntry(singleObj.type, singleObj.customId)
   const normParams = normalizeObjectParams(singleObj.type, singleObj.params, singleObj.customId)
   const instanceParams = singleObj.type === 'custom' ? singleObj.params : normParams
@@ -84,6 +86,7 @@ export function ObjectParameterFields({
       <ParameterGroups
         key={singleObj.id + ':' + singleObj.type}
         type={singleObj.type}
+        memory={memory}
         fields={isLinkedPlate ? entry.fields.filter((field) => field.key !== 'w' && field.key !== 'd') : entry.fields}
         clearHover={() => setHoveredParam(null)}
       >

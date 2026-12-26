@@ -72,6 +72,7 @@ export function EditorBoundRightSidebar(context: EditorViewContext) {
   } = editing
   return (
     <EditorRightSidebar
+      projectId={p.id}
       panel={{ right, rightWidth, setRightWidth, resizingPanel, startPanelResize, handleResizerKey }}
       assemblyOpen={assemblyOpen}
       workspace={inspectionWorkspace ? inspection : undefined}

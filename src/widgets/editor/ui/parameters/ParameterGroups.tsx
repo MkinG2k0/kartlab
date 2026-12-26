@@ -3,11 +3,17 @@ import { ChevronRight, Search, X } from 'lucide-react'
 import type { SceneObjectType } from '@/entities/project'
 import { presentParameterGroups, type ParameterIdentity } from '../../model/objectParameterPresentation'
 
+type ParameterMemory = {
+  open: Record<string, boolean>
+  target?: { key: string; group: string }
+}
+
 type Props<T extends ParameterIdentity> = {
   type: SceneObjectType
   fields: T[]
   children: (field: T) => ReactNode
   clearHover: () => void
+  memory?: ParameterMemory
 }
 
 export function ParameterGroups<T extends ParameterIdentity>({
@@ -15,9 +21,10 @@ export function ParameterGroups<T extends ParameterIdentity>({
   fields,
   children,
   clearHover,
+  memory,
 }: Props<T>) {
   const [query, setQuery] = useState('')
-  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [open, setOpen] = useState<Record<string, boolean>>(() => memory?.open ?? {})
   const prefix = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const groups = presentParameterGroups(type, fields, query)
@@ -84,7 +91,12 @@ export function ParameterGroups<T extends ParameterIdentity>({
                 className="flex w-full items-center gap-1.5 rounded px-1 py-2 text-left hover:bg-(--over)"
                 onClick={() => {
                   clearHover()
-                  setOpen((previous) => ({ ...previous, [group.id]: !isOpen }))
+                  const next = { ...open, [group.id]: !isOpen }
+                  setOpen(next)
+                  if (memory) {
+                    memory.open = next
+                    if (isOpen && memory.target?.group === group.id) memory.target = undefined
+                  }
                 }}
               >
                 <ChevronRight
@@ -96,7 +108,32 @@ export function ParameterGroups<T extends ParameterIdentity>({
               </button>
             )}
             <div id={panelId} hidden={!expanded}>
-              {expanded && <div className="grid gap-2 pb-2">{group.fields.map(children)}</div>}
+              {expanded && (
+                <div className="grid gap-2 pb-2">
+                  {group.fields.map((field) => {
+                    if (!memory) return children(field)
+                    const remember = () => {
+                      memory.target = { key: field.key, group: group.id }
+                      if (filtering && open[group.id] !== true) {
+                        const next = { ...open, [group.id]: true }
+                        memory.open = next
+                        setOpen(next)
+                      }
+                    }
+                    return (
+                      <div
+                        key={field.key}
+                        data-inspector-parameter={field.key}
+                        data-inspector-group={group.id}
+                        onPointerDownCapture={remember}
+                        onFocusCapture={remember}
+                      >
+                        {children(field)}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )
